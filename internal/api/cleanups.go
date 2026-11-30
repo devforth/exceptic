@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,11 +57,19 @@ type cleanupRun struct {
 	Stop   string `json:"stop"`
 	Needed string `json:"needed"`
 	// DeletedSteps are the steps that deleted something: "1, 4–7".
-	DeletedSteps string        `json:"deleted_steps"`
-	Result       string        `json:"result"`
-	Took         string        `json:"took"`
-	Error        string        `json:"error,omitempty"`
-	Steps        []cleanupStep `json:"steps"`
+	DeletedSteps string `json:"deleted_steps"`
+	Result       string `json:"result"`
+	// Took is the time it worked: its steps (the details' rows add up to it)
+	// and a compaction before deleting. Span is from its start to its end (to
+	// now while running) and Between the rest of it, between its passes (the
+	// server stopped, the size check's other jobs, waiting for its next pass);
+	// both only when that is over a second. A run stored before its steps were
+	// timed in parts took from its start to its end.
+	Took    string        `json:"took"`
+	Span    string        `json:"span,omitempty"`
+	Between string        `json:"between,omitempty"`
+	Error   string        `json:"error,omitempty"`
+	Steps   []cleanupStep `json:"steps"`
 	// Compaction: of what the run deleted from, a pass of its own after it;
 	// missing for a run that deleted nothing or one that compacted within it.
 	Compaction *cleanupCompaction `json:"compaction,omitempty"`
@@ -68,6 +77,8 @@ type cleanupRun struct {
 
 // cleanupCompaction is the compaction after a run; the sizes and Took once it ran.
 type cleanupCompaction struct {
+	// First: the compaction before deleting, of a run the files started.
+	First bool `json:"first,omitempty"`
 	// Status is pending (retried with Error after a failure), done, skipped (nothing left to compact, or a project's deletes under the stale share) or failed.
 	Status      string `json:"status"`
 	Attempts    int    `json:"attempts,omitempty"`
@@ -88,10 +99,18 @@ type cleanupProject struct {
 
 // cleanupStep is a step that deleted something, numbered as in docs/configuration.md.
 type cleanupStep struct {
-	Number   int              `json:"number"`
-	Name     string           `json:"name"`
-	Freed    string           `json:"freed"`
-	Took     string           `json:"took"`
+	Number int    `json:"number"`
+	Name   string `json:"name"`
+	Freed  string `json:"freed"`
+	// Took is all of it; Deleting, Waiting (for ingest's writes) and
+	// Writing its parts, missing for a step stored before they were measured.
+	// Freed is empty and Projects none for a step that deleted nothing.
+	Took     string `json:"took"`
+	Deleting string `json:"deleting,omitempty"`
+	Waiting  string `json:"waiting,omitempty"`
+	Writing  string `json:"writing,omitempty"`
+	// Deleted is what it deleted in all projects: "120 logs, 3 events".
+	Deleted  string           `json:"deleted,omitempty"`
 	Projects []cleanupDeleted `json:"projects"`
 }
 
@@ -104,11 +123,11 @@ type cleanupDeleted struct {
 func (handler *handlers) listCleanups(ctx context.Context, call Call, _ noInput) (cleanupsOutput, error) {
 	runs, err := handler.services.Projects.Cleanups(ctx, call.Access())
 
-	return cleanups(runs, handler.services.Projects.Name), err
+	return cleanups(runs, handler.services.Projects.Name, time.Now()), err
 }
 
 // cleanups shows the runs; projectName names a project by id, a deleted one too.
-func cleanups(runs []services.ShownRun, projectName func(id int) string) cleanupsOutput {
+func cleanups(runs []services.ShownRun, projectName func(id int) string, now time.Time) cleanupsOutput {
 	output := cleanupsOutput{
 		StartPercent: config.CleanupStartPercent, StopPercent: config.CleanupStopPercent, FilesPercent: config.CleanupFilesPercent,
 		StalePercent: config.StalePercent, CompactionAttempts: store.CompactionAttempts, Kept: store.CleanupRunsKept, Runs: []cleanupRun{},
@@ -120,10 +139,27 @@ func cleanups(runs []services.ShownRun, projectName func(id int) string) cleanup
 		view := cleanupRun{
 			ID: run.Sequence, StartedAt: run.StartedAt, Status: run.Status, Error: run.Error,
 			Limit: config.FormatSize(run.Limit), SizeBefore: config.FormatSize(run.SizeBefore),
-			Compacted: config.FormatSize(run.Compacted),
+			Compacted: config.FormatSize(min(run.Compacted, run.SizeBefore)),
 			Stop:      config.FormatSize(stop), Needed: config.FormatSize(run.Need(config.CleanupStopPercent)),
-			DeletedSteps: stepNumbers(run.Steps), Result: cleanupResult(shown), Took: tookText(run.Duration),
+			DeletedSteps: stepNumbers(run.Steps), Result: cleanupResult(shown),
 			Steps: []cleanupStep{},
+		}
+
+		span := run.Duration
+
+		if run.Status == store.CleanupRunning {
+			span = now.Sub(run.StartedAt)
+		}
+
+		view.Took = tookText(span)
+
+		if len(run.Times) > 0 {
+			worked := run.StepsTook() + run.CompactedIn
+			view.Took = tookText(worked)
+
+			if span-worked >= time.Second {
+				view.Span, view.Between = tookText(span), tookText(span-worked)
+			}
 		}
 
 		view.SizeAfter, view.Freed, view.Arrived, view.SizeNow = cleanupSizes(shown)
@@ -144,24 +180,69 @@ func cleanups(runs []services.ShownRun, projectName func(id int) string) cleanup
 			}
 		}
 
+		// A run that deleted nothing has no compaction after it: the one before is its compaction.
+		if view.Compaction == nil && run.CompactedFrom > 0 {
+			view.Compaction = &cleanupCompaction{
+				First: true, Status: store.CompactionDone, FilesBefore: config.FormatSize(run.CompactedFrom), FilesAfter: config.FormatSize(run.CompactedTo),
+				Freed: config.FormatSize(max(run.CompactedFrom-run.CompactedTo, 0)), FilesGrew: run.CompactedTo >= run.CompactedFrom, Took: tookText(run.CompactedIn),
+			}
+		}
+
 		if run.Project != 0 {
 			view.Project = &cleanupProject{ID: run.Project, Name: projectName(run.Project)}
 		}
 
-		for _, step := range run.Steps {
-			stepView := cleanupStep{Number: step.Number, Name: step.Name, Freed: config.FormatSize(step.Freed), Took: tookText(step.Duration), Projects: []cleanupDeleted{}}
-
-			for _, id := range store.StepProjects(step.Projects) {
-				stepView.Projects = append(stepView.Projects, cleanupDeleted{Project: projectName(id), Deleted: step.Projects[id].String()})
-			}
-
-			view.Steps = append(view.Steps, stepView)
-		}
+		view.Steps = stepViews(run, projectName)
 
 		output.Runs = append(output.Runs, view)
 	}
 
 	return output
+}
+
+// stepViews are the steps a run ran with their time, those that deleted
+// nothing too; a run stored before Times shows those that deleted something.
+func stepViews(run store.CleanupRun, projectName func(id int) string) []cleanupStep {
+	deleted := func(view *cleanupStep, step store.CleanupStep) {
+		view.Freed, view.Projects = config.FormatSize(step.Freed), []cleanupDeleted{}
+
+		var total store.CleanupCounts
+
+		for _, id := range store.StepProjects(step.Projects) {
+			total.Add(*step.Projects[id])
+			view.Projects = append(view.Projects, cleanupDeleted{Project: projectName(id), Deleted: step.Projects[id].String()})
+		}
+
+		view.Deleted = total.String()
+	}
+	views := []cleanupStep{}
+
+	if len(run.Times) == 0 {
+		for _, step := range run.Steps {
+			view := cleanupStep{Number: step.Number, Name: step.Name, Took: tookText(step.Duration)}
+			deleted(&view, step)
+			views = append(views, view)
+		}
+
+		return views
+	}
+
+	times := slices.SortedFunc(slices.Values(run.Times), func(first, second store.StepTime) int { return first.Number - second.Number })
+
+	for _, spent := range times {
+		view := cleanupStep{
+			Number: spent.Number, Name: spent.Name, Took: tookText(spent.Took()), Projects: []cleanupDeleted{},
+			Deleting: tookText(spent.Deleting), Waiting: tookText(spent.Waited), Writing: tookText(spent.Wrote),
+		}
+
+		if index := slices.IndexFunc(run.Steps, func(step store.CleanupStep) bool { return step.Number == spent.Number }); index >= 0 {
+			deleted(&view, run.Steps[index])
+		}
+
+		views = append(views, view)
+	}
+
+	return views
 }
 
 // arrivedPercent of the limit: data arriving during a run is shown from it on.

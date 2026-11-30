@@ -422,10 +422,20 @@ func TestListCleanups(t *testing.T) {
 		t.Fatalf("%+v", runs)
 	}
 
-	step := runs.Runs[0].Steps[0]
+	// Every step that ran is listed with its time; the one that deleted names what.
+	steps := runs.Runs[0].Steps
+	index := slices.IndexFunc(steps, func(step struct {
+		Name     string `json:"name"`
+		Projects []struct {
+			Project string `json:"project"`
+			Deleted string `json:"deleted"`
+		} `json:"projects"`
+	}) bool {
+		return strings.Contains(step.Name, "logs below error")
+	})
 
-	if !strings.Contains(step.Name, "logs below error") || len(step.Projects) != 1 || step.Projects[0].Project != "backend" || step.Projects[0].Deleted != "1 logs" {
-		t.Errorf("step %+v", step)
+	if index < 0 || len(steps[index].Projects) != 1 || steps[index].Projects[0].Project != "backend" || steps[index].Projects[0].Deleted != "1 logs" {
+		t.Errorf("steps %+v", steps)
 	}
 }
 

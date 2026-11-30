@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -632,6 +634,68 @@ func TestCleanupCountsPerStep(t *testing.T) {
 	}
 }
 
+// Every step that ran has its time, in parts: waiting for the write lock
+// (held here by another write, as ingest holds it), deleting with it held and
+// writing; a step that deleted nothing too (step 1 here, which waited), so the
+// steps add up to what the run worked.
+func TestCleanupStepTime(t *testing.T) {
+	database := openTest(t)
+	clockAt(database, time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC))
+	writeLogs(t, database, "error", 40, "old")
+	clockAt(database, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
+
+	const held = 100 * time.Millisecond
+
+	locked, done := make(chan struct{}), make(chan error)
+
+	go func() {
+		done <- database.db.Update(false, func(*kv.Batch) error {
+			close(locked)
+			time.Sleep(held)
+
+			return nil
+		})
+	}()
+
+	<-locked
+
+	run := CleanupRun{Status: cleanupRunning, Reached: 1, Goal: database.logicalSize()}
+	started := time.Now()
+	err := database.advance(context.Background(), &run)
+	worked := time.Since(started)
+
+	if err := errors.Join(err, <-done); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(run.Steps) != 1 || run.Steps[0].Number != 2 {
+		t.Fatalf("steps that deleted %+v", run.Steps)
+	}
+
+	numbers := []int{}
+
+	for _, step := range run.Times {
+		numbers = append(numbers, step.Number)
+	}
+
+	if !slices.Equal(numbers, []int{1, 2, 3, 4}) {
+		t.Fatalf("steps timed %v, want every step that ran", numbers)
+	}
+
+	if first := run.Times[0]; first.Waited < held {
+		t.Errorf("step 1 waited %s, want the lock held %s", first.Waited, held)
+	}
+
+	if second := run.Times[1]; second.Deleting <= 0 || second.Wrote <= 0 {
+		t.Errorf("step 2: %+v", second)
+	}
+
+	// What the steps took is what the run worked, but for the pauses between batches.
+	if took := run.StepsTook(); took > worked || worked-took > 50*time.Millisecond {
+		t.Errorf("steps %s of %s worked", took, worked)
+	}
+}
+
 // The history keeps the newest store.CleanupRunsKept runs, newest first.
 func TestCleanupHistory(t *testing.T) {
 	database := openTest(t)
@@ -765,6 +829,82 @@ func TestCleanupStopsAtTheGoal(t *testing.T) {
 	// Step 7 deletes one event.
 	if reached != 7 || storedEvents(database, "busy") != 299 || len(steps) != 1 || steps[0].Projects[1].Events != 1 {
 		t.Fatalf("reached %d, busy keeps %d, steps %+v", reached, storedEvents(database, "busy"), steps)
+	}
+}
+
+// A batch ends by time too, so it never holds the write lock long: cut at
+// once, every batch still goes forward and the run deletes the same.
+func TestCleanupBatchesEndByTime(t *testing.T) {
+	batchTime := cleanupBatchTime
+	cleanupBatchTime = time.Nanosecond
+
+	t.Cleanup(func() { cleanupBatchTime = batchTime })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+
+	defer cancel()
+
+	database := openTest(t)
+	clockAt(database, time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC))
+	writeLogs(t, database, "error", 40, "old")
+	clockAt(database, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
+
+	run := CleanupRun{Status: cleanupRunning, Reached: 1, Goal: database.logicalSize()}
+	batches := 0
+
+	for run.Reached <= len(database.cleanupSteps(AllProjects)) && ctx.Err() == nil {
+		reached := run.Reached
+
+		if err := database.advance(ctx, &run); err != nil {
+			t.Fatal(err)
+		}
+
+		batches++
+
+		if run.Reached == reached {
+			break
+		}
+	}
+
+	if ctx.Err() != nil {
+		t.Fatal("the run never ended: a batch cut by time went nowhere")
+	}
+
+	if len(run.Steps) != 1 || run.Steps[0].Number != 2 || run.Steps[0].Projects[1].Logs+run.Steps[0].Projects[2].Logs != 40 {
+		t.Fatalf("steps %+v", run.Steps)
+	}
+}
+
+// A run frees what it set out to at its start: data arriving meanwhile is new,
+// no part of it, and is not deleted to make room for itself.
+func TestCleanupFreesWhatItStartedWith(t *testing.T) {
+	ctx := context.Background()
+	database := openTest(t)
+	clockAt(database, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
+	writeLogs(t, database, "info", 100, "minor")
+
+	counted := database.logicalSize()
+	run := CleanupRun{Status: cleanupRunning, Reached: 1, Counted: counted, Goal: counted / 2}
+
+	// Arrived after the start: as much again.
+	writeLogs(t, database, "info", 100, "later")
+
+	if err := database.advance(ctx, &run); err != nil {
+		t.Fatal(err)
+	}
+
+	var freed int64
+
+	for _, step := range run.Steps {
+		freed += step.Freed
+	}
+
+	if freed < counted/2 || freed > counted/2+counted/20 {
+		t.Fatalf("freed %d of %d counted at the start, want about half", freed, counted)
+	}
+
+	if run.ToFree(database.logicalSize()) > 0 {
+		t.Fatalf("still %d to free", run.ToFree(database.logicalSize()))
 	}
 }
 

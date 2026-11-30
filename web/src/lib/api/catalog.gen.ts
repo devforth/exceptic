@@ -774,18 +774,25 @@ export interface Endpoints {
 				deleted_steps: string;
 				result: string;
 				took: string;
+				span?: string;
+				between?: string;
 				error?: string;
 				steps: ({
 					number: number;
 					name: string;
 					freed: string;
 					took: string;
+					deleting?: string;
+					waiting?: string;
+					writing?: string;
+					deleted?: string;
 					projects: {
 						project: string;
 						deleted: string;
 					}[] | null;
 				})[] | null;
 				compaction?: {
+					first?: boolean;
 					status: string;
 					attempts?: number;
 					files_before?: string;

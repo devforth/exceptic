@@ -28,6 +28,8 @@ type Store struct {
 	// minute is the cap of events an issue stores a minute; used only inside updates.
 	minute minuteCounts
 
+	history runHistory
+
 	// lastUsage is the last diskUsage liveSize measured, for HeldEstimate.
 	lastUsage atomic.Pointer[diskUsage]
 

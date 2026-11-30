@@ -446,7 +446,7 @@ func TestCleanupTimesUnderIngest(t *testing.T) {
 			cursor := &cleanupCursor{batch: writer.batch, position: run.Position, need: need, always: step.always}
 			finished, err := step.batch(writer, cursor)
 
-			next = withBatch(run, step.name, writer.counted, -writer.batch.Counted(), time.Since(began))
+			next = withBatch(run, step.name, writer.counted, -writer.batch.Counted())
 			next.Position = cursor.position
 
 			if finished {
@@ -455,7 +455,7 @@ func TestCleanupTimesUnderIngest(t *testing.T) {
 
 			worked = time.Now()
 
-			return errors.Join(err, database.cleanups.Save(writer.batch, next))
+			return errors.Join(err, database.putRun(writer.batch, next))
 		})
 
 		committed := time.Now()
@@ -483,7 +483,7 @@ func TestCleanupTimesUnderIngest(t *testing.T) {
 
 	for _, step := range run.Steps {
 		stepsTook += step.Duration
-		t.Logf("step %d %s: %s", step.Number, step.Name, stepLine(step))
+		t.Logf("step %d %s: %s", step.Number, step.Name, stepLine(step, step.Duration))
 	}
 
 	total := time.Since(started)

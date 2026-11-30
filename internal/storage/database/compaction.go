@@ -313,7 +313,7 @@ func (database *Store) CompactCleanups(ctx context.Context, logger *slog.Logger)
 
 // pendingCompactions is the runs waiting for their compaction, in the order CompactCleanups takes them.
 func (database *Store) pendingCompactions() ([]CleanupRun, error) {
-	runs, err := database.cleanups.Primary().All(database.db)
+	runs, err := database.cleanupRuns()
 
 	if err != nil {
 		return nil, err
@@ -339,7 +339,7 @@ func (database *Store) pendingCompactions() ([]CleanupRun, error) {
 const errCompactionInterrupted = "did not finish: the server stopped or the compaction panicked"
 
 func (database *Store) saveRun(run CleanupRun) error {
-	return database.db.Update(true, func(batch *kv.Batch) error { return database.cleanups.Save(batch, run) })
+	return database.db.Update(true, func(batch *kv.Batch) error { return database.putRun(batch, run) })
 }
 
 // compactAfterRun compacts after a run, in parts, and records it; a failure
