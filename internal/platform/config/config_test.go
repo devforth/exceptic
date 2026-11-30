@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,57 @@ func TestLoadDefaults(t *testing.T) {
 		config.RateLimitEventsPerMinute != 10000 || config.RateLimitLogsPerMinute != 10000 ||
 		config.AdminEmail != DefaultAdminEmail || config.AdminPassword != "" || config.SessionLifetime != 24*time.Hour {
 		t.Fatalf("unexpected defaults: %+v", config)
+	}
+}
+
+// With an https PUBLIC_URL and no TRUSTED_PROXIES, a proxy on this machine
+// is trusted: loopback, and in the image the container's gateway only; set
+// ones, none, or an http address keep the rule as given.
+func TestLocalProxiesBehindHTTPS(t *testing.T) {
+	gateway := DefaultGateway
+	DefaultGateway = func() netip.Addr { return netip.MustParseAddr("172.17.0.1") }
+
+	t.Cleanup(func() { DefaultGateway = gateway })
+
+	https := "https://errors.example.com"
+
+	for _, test := range []struct {
+		name    string
+		values  map[string]string
+		local   bool
+		proxies string
+	}{
+		{"https, none set", map[string]string{"PUBLIC_URL": https}, true, "[127.0.0.0/8 ::1/128]"},
+		{"https in the image", map[string]string{"PUBLIC_URL": https, "EXCEPTIC_IMAGE": "1"}, true, "[127.0.0.0/8 ::1/128 172.17.0.1/32]"},
+		{"http", map[string]string{"PUBLIC_URL": "http://localhost:8000"}, false, "[]"},
+		{"no address", nil, false, "[]"},
+		{"set ones", map[string]string{"PUBLIC_URL": https, "TRUSTED_PROXIES": "172.30.0.1"}, false, "[172.30.0.1/32]"},
+		{"none", map[string]string{"PUBLIC_URL": https, "TRUSTED_PROXIES": "none", "EXCEPTIC_IMAGE": "1"}, false, "[]"},
+	} {
+		config, err := loadFrom(env(test.values))
+
+		if err != nil {
+			t.Fatal(test.name, err)
+		}
+
+		if got := fmt.Sprint(config.TrustedProxies.Networks); config.TrustedProxies.Local != test.local || got != test.proxies {
+			t.Errorf("%s: local %v, proxies %s, want %v %s", test.name, config.TrustedProxies.Local, got, test.local, test.proxies)
+		}
+	}
+}
+
+// The default route of /proc/net/route, as Docker's bridge network gives it.
+func TestGatewayOf(t *testing.T) {
+	routes := "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n" +
+		"eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n" +
+		"eth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"
+
+	if got := gatewayOf(routes); got.String() != "172.17.0.1" {
+		t.Errorf("got %s, want 172.17.0.1", got)
+	}
+
+	if got := gatewayOf(strings.SplitAfter(routes, "\n")[0]); got.IsValid() {
+		t.Errorf("no default route: got %s", got)
 	}
 }
 
@@ -63,7 +115,7 @@ func TestLoadValues(t *testing.T) {
 		t.Fatalf("admin = %q / %q", config.AdminEmail, config.AdminPassword)
 	}
 
-	if fmt.Sprint(config.AllowedIPs) != "[10.0.0.0/8 203.0.113.7/32 ::1/128]" || fmt.Sprint(config.TrustedProxies) != "[172.17.0.1/32 10.0.0.0/8]" {
+	if fmt.Sprint(config.AllowedIPs) != "[10.0.0.0/8 203.0.113.7/32 ::1/128]" || fmt.Sprint(config.TrustedProxies.Networks) != "[172.17.0.1/32 10.0.0.0/8]" {
 		t.Fatalf("allowed=%v trusted=%v", config.AllowedIPs, config.TrustedProxies)
 	}
 }

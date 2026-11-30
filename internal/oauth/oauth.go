@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/platform/secret"
 	"github.com/devforth/exceptic/internal/server"
 	"github.com/devforth/exceptic/internal/storage/store"
@@ -46,7 +47,7 @@ type Server struct {
 	Name string
 	// PublicURL and TrustedProxies give the server's address, as for DSNs.
 	PublicURL      string
-	TrustedProxies []netip.Prefix
+	TrustedProxies config.Proxies
 	// ResourcePath is the MCP endpoint the tokens are for.
 	ResourcePath string
 	Now          func() time.Time // nil means time.Now

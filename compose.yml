@@ -1,4 +1,4 @@
-# Example deployment: `docker compose up -d`, then open http://localhost:8000.
+# Example deployment behind an HTTPS reverse proxy on this machine: `docker compose up -d` (docs/deployment.md).
 # Put the settings in .env next to this file (docs/configuration.md; a minimal one in docs/deployment.md).
 services:
   exceptic:
@@ -7,18 +7,11 @@ services:
     # Time to finish requests and write queued notifications before Docker kills it (default 10 s).
     stop_grace_period: 30s
     ports:
-      # Behind a reverse proxy on the same host: "127.0.0.1:8000:8000" and TRUSTED_PROXIES (docs/deployment.md)
-      - "8000:8000"
+      # Only on this machine, for its reverse proxy. A try over plain http from elsewhere: "8000:8000" with an http PUBLIC_URL.
+      - "127.0.0.1:8000:8000"
     env_file: .env
     volumes:
       - data:/data
 
 volumes:
   data:
-
-# Behind a reverse proxy, a fixed subnet keeps the gateway address for TRUSTED_PROXIES (172.30.0.1) the same:
-# networks:
-#   default:
-#     ipam:
-#       config:
-#         - subnet: 172.30.0.0/24

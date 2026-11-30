@@ -292,10 +292,13 @@ type Auth struct {
 	logger         *slog.Logger
 	sessions       sessionStore
 	passwords      passwordChecker
-	trustedProxies []netip.Prefix
-	sessionLife    time.Duration // SESSION_LIFETIME
-	limiter        *loginLimiter
-	deviceKey      []byte
+	trustedProxies config.Proxies
+	// httpsOnly: PUBLIC_URL is https, so its cookies are Secure whatever a
+	// proxy says (TRUSTED_PROXIES is then not needed for it).
+	httpsOnly   bool
+	sessionLife time.Duration // SESSION_LIFETIME
+	limiter     *loginLimiter
+	deviceKey   []byte
 	// checks holds a place per password check running (passwordChecks);
 	// knownChecks is one more that only known devices use, so their owners
 	// never wait behind strangers. A check waits at most checkWait for one.
@@ -330,10 +333,17 @@ type passwordChecker interface {
 	ChangeOwnPassword(ctx context.Context, viewer store.User, current, password, confirm, keepSession string) (services.Problems, bool, error)
 }
 
+// secure: the cookies of this request are Secure, when PUBLIC_URL is https or
+// the request came over HTTPS (directly, or from a trusted proxy).
+func (auth *Auth) secure(r *http.Request) bool {
+	return auth.httpsOnly || server.IsHTTPS(r, auth.trustedProxies)
+}
+
 func NewAuth(logger *slog.Logger, settings *config.Config, users *services.Users, sessions *services.Sessions) *Auth {
 	return &Auth{
 		logger: logger, sessions: sessions, passwords: users, trustedProxies: settings.TrustedProxies, sessionLife: settings.SessionLifetime,
-		limiter: newLoginLimiter(logger), deviceKey: deviceKey(settings.Notifications.SecretKey),
+		httpsOnly: strings.HasPrefix(strings.ToLower(settings.Notifications.PublicURL), "https://"),
+		limiter:   newLoginLimiter(logger), deviceKey: deviceKey(settings.Notifications.SecretKey),
 		checks: make(chan struct{}, passwordChecks()), knownChecks: make(chan struct{}, 1), checkWait: passwordCheckWait, now: time.Now,
 		google: newGoogleSignIn(settings, users), recording: make(chan struct{}, maxRecording),
 		setup: users, adminEmail: settings.AdminEmail, adminPassword: settings.AdminPassword,
@@ -654,7 +664,7 @@ func (auth *Auth) setDeviceCookie(w http.ResponseWriter, r *http.Request, email 
 
 	http.SetCookie(w, &http.Cookie{
 		Name: deviceCookie, Value: auth.deviceToken(email, stamp, expires), Path: "/", Expires: expires,
-		HttpOnly: true, Secure: server.IsHTTPS(r, auth.trustedProxies), SameSite: http.SameSiteLaxMode,
+		HttpOnly: true, Secure: auth.secure(r), SameSite: http.SameSiteLaxMode,
 	})
 }
 
@@ -702,7 +712,7 @@ func (auth *Auth) setSessionCookie(w http.ResponseWriter, r *http.Request, token
 		Path:     "/",
 		Expires:  expires,
 		HttpOnly: true,
-		Secure:   server.IsHTTPS(r, auth.trustedProxies),
+		Secure:   auth.secure(r),
 		// Lax: the cookie is not sent with cross-site POSTs, which blocks CSRF
 		// together with the Origin check of the web app's API (server.SameOrigin).
 		SameSite: http.SameSiteLaxMode,

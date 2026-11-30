@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
-	"net/netip"
 	"slices"
 
+	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/server"
 	"github.com/devforth/exceptic/internal/session"
 	"github.com/devforth/exceptic/internal/storage/store"
@@ -27,7 +27,7 @@ type UI struct {
 	plain          map[string]http.Handler
 	sessions       SessionUsers
 	publicURL      string
-	trustedProxies []netip.Prefix
+	trustedProxies config.Proxies
 	unknown        http.Handler
 }
 
@@ -37,7 +37,7 @@ const uiPolicy = "default-src 'none'; frame-ancestors 'none'; sandbox"
 // NewUI serves endpoints, and plain: the handlers of PlainRequests by name,
 // each checking the session itself, behind the same checks of the request.
 // A name of no plain request panics, a programming error found at startup.
-func NewUI(logger *slog.Logger, endpoints []Endpoint, plain map[string]http.Handler, sessions SessionUsers, publicURL string, trustedProxies []netip.Prefix) *UI {
+func NewUI(logger *slog.Logger, endpoints []Endpoint, plain map[string]http.Handler, sessions SessionUsers, publicURL string, trustedProxies config.Proxies) *UI {
 	for name := range plain {
 		if !slices.ContainsFunc(PlainRequests, func(request PlainRequest) bool { return request.Name == name }) {
 			panic("web app request " + name + " is not one of api.PlainRequests")

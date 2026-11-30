@@ -83,7 +83,7 @@ func TestDocsValues(t *testing.T) {
 		value{Phrase: "`compose.yml` gives it {} s", Value: grace},
 		value{Phrase: "add `--stop-timeout {}`", Value: grace},
 		value{Phrase: "ADMIN_PASSWORD=<at least {} characters>", Value: config.MinPasswordLength},
-		value{Phrase: "open the UI and log in as `{}`.", Value: config.DefaultAdminEmail},
+		value{Phrase: "open `https://errors.example.com` and log in as `{}`.", Value: config.DefaultAdminEmail},
 		value{Phrase: "request bodies up to {} MB", Value: ingest.MaxBodyBytes >> 20},
 		value{Phrase: "max_size {}MB", Value: ingest.MaxBodyBytes >> 20},
 		value{Phrase: "client_max_body_size {}m;", Value: ingest.MaxBodyBytes >> 20},
