@@ -23,7 +23,7 @@ make image-size   # fails if the image is over MAX_IMAGE_MB (50)
 make web          # build the SPA (web/, Node 24 + pnpm) into web/dist/spa, which Go embeds; make build runs it
 make web-check    # svelte-check, prettier --check, eslint, vitest
 make api-types    # rewrite what is generated from the code: web/src/lib/api/catalog.gen.ts and the doc parts of the TestDocs* tests; make test fails while they are stale
-make dev          # the user runs it (tools/dev.sh): everything at :8000 in one terminal, the app with hot reload (Vite) and the Go server behind it on :8001 (Ctrl+C stops both)
+make dev          # the user runs it (tools/dev.sh): everything at :8000 in one terminal, the app with hot reload (Vite) and the Go server behind it on :8001 (Ctrl+C stops both; `DEV_CPUS`/`DEV_MEMORY` in .env.local run the server in a systemd scope with those limits, as a container's --cpus/--memory)
 
 go test ./internal/storage/database -run TestUserRules -count=1   # single test
 go test ./web                                                     # checks a built SPA page against what Go expects (skipped when not built)
