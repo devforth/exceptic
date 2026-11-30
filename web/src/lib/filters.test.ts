@@ -3,6 +3,7 @@ import {
 	changed,
 	cleared,
 	dayRange,
+	pagedList,
 	readChoice,
 	readChoices,
 	readDays,
@@ -80,5 +81,42 @@ describe('changing it', () => {
 
 	it('clears every filter but the page size', () => {
 		expect(cleared(url)).toBe('/logs?per_page=50');
+	});
+});
+
+describe('pagedList', () => {
+	const list = (window: { limit: number; cursor: string }) =>
+		Promise.resolve({ items: [window.cursor] });
+
+	it('lists the page asked for by its offset', async () => {
+		expect(
+			await pagedList({ page: 2, perPage: 20 }, () => Promise.resolve({ count: 45 }), list)
+		).toEqual({ rows: ['20'], total: 45, more: false, page: 2 });
+	});
+
+	it('shows the last page for one past the end', async () => {
+		const shown = await pagedList(
+			{ page: 9, perPage: 20 },
+			() => Promise.resolve({ count: 45, more: true }),
+			list
+		);
+
+		expect(shown).toEqual({ rows: ['40'], total: 45, more: true, page: 3 });
+	});
+
+	it('asks for no rows when the count found none', async () => {
+		let asked = false;
+		const shown = await pagedList(
+			{ page: 1, perPage: 20 },
+			() => Promise.resolve({ count: 0 }),
+			(window) => {
+				asked = true;
+
+				return list(window);
+			}
+		);
+
+		expect(asked).toBe(false);
+		expect(shown).toEqual({ rows: [], total: 0, more: false, page: 1 });
 	});
 });

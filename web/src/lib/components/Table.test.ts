@@ -57,6 +57,13 @@ describe('Table', () => {
 		expect(heading.getAttribute('aria-sort')).toBe('descending');
 	});
 
+	it('says Loading… under the running bar while it has no rows yet', () => {
+		const { container } = renderTable({ rows: [], busy: true });
+
+		expect(screen.getByText('Loading…')).toBeTruthy();
+		expect(container.querySelector('[aria-busy="true"] .animate-loading-bar')).toBeTruthy();
+	});
+
 	it('names each row by its row header', () => {
 		renderTable();
 

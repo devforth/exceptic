@@ -1,8 +1,4 @@
-import { get, pageError } from '#lib/api/client.ts';
-import type { PageLoad } from './$types';
+import { get } from '#lib/api/client.ts';
+import { loads } from '#lib/deferred.ts';
 
-export const load: PageLoad = async () => {
-	const history = await get('list_cleanups').catch(pageError);
-
-	return { history };
-};
+export const load = loads(() => ({ history: get('list_cleanups') }));

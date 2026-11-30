@@ -23,6 +23,25 @@ export function pageWithin(paging: Paging, total: number): number {
 	return Math.min(paging.page, Math.max(1, Math.ceil(total / paging.perPage)));
 }
 
+/** A list page as it shows: the rows of its page, the count of all (more: past the server's
+ * limit) and the page, which a page past the end makes the last one. */
+export type PagedList<Row> = { rows: Row[]; total: number; more: boolean; page: number };
+
+/** Reads a list page: the count first, then the rows of the page within it (none asked for when
+ * it found none). The list's cursor is an offset. */
+export async function pagedList<Row>(
+	paging: Paging,
+	count: () => Promise<{ count: number; more?: boolean | null }>,
+	list: (window: { limit: number; cursor: string }) => Promise<{ items?: Row[] | null }>
+): Promise<PagedList<Row>> {
+	const counted = await count();
+	const page = pageWithin(paging, counted.count);
+	const window = { limit: paging.perPage, cursor: String((page - 1) * paging.perPage) };
+	const rows = counted.count === 0 ? [] : ((await list(window)).items ?? []);
+
+	return { rows, total: counted.count, more: counted.more ?? false, page };
+}
+
 /** The values a filter offers: those some record has and the chosen ones, in the known order. */
 export function offered<Value extends string>(
 	known: readonly Value[],

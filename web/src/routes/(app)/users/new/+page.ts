@@ -1,9 +1,5 @@
-import { listAll, pageError } from '#lib/api/client.ts';
-import type { PageLoad } from './$types';
+import { listAll } from '#lib/api/client.ts';
+import { loads } from '#lib/deferred.ts';
 
 // The projects offered are the viewer's.
-export const load: PageLoad = async () => {
-	const projects = await listAll('list_projects').catch(pageError);
-
-	return { projects };
-};
+export const load = loads(() => ({ projects: listAll('list_projects') }));

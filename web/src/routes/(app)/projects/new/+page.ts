@@ -1,11 +1,7 @@
-import { get, pageError } from '#lib/api/client.ts';
-import type { PageLoad } from './$types';
+import { get } from '#lib/api/client.ts';
+import { loads } from '#lib/deferred.ts';
 
-export const load: PageLoad = async () => {
-	const [defaults, storage] = await Promise.all([
-		get('get_project_defaults'),
-		get('get_storage')
-	]).catch(pageError);
-
-	return { defaults, storage };
-};
+export const load = loads(() => ({
+	defaults: get('get_project_defaults'),
+	storage: get('get_storage')
+}));

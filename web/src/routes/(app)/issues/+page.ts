@@ -1,10 +1,11 @@
 import { levels } from '#lib/api/catalog.gen.ts';
-import { get, listAll, pageError } from '#lib/api/client.ts';
-import { offered, pageWithin, readPaging } from '#lib/filters.ts';
-import type { PageLoad } from './$types';
+import { get, listAll } from '#lib/api/client.ts';
+import { deferred } from '#lib/deferred.ts';
+import { offered, pagedList, readPaging } from '#lib/filters.ts';
+import type { PageLoadEvent } from './$types';
 import { issueInput, readIssueFilters } from './issues.ts';
 
-export const load: PageLoad = async ({ url }) => {
+export const load = deferred(async ({ url }: PageLoadEvent) => {
 	const params = url.searchParams;
 	// The filters offer the projects and levels some issue has (from the server's counts), and
 	// whatever the address chose.
@@ -12,19 +13,16 @@ export const load: PageLoad = async ({ url }) => {
 		listAll('list_projects'),
 		get('list_issue_levels'),
 		get('list_issue_projects')
-	]).catch(pageError);
+	]);
 	const filters = readIssueFilters(params, projects);
 	const input = issueInput(filters);
 	const paging = readPaging(params);
-	const count = await get('count_issues', input).catch(pageError);
-	const page = pageWithin(paging, count.count);
-	// The cursor of list_issues is an offset.
-	const issues = await get('list_issues', {
-		...input,
-		sort: filters.sort,
-		limit: paging.perPage,
-		cursor: String((page - 1) * paging.perPage)
-	}).catch(pageError);
+	// The count and the rows load after the page shows: a text search can take a while.
+	const results = pagedList(
+		paging,
+		() => get('count_issues', input),
+		(window) => get('list_issues', { ...input, sort: filters.sort, ...window })
+	);
 
 	return {
 		filters,
@@ -34,10 +32,7 @@ export const load: PageLoad = async ({ url }) => {
 			filters.project
 		),
 		levelChoices: offered(levels.event, present.levels, filters.level),
-		count: count.count,
-		more: count.more ?? false,
-		page,
 		perPage: paging.perPage,
-		issues: issues.items ?? []
+		results
 	};
-};
+});

@@ -1,13 +1,15 @@
 import { render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
+import { session, type Session } from '#lib/session.svelte.ts';
 import AccountPage from './+page.svelte';
 
 vi.mock('$app/navigation', () => ({ invalidate: vi.fn() }));
 
 function renderAccount(user: { email: string; must_change_password?: boolean }) {
-	const session = { user: { display_name: 'Root', role: 'admin', ...user } };
+	const current = { user: { display_name: 'Root', role: 'admin', ...user } } as Session;
 
-	render(AccountPage, { data: { session } } as never);
+	session.set(() => current);
+	render(AccountPage, {} as never);
 }
 
 describe('the account page', () => {

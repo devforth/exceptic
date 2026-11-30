@@ -70,6 +70,8 @@ Every component with its variants, on sample data. Served only by the dev server
 	import Step from '#lib/components/Step.svelte';
 	import Steps from '#lib/components/Steps.svelte';
 	import PulseDot from '#lib/components/PulseDot.svelte';
+	import Loading from '#lib/components/Loading.svelte';
+	import LoadingBar from '#lib/components/LoadingBar.svelte';
 	import Select from '#lib/components/Select.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import type { StatusTone } from '#lib/components/status.ts';
@@ -1251,6 +1253,15 @@ Every component with its variants, on sample data. Served only by the dev server
 				copyTitle="Copy the token"
 				masked
 			/>
+		</Row>
+	</Section>
+
+	<Section title="Loading" id="loading">
+		<Row caption="LoadingBar: the running bar of a busy Table and of a page loading" wide>
+			<LoadingBar />
+		</Row>
+		<Row caption="Loading: a page whose data has not come yet" wide>
+			<Loading />
 		</Row>
 	</Section>
 

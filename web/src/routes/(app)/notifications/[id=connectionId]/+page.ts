@@ -1,12 +1,9 @@
-import { get, listAll, pageError } from '#lib/api/client.ts';
-import type { PageLoad } from './$types';
+import { get } from '#lib/api/client.ts';
+import { loads } from '#lib/deferred.ts';
+import { connectionFormRequests } from '#lib/notifications.ts';
+import type { PageLoadEvent } from './$types';
 
-export const load: PageLoad = async ({ params }) => {
-	const [connection, defaults, projects] = await Promise.all([
-		get('get_connection', { connection_id: params.id }),
-		get('get_connection_defaults'),
-		listAll('list_projects')
-	]).catch(pageError);
-
-	return { connection, defaults, projects };
-};
+export const load = loads(({ params }: PageLoadEvent) => ({
+	connection: get('get_connection', { connection_id: params.id }),
+	...connectionFormRequests()
+}));
