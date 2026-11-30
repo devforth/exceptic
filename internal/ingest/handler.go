@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -207,36 +208,67 @@ func (handler *Handler) ingest(w http.ResponseWriter, r *http.Request) (response
 		return map[string]string{}, nil
 	}
 
-	if handler.limiter == nil {
+	full := handler.pipeline.full()
+
+	if handler.limiter == nil && !slices.Contains(full[:], true) {
 		return handler.pipeline.accept(project, envelope, data)
 	}
 
-	return handler.acceptWithinLimits(w, project, envelope, data)
+	return handler.acceptWithinLimits(w, project, envelope, data, full)
 }
 
-// acceptWithinLimits drops the items of a category over its limit and
-// accepts the rest with 200; X-Sentry-Rate-Limits names the limited
-// categories, so the SDK pauses only them. Nothing left to store is a 429.
-func (handler *Handler) acceptWithinLimits(w http.ResponseWriter, project config.Project, envelope *sentry.Envelope, data []byte) (map[string]string, error) {
+// fullRetryAfter is the pause, in seconds, an SDK is told while the size
+// limit closes a category: about a cleanup's pass.
+const fullRetryAfter = 60
+
+// acceptWithinLimits drops the items of a category over its rate limit, or
+// closed by the size limit (full), and accepts the rest with 200;
+// X-Sentry-Rate-Limits names the limited categories, so the SDK pauses only
+// them. Nothing left to store is a 429.
+func (handler *Handler) acceptWithinLimits(w http.ResponseWriter, project config.Project, envelope *sentry.Envelope, data []byte, full [categoryCount]bool) (map[string]string, error) {
 	now := handler.now()
 	wanted := countItems(envelope)
-	decision := handler.limiter.take(project.ID, wanted, now)
+	counted := wanted
+
+	// What the size limit refuses is not counted against the rate limits.
+	for kind, closed := range full {
+		if closed {
+			counted[kind] = 0
+		}
+	}
+
+	decision := rateDecision{}
+
+	if handler.limiter != nil {
+		decision = handler.limiter.take(project.ID, counted, now)
+		handler.warnLimited(project, decision)
+	}
+
+	reasons := [categoryCount]dropReason{dropRateLimit, dropRateLimit}
+
+	for kind, closed := range full {
+		if closed && wanted[kind] > 0 {
+			decision.limited[kind], reasons[kind] = true, dropFull
+			decision.retryAfter = max(decision.retryAfter, fullRetryAfter)
+		}
+	}
+
+	refund := func(err error) {
+		if err != nil && handler.limiter != nil {
+			handler.limiter.refund(project.ID, decision.counted(counted), now)
+		}
+	}
 
 	if !decision.any() {
 		response, err := handler.pipeline.accept(project, envelope, data)
-
-		if err != nil {
-			handler.limiter.refund(project.ID, wanted, now)
-		}
+		refund(err)
 
 		return response, err
 	}
 
-	handler.warnLimited(project, decision)
-
 	for kind, limited := range decision.limited {
 		if limited {
-			handler.dropped.add(project, dropRateLimit, dropKind(kind), int64(wanted[kind]), now)
+			handler.dropped.add(project, reasons[kind], dropKind(kind), int64(wanted[kind]), now)
 		}
 	}
 
@@ -251,7 +283,7 @@ func (handler *Handler) acceptWithinLimits(w http.ResponseWriter, project config
 	response, err := handler.pipeline.accept(project, envelope, envelope.Encode())
 
 	if err != nil {
-		handler.limiter.refund(project.ID, decision.counted(wanted), now)
+		refund(err)
 
 		return nil, err
 	}

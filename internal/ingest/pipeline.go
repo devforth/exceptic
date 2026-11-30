@@ -30,6 +30,9 @@ type Pipeline struct {
 
 	// MaxInboxBytes: beyond it new envelopes get 429.
 	MaxInboxBytes int64
+	// MaxDatabaseBytes: the size limit (0: off), which full holds.
+	MaxDatabaseBytes int64
+	wasFull          atomic.Bool
 	// BatchSize, BatchBytes and BatchWait bound one write.
 	BatchSize  int
 	BatchBytes int
@@ -501,4 +504,31 @@ func unencodable(err error) bool {
 	)
 
 	return errors.As(err, &marshaler) || errors.As(err, &unsupported)
+}
+
+// full is the categories the size limit closes now: logs from
+// config.FullLogsPercent of it, events too from FullEventsPercent, so a flood
+// faster than the cleanup cannot take the database past its limit. Closing
+// and opening are logged once each.
+func (pipeline *Pipeline) full() [categoryCount]bool {
+	var closed [categoryCount]bool
+
+	if pipeline.MaxDatabaseBytes == 0 {
+		return closed
+	}
+
+	held := pipeline.store.HeldEstimate()
+	closed[categoryLogs] = held*100 >= pipeline.MaxDatabaseBytes*config.FullLogsPercent
+	closed[categoryEvents] = held*100 >= pipeline.MaxDatabaseBytes*config.FullEventsPercent
+
+	if was := pipeline.wasFull.Swap(closed[categoryLogs]); was != closed[categoryLogs] {
+		if closed[categoryLogs] {
+			pipeline.logger.Warn("database full: new logs are refused until the cleanup brings the data under the limit, events too past their share",
+				"held", config.FormatSize(held), "limit", config.FormatSize(pipeline.MaxDatabaseBytes), "events_from_percent", config.FullEventsPercent)
+		} else {
+			pipeline.logger.Info("database under its limit again: logs and events are accepted", "held", config.FormatSize(held))
+		}
+	}
+
+	return closed
 }

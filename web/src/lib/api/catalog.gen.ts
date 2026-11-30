@@ -1679,7 +1679,7 @@ export const help = {
 			'Color': 'The color of the project\'s badge in lists and emails.',
 			'DSN': 'The address the app\'s Sentry SDK sends to. Safe to put in browser code: it only allows sending to this project. Reset DSN on the Installation page gives a new one and stops the old one.',
 			'Disk share': 'The part of MAX_DATABASE_SIZE the project may take. When it reaches 99% of it, the project\'s own oldest data is deleted down to 80% of its share, so a flood in one project does not push out the others. 100% means no limit of its own.',
-			'Dropped': 'What the project sent in the last 24 hours that was not stored: over its rate limit, the server busy, too large or unreadable. Resets on restart.',
+			'Dropped': 'What the project sent in the last 24 hours that was not stored: over its rate limit, the server busy, the database full, too large or unreadable. Resets on restart.',
 			'History kept': 'The oldest record of each kind still stored. When the database is full, the least useful data goes first (Retention).',
 			'Logs': 'Log levels to store; others are dropped. Errors of every level are always stored.',
 			'Paused': 'While paused, nothing the project\'s apps send is stored or notified.',
@@ -1691,6 +1691,6 @@ export const help = {
 		},
 	},
 	settings: {
-		MAX_DATABASE_SIZE: 'When the data reaches 99% of it, the least useful data is deleted until it is at 80%. Give the disk 1.3 times this. At least 500MB; 0 turns the limit off.',
+		MAX_DATABASE_SIZE: 'When the data reaches 99% of it, the least useful data is deleted until it is at 80%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Give the disk 1.3 times this. At least 500MB; 0 turns the limit off.',
 	}
 } as const;

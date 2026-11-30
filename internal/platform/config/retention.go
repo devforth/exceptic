@@ -28,6 +28,11 @@ const (
 	// and deletes down to CleanupStopPercent.
 	CleanupStartPercent = 99
 	CleanupStopPercent  = 80
+	// A limit holds when ingest outpaces the cleanup: from FullLogsPercent of
+	// it new logs are refused (429), from FullEventsPercent new events too,
+	// until the cleanup brings the data under (ingest.Pipeline.full).
+	FullLogsPercent   = 100
+	FullEventsPercent = 105
 	// CleanupFilesPercent: when the files still take more than this part of
 	// the limit after compacting, a cleanup runs whatever the data held.
 	CleanupFilesPercent = 125

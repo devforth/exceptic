@@ -18,6 +18,7 @@ const (
 	DropIncomplete   = "incomplete"     // not within 10 s (408), or the client hung up mid-body
 	DropSDKRateLimit = "sdk_rate_limit" // the SDK held back while a rate limit paused it
 	DropSDKOverflow  = "sdk_overflow"   // the SDK's queue, buffer or offline cache was full
+	DropFull         = "full"           // the data over config.FullLogsPercent (logs) or FullEventsPercent (events) of MAX_DATABASE_SIZE
 )
 
 // DropReasons say each reason for people.
@@ -29,4 +30,5 @@ var DropReasons = map[string]string{
 	DropIncomplete:   "not received whole",
 	DropSDKRateLimit: "held back by the SDK during a rate limit",
 	DropSDKOverflow:  "the SDK's queue was full",
+	DropFull:         "database full, the cleanup catching up",
 }

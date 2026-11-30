@@ -69,6 +69,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 	sink := ingest.StoreSink{Logger: logger, Notifier: notifier, PublicURL: settings.Notifications.PublicURL, Recording: settings.Recording}
 	pipeline := ingest.NewPipeline(logger, settings, registry, db, sink)
 	pipeline.MaxInboxBytes = config.MaxInboxBytes(settings.Retention.MaxDatabaseBytes)
+	pipeline.MaxDatabaseBytes = settings.Retention.MaxDatabaseBytes
 
 	if err := noticeStorage(db, registry, notifier, pipeline.Dropped(), logger, settings.Notifications.PublicURL); err != nil {
 		_ = notifier.Close(ctx)

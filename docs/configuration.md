@@ -72,7 +72,7 @@ Nothing is deleted by age. Data stays until the database nears its size limit.
 
 | Variable | Default | |
 |---|---|---|
-| `MAX_DATABASE_SIZE` | `2GB` | When the data reaches 99% of it, the least useful data is deleted until it is at 80%. Give the disk 1.3 times this. At least `500MB`; `0` turns the limit off. |
+| `MAX_DATABASE_SIZE` | `2GB` | When the data reaches 99% of it, the least useful data is deleted until it is at 80%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Give the disk 1.3 times this. At least `500MB`; `0` turns the limit off. |
 
 The cleanup deletes in this order:
 
