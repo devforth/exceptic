@@ -5,13 +5,13 @@
 #
 #   tools/load/run.sh <cpus> <memory> <seconds> [database dir]
 #   tools/load/run.sh 1 512m 120
-#   DSN=http://<key>@127.0.0.1:18000/<id> tools/load/run.sh 1 512m 120 data/flood-run4-start
+#   tools/load/run.sh 2 512m 1200 data/grow8   (a copy of it: DSN of its first project, through the REST API)
 #
 # Environment: IMAGE (default exceptic:load, built from this checkout when missing), WORKERS (8 SDK
 # processes), MAX_DATABASE_SIZE (1500MB), LIMITS=off (no per-project rate limits), PORT (18000),
 # SENTRY_NODE_DIR (a directory whose node_modules has @sentry/node; default ../sentry-playground),
-# DSN (a project of the database dir, required with one; without a database dir the script sets up
-# an admin and adds a project), LOGS (logs per error, 5; 0 sends errors only). Needs curl and jq.
+# DSN (a project of the database dir; by default its first project's, read through the REST API;
+# without a database dir the script sets up an admin and adds a project), LOGS (logs per error, 5; 0 sends errors only). Needs curl and jq.
 # Results go to data/load-runs/<time>-<cpus>-<memory>/.
 set -eu
 
@@ -19,10 +19,6 @@ set -eu
 
 cpus=$1 memory=$2 seconds=$3 source=${4:-}
 dsn=${DSN:-}
-[ -z "$source" ] || [ -n "$dsn" ] || {
-	echo "DSN is required with a database dir: the DSN of one of its projects, with host 127.0.0.1:${PORT:-18000}" >&2
-	exit 2
-}
 cd "$(dirname "$0")/../.."
 image=${IMAGE:-exceptic:load}
 port=${PORT:-18000}
@@ -39,10 +35,12 @@ limits=""
 [ "${LIMITS:-on}" = off ] && limits="-e RATE_LIMIT_EVENTS_PER_MINUTE=0 -e RATE_LIMIT_LOGS_PER_MINUTE=0"
 
 docker rm -f "$name" >/dev/null 2>&1 || true
+# A token of this run only: the REST API gives the DSN of a copied database's project.
+token=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')
 # shellcheck disable=SC2086 # limits are several words or none
 docker run -d --name "$name" --user "$(id -u):$(id -g)" -v "$PWD/$data:/data" \
 	--cpus "$cpus" --memory "$memory" --memory-swap "$memory" -p "127.0.0.1:$port:8000" \
-	-e LOG_LEVEL=debug -e LOG_FORMAT=json \
+	-e LOG_LEVEL=debug -e LOG_FORMAT=json -e API_TOKEN="$token" \
 	-e ADMIN_EMAIL=admin -e ADMIN_PASSWORD=load-password-123 -e MAX_DATABASE_SIZE="${MAX_DATABASE_SIZE:-1500MB}" $limits \
 	"$image" >/dev/null
 
@@ -60,6 +58,11 @@ fail() {
 	docker rm -f "$name" >/dev/null 2>&1 || true
 	exit 1
 }
+
+if [ -z "$dsn" ] && [ -n "$source" ]; then
+	dsn=$(curl -fsS -H "Authorization: Bearer $token" "http://127.0.0.1:$port/api/v1/list_projects" | jq -r '.items[0].dsn // empty') || true
+	[ -n "$dsn" ] || fail "no project in the database dir"
+fi
 
 if [ -z "$dsn" ]; then
 	# The env login opens the first admin's setup, which starts a session.
