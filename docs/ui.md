@@ -15,7 +15,25 @@ A project is one service (backend, frontend, worker) with its own DSN. Deleting 
 | Disk share | The part of MAX_DATABASE_SIZE the project may take. When it reaches 90% of it, the project's own oldest data is deleted down to 70% of its share, so a flood in one project does not push out the others. 100% means no limit of its own. |
 | Allowed domains | Sites whose browsers may send to the project, e.g. `https://app.example.com` or `https://*.example.com`. Empty: any site. Backend apps are not checked. |
 | History kept | The oldest record of each kind still stored. When the database is full, the least useful data goes first ([Retention](configuration.md#retention)). |
-| Dropped | What the project sent in the last 24 hours that was not stored: over its rate limit, over its part of the queue, the queue full (storing behind), the database compacting or full, the server busy, too large or unreadable. Resets on restart. |
+| Dropped | What was sent in the last 24 hours and not stored, by reason (below). Resets on restart. |
+
+## Dropped
+
+Why something sent was not stored.
+
+| Reason | |
+|---|---|
+| rate limit | Over `RATE_LIMIT_EVENTS_PER_MINUTE` or `RATE_LIMIT_LOGS_PER_MINUTE`; the SDK pauses until the minute ends. |
+| over its part of the queue | The queue was half full and the project held its part of it ([Ingest](configuration.md#ingest)), so one flooding project does not hold back the others. |
+| queue full, storing behind | The whole queue was full: the server receives faster than it stores. |
+| database compacting | A compaction held writes longer than a request may wait ([Ingest](configuration.md#ingest)). |
+| database full, the cleanup catching up | The data reached `MAX_DATABASE_SIZE` before the cleanup freed room; logs stop first, errors a little later. |
+| server busy | Too many requests being read at once, or the database failing. |
+| too large | A request over the size a request may have. |
+| unreadable | Not a Sentry envelope, or a body that cannot be decoded. |
+| not received whole | The body arrived too slowly, or the app hung up. |
+| held back by the SDK during a rate limit | The SDK reported it dropped these while the server told it to pause. |
+| the SDK's queue was full | The SDK reported it dropped these because its own send queue was full. |
 
 ## Notifications
 
