@@ -67,6 +67,21 @@ type Store struct {
 	// and for writing by a compaction part (compactRange): goleveldb repeats a
 	// range compaction as long as new files come, so none may come meanwhile.
 	ingestWrites sync.RWMutex
+	// held counts the parts holding ingestWrites, the envelopes waiting for
+	// them and their bytes; heldEnd closes when the last part ends.
+	heldMutex   sync.Mutex
+	heldDrained *sync.Cond
+	heldParts   int
+	heldEnd     chan struct{}
+	waiting     int
+	waitingSize int64
+	waitingBy   map[int]int64
+
+	// AppendWait, AppendWaitBytes and AppendWaiters bound what waits for a
+	// part (config.CompactionWait, CompactionWaitBytes, CompactionWaiters).
+	AppendWait      time.Duration
+	AppendWaitBytes int64
+	AppendWaiters   int
 
 	// HoldsIngest (config.Retention.CleanupHoldsIngest): a run's steps hold
 	// cleanupHold, so ingest's Write waits for them and envelopes wait in the
@@ -134,7 +149,9 @@ func open(engine kv.Engine) (*Store, error) {
 	formatKey := schema.Reserve(formatName)
 	database := &Store{schema: schema, collections: defineCollections(schema), formatKey: formatKey, now: time.Now, messageStart: map[string]uint64{},
 		goneProjects: map[int]bool{}, contacted: map[int]time.Time{}, inboxProjects: map[int]int64{}, cleanupWake: make(chan struct{}, 1),
-		compactionWake: make(chan struct{}, 1)}
+		compactionWake: make(chan struct{}, 1), AppendWait: config.CompactionWait, AppendWaitBytes: config.CompactionWaitBytes,
+		AppendWaiters: config.CompactionWaiters, waitingBy: map[int]int64{}}
+	database.heldDrained = sync.NewCond(&database.heldMutex)
 
 	db, err := kv.OpenDB(engine, schema)
 

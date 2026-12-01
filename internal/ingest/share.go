@@ -48,7 +48,7 @@ func (pipeline *Pipeline) inboxShare(project config.Project) int64 {
 		}
 	}
 
-	share := int64(float64(pipeline.MaxInboxBytes) * float64(own) / float64(total))
+	share := min(int64(float64(pipeline.MaxInboxBytes)*float64(own)/float64(total)*config.InboxShareFactor), pipeline.MaxInboxBytes)
 
 	floor := max(pipeline.MinInboxShare, pipeline.MaxInboxBytes*config.MinInboxSharePercent/100)
 

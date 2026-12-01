@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"os"
 	"strconv"
@@ -545,19 +546,21 @@ func TestCompactionsTakeStaleOffOnce(t *testing.T) {
 
 // With CompactionHoldsIngest a compaction part holds ingest's writes for its
 // time: goleveldb's range compaction goes on for as long as new files overlap
-// its range, so none may come. An envelope is refused at once (ErrCompacting,
-// ingest answers 429), a batch of the writer waits for the part to end and is
-// written then.
+// its range, so none may come. An envelope and a batch of the writer wait
+// for the part to end and are written then.
 func TestCompactionPartHoldsIngest(t *testing.T) {
 	database := liveStore(t)
 	database.CompactionHoldsIngest = true
-	written := make(chan error, 1)
-
-	var appendErr error
+	appended, written := make(chan error, 1), make(chan error, 1)
 
 	database.whileCompacting = func() {
 		database.whileCompacting = nil
-		_, appendErr = database.Append(1, scenarioNow, []byte(`{}`))
+
+		go func() {
+			_, err := database.Append(1, scenarioNow, []byte(`{}`))
+
+			appended <- err
+		}()
 
 		go func() {
 			_, err := database.Write([]Envelope{{}})
@@ -566,6 +569,8 @@ func TestCompactionPartHoldsIngest(t *testing.T) {
 		}()
 
 		select {
+		case err := <-appended:
+			t.Errorf("an envelope was appended during a compaction part (%v)", err)
 		case err := <-written:
 			t.Errorf("a batch was written during a compaction part (%v)", err)
 		case <-time.After(200 * time.Millisecond):
@@ -576,17 +581,167 @@ func TestCompactionPartHoldsIngest(t *testing.T) {
 		t.Fatal(finished, err)
 	}
 
-	if !errors.Is(appendErr, ErrCompacting) {
-		t.Errorf("an envelope during a part: %v, want ErrCompacting", appendErr)
+	for _, done := range []chan error{appended, written} {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("what the part held was never written")
+		}
 	}
 
-	select {
-	case err := <-written:
-		if err != nil {
-			t.Fatal(err)
+	if database.InboxBytes() == 0 {
+		t.Error("the envelope that waited is not in the inbox")
+	}
+}
+
+// An envelope that waited for a part goes in before the next part, which
+// would otherwise take the lock first and hold it again.
+func TestWaitingEnvelopeGoesInBetweenParts(t *testing.T) {
+	database := liveStore(t)
+	database.CompactionHoldsIngest = true
+	appended := make(chan error, 1)
+	parts := 0
+
+	database.whileCompacting = func() {
+		parts++
+
+		if parts == 1 {
+			go func() {
+				_, err := database.Append(1, scenarioNow, []byte(`{}`))
+
+				appended <- err
+			}()
+
+			waitUntil(t, func() bool { return database.waitingBytes() > 0 })
+
+			return
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the batch held by the part was never written")
+
+		if parts == 2 && database.InboxBytes() == 0 {
+			t.Error("the second part started before the envelope waiting for the first went in")
+		}
+	}
+
+	if finished, err := database.compact(true, database.logs, database.events); err != nil || !finished {
+		t.Fatal(finished, err)
+	}
+
+	if parts < 2 {
+		t.Fatalf("%d parts, want at least 2", parts)
+	}
+
+	if err := <-appended; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitUntil waits for done, failing the test after 10 s.
+func waitUntil(t *testing.T, done func() bool) {
+	t.Helper()
+
+	for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+	}
+}
+
+// One project waits with at most half of the room; waiters are counted too.
+func TestWaitingRoomIsShared(t *testing.T) {
+	database := liveStore(t)
+	database.AppendWaitBytes = 100
+	database.AppendWaiters = 3
+	release := database.HoldIngest()
+
+	unbounded := InboxLimit{Total: math.MaxInt64, Own: math.MaxInt64}
+	waiting := make(chan error, 3)
+
+	wait := func(projectID int, holds int64) {
+		limit := unbounded
+		limit.Holds = holds
+
+		go func() {
+			_, err := database.AppendWithin(context.Background(), projectID, scenarioNow, []byte(`{}`), limit)
+
+			waiting <- err
+		}()
+	}
+
+	waitFor := func(count int) {
+		t.Helper()
+
+		for deadline := time.Now().Add(5 * time.Second); database.waiters() != count; {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d waiting, want %d", database.waiters(), count)
+			}
+
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	wait(1, 40)
+	wait(1, 10)
+	waitFor(2)
+
+	if _, err := database.AppendWithin(context.Background(), 1, scenarioNow, []byte(`{}`), InboxLimit{Total: math.MaxInt64, Own: math.MaxInt64, Holds: 10}); !errors.Is(err, ErrCompacting) {
+		t.Errorf("a project over half of the room: %v, want ErrCompacting", err)
+	}
+
+	wait(2, 40)
+	waitFor(3)
+
+	if _, err := database.AppendWithin(context.Background(), 3, scenarioNow, []byte(`{}`), InboxLimit{Total: math.MaxInt64, Own: math.MaxInt64, Holds: 1}); !errors.Is(err, ErrCompacting) {
+		t.Errorf("past the waiters: %v, want ErrCompacting", err)
+	}
+
+	release()
+
+	for range 3 {
+		if err := <-waiting; err != nil {
+			t.Errorf("a waiting envelope after the part: %v", err)
+		}
+	}
+
+	if database.waitingBytes() != 0 || len(database.waitingBy) != 0 {
+		t.Errorf("waiting %d bytes, by project %v after the part", database.waitingBytes(), database.waitingBy)
+	}
+}
+
+// Waiting is bounded: by AppendWait, by AppendWaitBytes, and by the request.
+func TestWaitForPartIsBounded(t *testing.T) {
+	database := liveStore(t)
+	database.AppendWait = 50 * time.Millisecond
+	database.AppendWaitBytes = 10
+	release := database.HoldIngest()
+
+	defer release()
+
+	started := time.Now()
+
+	if _, err := database.Append(1, scenarioNow, []byte(`{}`)); !errors.Is(err, ErrCompacting) || time.Since(started) < database.AppendWait {
+		t.Errorf("past the wait: %v after %v, want ErrCompacting after %v", err, time.Since(started), database.AppendWait)
+	}
+
+	started = time.Now()
+
+	if _, err := database.Append(1, scenarioNow, []byte(`{"over":"ten bytes"}`)); !errors.Is(err, ErrCompacting) || time.Since(started) >= database.AppendWait {
+		t.Errorf("over the bytes: %v after %v, want ErrCompacting at once", err, time.Since(started))
+	}
+
+	database.AppendWait = time.Minute
+	ctx, cancel := context.WithCancel(context.Background())
+
+	time.AfterFunc(50*time.Millisecond, cancel)
+
+	if _, err := database.AppendWithin(ctx, 1, scenarioNow, []byte(`{}`), InboxLimit{Total: math.MaxInt64, Own: math.MaxInt64}); !errors.Is(err, context.Canceled) {
+		t.Errorf("a cancelled request: %v, want context.Canceled", err)
+	}
+
+	if database.InboxBytes() != 0 || database.waitingBytes() != 0 {
+		t.Errorf("inbox %d, waiting %d bytes after refusals", database.InboxBytes(), database.waitingBytes())
 	}
 }
 
@@ -672,10 +827,10 @@ func TestCleanupDoneIsTold(t *testing.T) {
 	}
 }
 
-// With CompactionHoldsIngest an envelope refused during a part counts as
+// With CompactionHoldsIngest an envelope waiting during a part counts as
 // ingest: the parts after it wait for ingest to be quiet again, the
 // compaction stays pending.
-func TestRefusedEnvelopeStopsTheNextPart(t *testing.T) {
+func TestWaitingEnvelopeStopsTheNextPart(t *testing.T) {
 	database, engine := openRecording(t, t.TempDir())
 	database.CompactionHoldsIngest = true
 	liveData(t, database)
@@ -689,9 +844,13 @@ func TestRefusedEnvelopeStopsTheNextPart(t *testing.T) {
 	database.whileCompacting = func() {
 		database.whileCompacting = nil
 
-		if _, err := database.Append(1, scenarioNow, []byte(`{}`)); !errors.Is(err, ErrCompacting) {
-			t.Errorf("an envelope during a part: %v, want ErrCompacting", err)
-		}
+		go func() {
+			if _, err := database.Append(1, scenarioNow, []byte(`{}`)); err != nil {
+				t.Errorf("an envelope during a part: %v", err)
+			}
+		}()
+
+		waitUntil(t, func() bool { return database.waitingBytes() > 0 })
 	}
 
 	compactCleanups(t, database)
@@ -699,4 +858,12 @@ func TestRefusedEnvelopeStopsTheNextPart(t *testing.T) {
 	if compaction := storedRun(t, database, run.Sequence).Compaction; compaction.Status != store.CompactionPending || len(engine.taken()) != 1 {
 		t.Fatalf("after an envelope refused during the first part: %+v", compaction)
 	}
+}
+
+// waiters are the envelopes waiting for a part.
+func (database *Store) waiters() int {
+	database.heldMutex.Lock()
+	defer database.heldMutex.Unlock()
+
+	return database.waiting
 }

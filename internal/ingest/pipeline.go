@@ -51,6 +51,9 @@ type Pipeline struct {
 	fresh  chan database.InboxEntry
 	missed atomic.Bool
 	wake   chan struct{}
+	// running ends when Run's context does: envelopes waiting for a compaction part stop.
+	running     context.Context
+	stopRunning context.CancelFunc
 
 	stored atomic.Int64 // envelopes stored since start
 	// withData are the projects with an issue or a log, read every shareRefresh (inboxShare).
@@ -80,9 +83,15 @@ func NewPipeline(logger *slog.Logger, settings *config.Config, projects config.P
 		MaxInboxBytes: config.MaxInboxBytes(config.DefaultMaxDatabaseBytes), MinInboxShare: MaxBodyBytes, LogsPerMessage: config.LogsPerMessage, EventsPerIssue: config.EventsPerIssuePerMinute, BatchSize: 512, BatchBytes: 4 << 20, BatchWait: 5 * time.Millisecond, ParseBytes: 32 << 20, Rescan: 10 * time.Second,
 		fresh: make(chan database.InboxEntry, 4*runtime.GOMAXPROCS(0)), wake: make(chan struct{}, 1), progress: make(chan struct{}),
 	}
+	pipeline.running, pipeline.stopRunning = context.WithCancel(context.Background())
 	handler.pipeline = pipeline
 
 	return pipeline
+}
+
+// EndWaits refuses the envelopes waiting for a compaction part; shutdown calls it first.
+func (pipeline *Pipeline) EndWaits() {
+	pipeline.stopRunning()
 }
 
 // Handler serves POST /api/{projectID}/envelope/.
@@ -128,12 +137,21 @@ func (pipeline *Pipeline) setWriting(writing bool) {
 // inboxFullRetry is the Retry-After, in seconds, of an envelope refused while the inbox is full.
 const inboxFullRetry = "10"
 
-func (pipeline *Pipeline) accept(project config.Project, envelope *sentry.Envelope, body []byte) (map[string]string, error) {
-	limit := database.InboxLimit{Total: pipeline.MaxInboxBytes, Own: pipeline.inboxShare(project)}
-	entry, err := pipeline.store.AppendWithin(project.ID, pipeline.handler.now(), body, limit)
+// accept appends body to the inbox, waiting out a compaction part; held: the request's reading buffers.
+func (pipeline *Pipeline) accept(ctx context.Context, project config.Project, envelope *sentry.Envelope, body []byte, held int64) (map[string]string, error) {
+	waitCtx, cancel := context.WithCancel(ctx)
+
+	defer cancel()
+	defer context.AfterFunc(pipeline.running, cancel)()
+
+	limit := database.InboxLimit{Total: pipeline.MaxInboxBytes, Own: pipeline.inboxShare(project),
+		SharedFrom: pipeline.MaxInboxBytes * config.InboxSharesFromPercent / 100, Holds: held}
+	entry, err := pipeline.store.AppendWithin(waitCtx, project.ID, pipeline.handler.now(), body, limit)
 
 	switch {
-	case errors.Is(err, database.ErrCompacting):
+	case errors.Is(err, context.Canceled) && ctx.Err() != nil:
+		return nil, errHungUp
+	case errors.Is(err, database.ErrCompacting), errors.Is(err, context.Canceled):
 		return nil, errCompacting
 	case errors.Is(err, database.ErrInboxFull):
 		return nil, errInboxFull
@@ -174,6 +192,8 @@ func (pipeline *Pipeline) markContact(projectID int, key string, at time.Time) {
 }
 
 func (pipeline *Pipeline) Run(ctx context.Context) {
+	context.AfterFunc(ctx, pipeline.stopRunning)
+
 	workers := runtime.GOMAXPROCS(0)
 
 	// Small queues: envelopes wait in the inbox on disk, not in memory.

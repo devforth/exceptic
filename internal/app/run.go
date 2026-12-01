@@ -54,6 +54,8 @@ func (app *App) Run(ctx context.Context, listener net.Listener) error {
 
 		defer cancel()
 
+		app.pipeline.EndWaits()
+
 		if err := httpServer.Shutdown(shutdownCtx); err != nil {
 			return fmt.Errorf("shutdown: %w", err)
 		}

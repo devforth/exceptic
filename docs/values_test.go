@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/exceptic/docs"
 	"github.com/devforth/exceptic/internal/fixtures"
 	"github.com/devforth/exceptic/internal/ingest"
 	"github.com/devforth/exceptic/internal/platform/config"
@@ -21,6 +22,17 @@ type value = fixtures.DocValue
 
 // TestDocsValues: the numbers, defaults and lists the documents state come
 // from the code (package tests check the values their package keeps to itself).
+// Every reason the Dropped dialog shows has its hint in docs/ui.md.
+func TestDropReasonsAreDescribed(t *testing.T) {
+	described := docs.Fields()["Dropped"]
+
+	for reason, text := range store.DropReasons {
+		if described[text] == "" {
+			t.Errorf("docs/ui.md, Dropped, has no row %q (%s)", text, reason)
+		}
+	}
+}
+
 func TestDocsValues(t *testing.T) {
 	notifyLevels := strings.Join(config.NotifyLevels, "` and `")
 	diskFactor := fmt.Sprintf("%g", 1+float64(config.StalePercent+config.InboxPercent)/100)
@@ -50,7 +62,12 @@ func TestDocsValues(t *testing.T) {
 		value{Phrase: "| `NOTIFY_KEEP_SENT` | `{}` |", Value: days(config.DefaultNotifyKeepSent)},
 		value{Phrase: "| `NOTIFY_KEEP_FAILED` | `{}` |", Value: days(config.DefaultNotifyKeepFailed)},
 		value{Phrase: "keeps at least {}% of the queue", Value: config.MinInboxSharePercent},
+		value{Phrase: "Once the queue is {}% full", Value: config.InboxSharesFromPercent},
+		value{Phrase: "multiplied by {}:", Value: config.InboxShareFactor},
 		value{Phrase: "of the queue, and at least {} MB", Value: ingest.MaxBodyBytes >> 20},
+		value{Phrase: "a request waits for it, at most {} s", Value: int(config.CompactionWait / time.Second)},
+		value{Phrase: "while at most {} requests wait", Value: config.CompactionWaiters},
+		value{Phrase: "holding at most {} MB", Value: config.CompactionWaitBytes >> 20},
 		value{Phrase: "| `MAX_DATABASE_SIZE` | `{}` |", Value: size(config.DefaultMaxDatabaseBytes)},
 		value{Phrase: "reaches {}% of it, the least useful", Value: config.CleanupStartPercent},
 		value{Phrase: "an email, up to {} characters", Value: config.MaxEmail},

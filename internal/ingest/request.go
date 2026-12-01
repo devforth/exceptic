@@ -45,6 +45,7 @@ type requestBody struct {
 	stream  io.Reader
 	read    []byte // what header read of the stream
 	closers []func()
+	held    int64 // reserved by hold
 }
 
 func openBody(w http.ResponseWriter, r *http.Request, budget *readBudget, projectID int) (*requestBody, error) {
@@ -228,12 +229,16 @@ func (body *requestBody) hold(budget *readBudget, projectID, size int) bool {
 	}
 
 	body.closers = append(body.closers, func() { budget.release(projectID, int64(size)) })
+	body.held += int64(size)
 
 	return true
 }
 
-// errCompacting: a compaction part of the database runs (seconds), during which nothing is written.
+// errCompacting: the envelope could not wait out a compaction part.
 var errCompacting = &requestError{status: http.StatusTooManyRequests, message: "server is compacting its database", retryAfter: "5", dropAs: dropCompacting}
+
+// errHungUp: the client hung up while its envelope waited for a compaction part.
+var errHungUp = &requestError{status: http.StatusBadRequest, message: "client hung up while waiting", incomplete: true}
 
 // errBusy asks the SDK to retry in a second.
 var errBusy = &requestError{status: http.StatusTooManyRequests, message: "server is busy reading other envelopes", retryAfter: "1"}
