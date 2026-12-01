@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -266,9 +267,10 @@ type ProjectStorage struct {
 }
 
 // Storage is the data the whole database holds and its limit, which the
-// cleanup acts on, with the parts of the projects within access.
-func (service *Projects) Storage(ctx context.Context, access store.Access) (Storage, error) {
-	usage, err := service.store.ProjectUsage(ctx)
+// cleanup acts on, with the parts of the projects within access, of only
+// those given (nil: all; empty: none).
+func (service *Projects) Storage(ctx context.Context, access store.Access, only []int) (Storage, error) {
+	usage, err := service.store.ProjectUsage(ctx, only)
 
 	if err != nil {
 		return Storage{}, err
@@ -288,6 +290,10 @@ func (service *Projects) Storage(ctx context.Context, access store.Access) (Stor
 	storage.OtherBytes = used
 
 	for _, project := range service.Visible(access) {
+		if only != nil && !slices.Contains(only, project.ID) {
+			continue
+		}
+
 		part := ProjectStorage{ID: project.ID, Name: project.Name, Oldest: usage.Oldest[project.ID]}
 
 		part.LimitBytes = store.ShareLimit(storage.LimitBytes, project.DiskShare)
@@ -339,7 +345,7 @@ func (service *Projects) Contact(ctx context.Context, access store.Access, proje
 		return Contact{}, err
 	}
 
-	usage, err := service.store.ProjectUsage(ctx)
+	usage, err := service.store.ProjectUsage(ctx, []int{projectID})
 	receivedAt, received := usage.LastReceived[projectID]
 	// Data stored before a DSN reset tells nothing of the new key.
 	contact := Contact{Received: received, Connected: received && (stored.KeyChangedAt == nil || receivedAt.After(*stored.KeyChangedAt))}

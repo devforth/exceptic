@@ -12,7 +12,7 @@ import (
 func usage(t *testing.T, database *Store) store.ProjectUsage {
 	t.Helper()
 
-	usage, err := database.ProjectUsage(context.Background())
+	usage, err := database.ProjectUsage(context.Background(), nil)
 
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +63,16 @@ func TestProjectUsage(t *testing.T) {
 
 	if !got.LastReceived[1].Equal(now.Add(2*time.Second)) || !got.LastReceived[2].Equal(now) {
 		t.Errorf("last received %v", got.LastReceived)
+	}
+
+	// Asked for one project, only its last received and oldest kept are read; sizes stay of all.
+	if one, err := database.ProjectUsage(ctx, []int{2}); err != nil || len(one.LastReceived) != 1 || one.Oldest[1] != (store.OldestKept{}) ||
+		one.Oldest[2] == (store.OldestKept{}) || one.Bytes[1] == 0 {
+		t.Errorf("only project 2: %+v, %v", one, err)
+	}
+
+	if none, err := database.ProjectUsage(ctx, []int{}); err != nil || len(none.LastReceived) != 0 || len(none.Oldest) != 0 || none.Live == 0 {
+		t.Errorf("no project: %+v, %v", none, err)
 	}
 
 	if err := database.DeleteProject(ctx, 2); err != nil {

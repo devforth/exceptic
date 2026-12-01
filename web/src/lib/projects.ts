@@ -121,7 +121,10 @@ export function errorsKept(oldest: Oldest | undefined, now = Date.now()): string
 	return `errors kept ${ageText(days)}`;
 }
 
-type ProjectPart = NonNullable<Out<'get_storage'>['projects']>[number];
+export type ProjectPart = NonNullable<Out<'get_storage'>['projects']>[number];
+
+/** The budget a disk share is of: get_storage, or get_project_defaults for a new project. */
+export type DiskBudget = Pick<Out<'get_storage'>, 'limit' | 'limit_bytes' | 'used'>;
 
 /** The projects' parts of the database, the largest first: the storage bar and its legend. */
 export function partsBySize(storage: Out<'get_storage'>): ProjectPart[] {

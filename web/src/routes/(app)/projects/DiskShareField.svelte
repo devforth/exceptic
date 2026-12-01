@@ -1,35 +1,34 @@
 <!--
 @component
 The disk share of a project: the database's budget, the share on a slider with what it allows,
-what a saved project uses and the history it keeps now (from get_storage) and how the cleanup by size uses it, told from
+what a saved project uses and the history it keeps now (usage) and how the cleanup by size uses it, told from
 the generated steps and rules of the cleanup.
 -->
 <script lang="ts">
 	import { cleanupRules, cleanupSteps, diskShare, help } from '#lib/api/catalog.gen.ts';
-	import type { Out } from '#lib/api/client.ts';
 	import Facts from '#lib/components/Facts.svelte';
 	import Notice from '#lib/components/Notice.svelte';
 	import Slider from '#lib/components/Slider.svelte';
 	import { formatSize } from '#lib/format.ts';
-	import { keptFacts } from '#lib/projects.ts';
+	import { keptFacts, type DiskBudget, type ProjectPart } from '#lib/projects.ts';
 
 	type Props = {
 		value: number;
-		storage: Out<'get_storage'>;
-		/** A saved project: what it keeps now. */
-		projectId?: number;
+		budget: DiskBudget;
+		/** A saved project: what it uses and keeps now. */
+		usage?: ProjectPart;
+		saved?: boolean;
 		error?: string;
 	};
 
-	let { value: share = $bindable(), storage, projectId, error }: Props = $props();
+	let { value: share = $bindable(), budget: disk, usage, saved = false, error }: Props = $props();
 
-	const budget = $derived(storage.limit_bytes ?? 0);
-	const usage = $derived(storage.projects?.find((part) => part.id === projectId));
+	const budget = $derived(disk.limit_bytes ?? 0);
 	const uses = $derived([
 		{
 			label: 'Uses now',
 			value: usage?.size ?? '0 B',
-			detail: budget ? `of the ${storage.limit} budget` : undefined
+			detail: budget ? `of the ${disk.limit} budget` : undefined
 		}
 	]);
 	const kept = $derived(keptFacts(usage?.oldest));
@@ -48,8 +47,8 @@ the generated steps and rules of the cleanup.
 <div class="flex flex-col gap-2.5">
 	{#if budget}
 		<p>
-			Disk budget for all projects: <b>{storage.limit}</b>
-			<span class="text-muted">· {storage.used} used</span>
+			Disk budget for all projects: <b>{disk.limit}</b>
+			<span class="text-muted">· {disk.used} used</span>
 		</p>
 	{:else}
 		<p class="text-muted">
@@ -75,7 +74,7 @@ the generated steps and rules of the cleanup.
 		{/snippet}
 	</Slider>
 
-	{#if projectId !== undefined}
+	{#if saved}
 		<Facts facts={uses} boxed {value} />
 		<Facts
 			facts={kept}

@@ -8,17 +8,7 @@ vi.mock('$app/paths', () => ({
 		route.replace('/(app)', '').replace('[id=projectId]', String(params?.id ?? ''))
 }));
 
-const storage = {
-	used_bytes: 0,
-	used: '0 B',
-	files_bytes: 0,
-	files: '0 B',
-	cleanup_start_percent: 99,
-	cleanup_stop_percent: 80,
-	projects: [],
-	other_bytes: 0,
-	other: '0 B'
-};
+const budget = { used: '0 B' };
 
 function renderForm(save = vi.fn(() => Promise.resolve())) {
 	render(ProjectForm, {
@@ -30,7 +20,7 @@ function renderForm(save = vi.fn(() => Promise.resolve())) {
 			diskShare: 100,
 			allowedOrigins: ''
 		},
-		storage,
+		budget,
 		save
 	});
 

@@ -547,6 +547,9 @@ export interface Endpoints {
 			log_levels: string[] | null;
 			disk_share: number;
 			allowed_origins: string[] | null;
+			limit_bytes?: number;
+			limit?: string;
+			used: string;
 		};
 	};
 	get_project_setup: {
@@ -603,7 +606,10 @@ export interface Endpoints {
 		};
 	};
 	get_storage: {
-		in: Record<string, never>;
+		in: {
+			/** Only this project's part (name or ID); every project's when empty. */
+			project?: string;
+		};
 		out: {
 			used_bytes: number;
 			used: string;

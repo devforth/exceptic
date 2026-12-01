@@ -505,6 +505,24 @@ func TestUIProjectDiskShare(t *testing.T) {
 			}
 		}
 	}
+
+	// A settings page asks for its project only; a new project's form for the budget only.
+	admin.read("get_storage?project=backend", &storage)
+
+	if len(storage.Projects) != 1 || storage.Projects[0].Name != "backend" || storage.Projects[0].Oldest.Errors == nil {
+		t.Errorf("only backend: %+v", storage.Projects)
+	}
+
+	var budget struct {
+		Limit string `json:"limit"`
+		Used  string `json:"used"`
+	}
+
+	admin.request(http.MethodGet, "get_project_defaults", "", &budget)
+
+	if budget.Limit == "" || budget.Used == "" {
+		t.Errorf("defaults' budget: %+v", budget)
+	}
 }
 
 // A run of one project names it; a run over all projects names none.

@@ -52,7 +52,7 @@ func TestDeleteLogs(t *testing.T) {
 		t.Errorf("left %v", left)
 	}
 
-	if usage, err := database.ProjectUsage(ctx); err != nil || usage.Bytes[2] != 0 {
+	if usage, err := database.ProjectUsage(ctx, nil); err != nil || usage.Bytes[2] != 0 {
 		t.Errorf("project 2 still counts %d bytes (%v)", usage.Bytes[2], err)
 	}
 }

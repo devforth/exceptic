@@ -142,7 +142,9 @@ type Store interface {
 
 	// DatabaseSize is what the database takes on disk.
 	DatabaseSize(ctx context.Context) (int64, error)
-	ProjectUsage(ctx context.Context) (ProjectUsage, error)
+	// ProjectUsage reads the last received and oldest kept of the projects
+	// given (nil: every project, empty: none); the sizes always of all.
+	ProjectUsage(ctx context.Context, projects []int) (ProjectUsage, error)
 	// CleanupHistory returns the latest runs of the cleanup by size, newest first.
 	CleanupHistory(ctx context.Context, limit int) ([]CleanupRun, error)
 	Ping(ctx context.Context) error

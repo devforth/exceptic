@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/devforth/exceptic/internal/storage/kv"
@@ -39,7 +40,7 @@ func (database *Store) projectBytes(projectID int) int64 {
 	return database.db.Group(projectCounter(projectID))
 }
 
-func (database *Store) ProjectUsage(context.Context) (store.ProjectUsage, error) {
+func (database *Store) ProjectUsage(_ context.Context, only []int) (store.ProjectUsage, error) {
 	usage := store.ProjectUsage{
 		Bytes: map[int]int64{}, OnDisk: map[int]int64{}, LastReceived: map[int]time.Time{}, Oldest: map[int]store.OldestKept{},
 	}
@@ -61,8 +62,12 @@ func (database *Store) ProjectUsage(context.Context) (store.ProjectUsage, error)
 		usage.Bytes[projectID], usage.OnDisk[projectID] = size, disk.onDisk(size)
 	}
 
+	if only != nil && len(only) == 0 {
+		return usage, nil
+	}
+
 	// The newest issue of each project, by the "seen" index.
-	for _, prefix := range database.issuePrefixes(store.IssueFilter{}) {
+	for _, prefix := range database.issuePrefixes(store.IssueFilter{ProjectIDs: only}) {
 		newest, err := database.issues.By("seen", kv.U8(statusRank(prefix.status)), kv.U32(uint32(prefix.project)), kv.U8(levelRank(prefix.level))).
 			Newest().First(database.db)
 
@@ -86,6 +91,11 @@ func (database *Store) ProjectUsage(context.Context) (store.ProjectUsage, error)
 
 	for _, project := range projects {
 		projectID := project.ID
+
+		if only != nil && !slices.Contains(only, projectID) {
+			continue
+		}
+
 		newest, err := database.newestLog(projectID)
 
 		if err != nil {

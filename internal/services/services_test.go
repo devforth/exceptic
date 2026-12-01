@@ -451,20 +451,20 @@ func TestStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	full, err := newProjects(database, registry, &config.Config{Retention: config.Retention{MaxDatabaseBytes: 1}}, nil).Storage(ctx, store.Access{})
+	full, err := newProjects(database, registry, &config.Config{Retention: config.Retention{MaxDatabaseBytes: 1}}, nil).Storage(ctx, store.Access{}, nil)
 
 	if err != nil || full.Percent != 100 || full.Limit == "" || full.UsedBytes == 0 || full.CleanupStopPercent != config.CleanupStopPercent ||
 		full.CleanupStartPercent != config.CleanupStartPercent {
 		t.Errorf("storage = %+v, %v; want the percent capped at 100", full, err)
 	}
 
-	usage, err := database.ProjectUsage(ctx)
+	usage, err := database.ProjectUsage(ctx, nil)
 
 	if err != nil || full.UsedBytes != usage.Live || full.FilesBytes != usage.Files || full.Files == "" || full.OtherBytes != usage.Live {
 		t.Errorf("storage = %+v, usage %+v, %v; want the data held and the files", full, usage, err)
 	}
 
-	unlimited, err := newProjects(database, registry, &config.Config{}, nil).Storage(ctx, store.Access{})
+	unlimited, err := newProjects(database, registry, &config.Config{}, nil).Storage(ctx, store.Access{}, nil)
 
 	if err != nil || unlimited.Limit != "" || unlimited.Percent != 0 || unlimited.Used == "" {
 		t.Errorf("no size limit: %+v, %v", unlimited, err)

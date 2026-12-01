@@ -94,8 +94,25 @@ func droppedOutputs(dropped []store.Dropped) []droppedOutput {
 	return outputs
 }
 
-func (handler *handlers) getStorage(ctx context.Context, call Call, _ noInput) (storageOutput, error) {
-	storage, err := handler.services.Projects.Storage(ctx, call.Access())
+// storageInput: one project's part only, for its settings page.
+type storageInput struct {
+	Project string `json:"project,omitempty" jsonschema:"Only this project's part (name or ID); every project's when empty."`
+}
+
+func (handler *handlers) getStorage(ctx context.Context, call Call, input storageInput) (storageOutput, error) {
+	var only []int
+
+	if input.Project != "" {
+		project, err := handler.services.Projects.Find(call.Access(), input.Project)
+
+		if err != nil {
+			return storageOutput{}, err
+		}
+
+		only = []int{project.ID}
+	}
+
+	storage, err := handler.services.Projects.Storage(ctx, call.Access(), only)
 	output := storageOutput{
 		UsedBytes: storage.UsedBytes, Used: storage.Used, LimitBytes: storage.LimitBytes, Limit: storage.Limit,
 		Percent: storage.Percent, FilesBytes: storage.FilesBytes, Files: storage.Files,

@@ -172,7 +172,7 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 		}, handler.deleteLogs),
 		Define(Endpoint{
 			Name:        "get_storage",
-			Description: "How much the database holds, each project's part and when it last received, its size limit (MAX_DATABASE_SIZE) and where the cleanup stops.",
+			Description: "How much the database holds, each project's part (or only one project's) and when it last received, its size limit (MAX_DATABASE_SIZE) and where the cleanup stops.",
 			ReadOnly:    true,
 			Transports:  TransportUI,
 		}, handler.getStorage),
@@ -200,7 +200,7 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 		}, handler.resetProjectKey),
 		Define(Endpoint{
 			Name:        "get_project_defaults",
-			Description: "What the form of a new project starts with: the color it would show and the levels recorded by default.",
+			Description: "What the form of a new project starts with: the color it would show, the levels recorded by default and the disk budget a share is of.",
 			ReadOnly:    true,
 			Transports:  TransportUI,
 		}, handler.getProjectDefaults),

@@ -216,7 +216,7 @@ func TestCleanupUnderIngestLoad(t *testing.T) {
 	// At the first check, as when a server at the limit gets a peak: the
 	// data held (not the files, which also hold deleted records) just at the
 	// start percent.
-	usage, err := db.ProjectUsage(ctx)
+	usage, err := db.ProjectUsage(ctx, nil)
 
 	if err != nil {
 		t.Fatal(err)
