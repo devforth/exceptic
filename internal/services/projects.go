@@ -317,7 +317,7 @@ func (service *Projects) Storage(ctx context.Context, access store.Access) (Stor
 // Contact is whether an app reaches a project.
 type Contact struct {
 	// Connected: it sent a request with its key, of any kind (SDKs send a
-	// session at start), or has stored something.
+	// session at start), or has stored something since its key was last reset.
 	Connected bool
 	// ConnectedAt is its first request; nil before, or when only data stored
 	// before first requests were recorded tells it is connected.
@@ -333,9 +333,16 @@ func (service *Projects) Contact(ctx context.Context, access store.Access, proje
 		return Contact{}, err
 	}
 
+	stored, err := service.Get(ctx, access, projectID)
+
+	if err != nil {
+		return Contact{}, err
+	}
+
 	usage, err := service.store.ProjectUsage(ctx)
-	_, received := usage.LastReceived[projectID]
-	contact := Contact{Received: received, Connected: received}
+	receivedAt, received := usage.LastReceived[projectID]
+	// Data stored before a DSN reset tells nothing of the new key.
+	contact := Contact{Received: received, Connected: received && (stored.KeyChangedAt == nil || receivedAt.After(*stored.KeyChangedAt))}
 
 	if at, ok := usage.FirstContact[projectID]; ok {
 		contact.Connected, contact.ConnectedAt = true, &at

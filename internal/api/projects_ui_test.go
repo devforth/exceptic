@@ -622,6 +622,9 @@ func TestUIResetProjectKey(t *testing.T) {
 		t.Fatalf("before the reset: %+v", setup)
 	}
 
+	// Stored before the reset: data of the old key tells nothing of the new one.
+	waitStored(t, server.app)
+
 	user := server.webUserWith(store.RoleUser, store.OnlyProjects(created.ID))
 	user.request(http.MethodPost, "reset_project_key", `{"project":`+id+`}`, &setup)
 
