@@ -15,7 +15,7 @@ func TestDocsIngestValues(t *testing.T) {
 		docValue{Phrase: "what each project sent in the last {} hours", Value: dropHours},
 	)
 	fixtures.DocValues(t, "docs/ui.md",
-		docValue{Phrase: "What the project sent in the last {} hours that was not stored", Value: dropHours},
+		docValue{Phrase: "What was sent in the last {} hours and not stored", Value: dropHours},
 		docValue{Phrase: "(first time in {} hours)", Value: dropHours},
 	)
 }

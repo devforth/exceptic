@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"errors"
 	"math"
 	"time"
@@ -8,7 +9,7 @@ import (
 	"github.com/devforth/exceptic/internal/storage/kv"
 )
 
-// ErrCompacting: a compaction part runs, during which ingest writes nothing; ingest answers 429.
+// ErrCompacting: the envelope could not wait out a compaction part; ingest answers 429.
 var ErrCompacting = errors.New("the database is compacting its files")
 
 // ErrInboxFull and ErrOverShare: AppendWithin refused the envelope by its InboxLimit.
@@ -19,25 +20,30 @@ var (
 
 // InboxLimit bounds what AppendWithin accepts: the inbox already holding
 // more than Total, or a project holding something going over Own, refuses it.
+// Own holds only once the inbox holds SharedFrom; Holds: what the request
+// holds while it waits for a part (0: the body).
 type InboxLimit struct {
-	Total, Own int64
+	Total, Own, SharedFrom, Holds int64
 }
 
 // Append writes an entry without a bound (AppendWithin).
 func (database *Store) Append(projectID int, received time.Time, body []byte) (InboxEntry, error) {
-	return database.AppendWithin(projectID, received, body, InboxLimit{Total: math.MaxInt64, Own: math.MaxInt64})
+	return database.AppendWithin(context.Background(), projectID, received, body, InboxLimit{Total: math.MaxInt64, Own: math.MaxInt64})
 }
 
 // AppendWithin writes without a sync: the writer's next synced batch takes it to disk.
-// While a compaction part runs it refuses at once (ErrCompacting). Its bytes
+// While a compaction part runs it waits for its end (waitForPart). Its bytes
 // are counted before the write, checked against limit under one lock, so
 // concurrent requests never all pass on one count.
-func (database *Store) AppendWithin(projectID int, received time.Time, body []byte, limit InboxLimit) (entry InboxEntry, err error) {
-	if !database.ingestWrites.TryRLock() {
-		// Refused, it still counts as ingest: the next part waits for quiet.
-		database.lastAppend.Store(time.Now().UnixNano())
+func (database *Store) AppendWithin(ctx context.Context, projectID int, received time.Time, body []byte, limit InboxLimit) (entry InboxEntry, err error) {
+	holds := limit.Holds
 
-		return InboxEntry{}, ErrCompacting
+	if holds == 0 {
+		holds = int64(len(body))
+	}
+
+	if err := database.waitForPart(ctx, projectID, holds); err != nil {
+		return InboxEntry{}, err
 	}
 
 	defer database.ingestWrites.RUnlock()
@@ -87,7 +93,7 @@ func (database *Store) reserveInbox(projectID int, size int64, limit InboxLimit)
 	switch {
 	case database.inboxBytes.Load() > limit.Total:
 		return ErrInboxFull
-	case queued > 0 && queued+size > limit.Own:
+	case queued > 0 && database.inboxBytes.Load() >= limit.SharedFrom && queued+size > limit.Own:
 		return ErrOverShare
 	}
 
@@ -165,3 +171,140 @@ func (database *Store) loadInboxSize() error {
 		return true, nil
 	})
 }
+
+// waitForPart takes ingestWrites for reading, waiting out a part at most
+// AppendWait (startWaiting's bounds), else ErrCompacting or ctx's error.
+func (database *Store) waitForPart(ctx context.Context, projectID int, size int64) error {
+	if database.ingestWrites.TryRLock() {
+		return nil
+	}
+
+	// A waiting envelope counts as ingest: the next part waits for quiet.
+	database.lastAppend.Store(time.Now().UnixNano())
+
+	ended, ok := database.startWaiting(projectID, size)
+
+	if !ok {
+		return ErrCompacting
+	}
+
+	defer database.stopWaiting(projectID, size)
+
+	timer := time.NewTimer(database.AppendWait)
+
+	defer timer.Stop()
+
+	for !database.ingestWrites.TryRLock() {
+		select {
+		case <-ended:
+			ended = database.partEnd()
+		case <-timer.C:
+			return ErrCompacting
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	return nil
+}
+
+// startWaiting counts an envelope waiting within AppendWaiters and
+// AppendWaitBytes, a project at most half unless alone; ended closes when the parts end.
+func (database *Store) startWaiting(projectID int, size int64) (ended <-chan struct{}, ok bool) {
+	database.heldMutex.Lock()
+	defer database.heldMutex.Unlock()
+
+	own := database.waitingBy[projectID]
+
+	if database.waiting >= database.AppendWaiters || database.waitingSize+size > database.AppendWaitBytes ||
+		own > 0 && own+size > database.AppendWaitBytes/2 {
+		return nil, false
+	}
+
+	database.waiting++
+	database.waitingSize += size
+	database.waitingBy[projectID] = own + size
+
+	return database.partEndLocked(), true
+}
+
+// waitingBytes are the bodies waiting for a part.
+func (database *Store) waitingBytes() int64 {
+	database.heldMutex.Lock()
+	defer database.heldMutex.Unlock()
+
+	return database.waitingSize
+}
+
+func (database *Store) stopWaiting(projectID int, size int64) {
+	database.heldMutex.Lock()
+	defer database.heldMutex.Unlock()
+
+	database.waiting--
+	database.waitingSize -= size
+
+	if database.waitingBy[projectID] -= size; database.waitingBy[projectID] == 0 {
+		delete(database.waitingBy, projectID)
+	}
+
+	if database.waiting == 0 {
+		database.heldDrained.Broadcast()
+	}
+}
+
+// partEnd closes when the parts running now end; closed already when none runs.
+func (database *Store) partEnd() <-chan struct{} {
+	database.heldMutex.Lock()
+	defer database.heldMutex.Unlock()
+
+	return database.partEndLocked()
+}
+
+func (database *Store) partEndLocked() <-chan struct{} {
+	if database.heldEnd == nil {
+		return closedChannel
+	}
+
+	return database.heldEnd
+}
+
+var closedChannel = func() chan struct{} {
+	channel := make(chan struct{})
+	close(channel)
+
+	return channel
+}()
+
+// holdIngest holds ingest's writes for a compaction part until release,
+// first letting in the envelopes that waited for the part before.
+func (database *Store) holdIngest() (release func()) {
+	database.heldMutex.Lock()
+
+	for database.waiting > 0 && database.heldParts == 0 {
+		database.heldDrained.Wait()
+	}
+
+	if database.heldParts == 0 {
+		database.heldEnd = make(chan struct{})
+	}
+
+	database.heldParts++
+	database.heldMutex.Unlock()
+
+	database.ingestWrites.Lock()
+
+	return func() {
+		database.ingestWrites.Unlock()
+		database.heldMutex.Lock()
+
+		defer database.heldMutex.Unlock()
+
+		if database.heldParts--; database.heldParts == 0 {
+			close(database.heldEnd)
+			database.heldEnd = nil
+		}
+	}
+}
+
+// HoldIngest holds ingest's writes as a compaction part does, until release (tests).
+func (database *Store) HoldIngest() (release func()) { return database.holdIngest() }

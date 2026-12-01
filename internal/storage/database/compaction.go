@@ -92,17 +92,11 @@ func (database *Store) compact(forced bool, collections ...compactable) (bool, e
 	return err == nil, err
 }
 
-// compactRange compacts a part with ingest's writes held: goleveldb's range
-// compaction goes on for as long as new files overlap its range, and under
-// ingest every file written holds keys of the whole database, so under
-// writes it would hold the lane for as long as they come while goleveldb's
-// own compactions wait (measured: parts of minutes, level 1 past a GB).
-// Envelopes arriving meanwhile get 429 (ErrCompacting), the writer waits.
-// Only with CompactionHoldsIngest (an experiment): without, ingest goes on.
+// compactRange compacts a part with ingest's writes held (CompactionHoldsIngest):
+// under writes goleveldb repeats a range compaction for minutes.
 func (database *Store) compactRange(part compactRange) error {
 	if database.CompactionHoldsIngest {
-		database.ingestWrites.Lock()
-		defer database.ingestWrites.Unlock()
+		defer database.holdIngest()()
 	}
 
 	if database.whileCompacting != nil {

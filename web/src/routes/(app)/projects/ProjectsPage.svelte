@@ -91,6 +91,9 @@
 	let droppedOf: { name: string; rows: DroppedRow[] } | undefined = $state();
 	let droppedOpen = $state(false);
 
+	// What each reason means, from docs/ui.md.
+	const reasonHelp: Record<string, string> = help.fields.Dropped;
+
 	const droppedColumns: DroppedColumn[] = [
 		{ key: 'what', label: 'What' },
 		{ key: 'why', label: 'Why' },
@@ -221,23 +224,25 @@
 		{:else if storage.limit}
 			<UsageBar percent={storage.percent ?? 0} label="Database size against MAX_DATABASE_SIZE" />
 		{/if}
-		<p class="text-xs text-muted">
-			Files on disk: {storage.files}, with deleted data until it is compacted and envelopes waiting
-			to be stored.
-		</p>
-		<p class="text-xs text-muted">
-			{#if storage.counting}
-				Counting what each project holds…
-			{/if}
-			{#if storage.limit}
-				At {storage.cleanup_start_percent}% of the limit the least useful data is deleted until the
-				database holds {storage.cleanup_stop_percent}%: old logs first, errors last.
-			{:else}
-				Nothing is deleted: the limit is off.
-			{/if}
-			<code>MAX_DATABASE_SIZE</code>
-			<Hint text={help.settings.MAX_DATABASE_SIZE} />
-		</p>
+		<div class="flex flex-col gap-1">
+			<p class="text-xs text-muted">
+				Files on disk: {storage.files}, with deleted data until it is compacted and envelopes
+				waiting to be stored.
+			</p>
+			<p class="text-xs text-muted">
+				{#if storage.counting}
+					Counting what each project holds…
+				{/if}
+				{#if storage.limit}
+					At {storage.cleanup_start_percent}% of the limit the least useful data is deleted until
+					the database holds {storage.cleanup_stop_percent}%: old logs first, errors last.
+				{:else}
+					Nothing is deleted: the limit is off.
+				{/if}
+				<code>MAX_DATABASE_SIZE</code>
+				<Hint text={help.settings.MAX_DATABASE_SIZE} />
+			</p>
+		</div>
 		{#if droppedAll.length}
 			<p class="text-xs">
 				<Button
@@ -343,6 +348,7 @@
 				{row.kind}
 			{:else if column.key === 'why'}
 				{row.reason_text}
+				<Hint text={reasonHelp[row.reason_text] ?? ''} />
 			{:else}
 				{row.count.toLocaleString('en-US')}
 			{/if}

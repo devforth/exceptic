@@ -68,6 +68,13 @@ const InboxPercent = 30
 // hold, however many projects share it (ingest's inboxShare).
 const MinInboxSharePercent = 5
 
+// The shares hold only from InboxSharesFromPercent of the inbox full, and a
+// project may take InboxShareFactor times its part (all of it at most).
+const (
+	InboxSharesFromPercent = 50
+	InboxShareFactor       = 1.5
+)
+
 // MaxInboxBytes is the ingest queue's share of maxDatabaseBytes, or of the
 // default when the limit is off (0).
 func MaxInboxBytes(maxDatabaseBytes int64) int64 {

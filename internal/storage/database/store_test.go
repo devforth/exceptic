@@ -525,6 +525,24 @@ func TestInbox(t *testing.T) {
 
 // Concurrent appends of one project are checked and counted under one lock:
 // none passes on a count another has already raised.
+// A project's share holds only once the inbox holds SharedFrom.
+func TestSharesHoldFromSharedFrom(t *testing.T) {
+	database := openTest(t)
+	body := []byte("envelope")
+	size := int64(inboxHeader + len(body))
+	limit := InboxLimit{Total: math.MaxInt64, Own: size, SharedFrom: 3 * size}
+
+	for count := range 3 {
+		if _, err := database.AppendWithin(context.Background(), 1, time.Now(), body, limit); err != nil {
+			t.Fatalf("envelope %d below SharedFrom: %v", count+1, err)
+		}
+	}
+
+	if _, err := database.AppendWithin(context.Background(), 1, time.Now(), body, limit); !errors.Is(err, ErrOverShare) {
+		t.Errorf("from SharedFrom: %v, want ErrOverShare", err)
+	}
+}
+
 func TestAppendWithinHoldsTheShare(t *testing.T) {
 	database := openTest(t)
 	body := []byte("envelope")
@@ -542,7 +560,7 @@ func TestAppendWithinHoldsTheShare(t *testing.T) {
 		go func() {
 			defer group.Done()
 
-			_, err := database.AppendWithin(1, time.Now(), body, limit)
+			_, err := database.AppendWithin(context.Background(), 1, time.Now(), body, limit)
 
 			switch {
 			case err == nil:
@@ -559,11 +577,11 @@ func TestAppendWithinHoldsTheShare(t *testing.T) {
 		t.Errorf("accepted %d, %d bytes; want 5, %d", accepted.Load(), database.InboxBytesOf(1), 5*size)
 	}
 
-	if _, err := database.AppendWithin(2, time.Now(), body, InboxLimit{Total: 5 * size, Own: math.MaxInt64}); err != nil {
+	if _, err := database.AppendWithin(context.Background(), 2, time.Now(), body, InboxLimit{Total: 5 * size, Own: math.MaxInt64}); err != nil {
 		t.Errorf("another project at the limit: %v", err)
 	}
 
-	if _, err := database.AppendWithin(3, time.Now(), body, InboxLimit{Total: 5 * size, Own: math.MaxInt64}); !errors.Is(err, ErrInboxFull) || database.InboxBytesOf(3) != 0 {
+	if _, err := database.AppendWithin(context.Background(), 3, time.Now(), body, InboxLimit{Total: 5 * size, Own: math.MaxInt64}); !errors.Is(err, ErrInboxFull) || database.InboxBytesOf(3) != 0 {
 		t.Errorf("over the inbox: %v, %d bytes counted", err, database.InboxBytesOf(3))
 	}
 }

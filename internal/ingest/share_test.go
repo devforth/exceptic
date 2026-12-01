@@ -29,8 +29,8 @@ func queueServer(t *testing.T, projects config.Projects) *testServer {
 	return &testServer{t: t, handler: pipeline.Handler(), pipeline: pipeline, db: db, router: router}
 }
 
-// A project flooding the queue is refused once it holds its share, while
-// the other connected project is still accepted.
+// A project flooding the queue is refused once it holds its share (1.5
+// times its half), while the other connected project is still accepted.
 func TestFloodHoldsOnlyItsShare(t *testing.T) {
 	server := queueServer(t, fixtures.Projects())
 	entry := int64(len(eventEnvelope()) + 20) // the body and the inbox header
@@ -48,8 +48,8 @@ func TestFloodHoldsOnlyItsShare(t *testing.T) {
 		}
 	}
 
-	if held := server.db.InboxBytesOf(1); accepted != 5 || held != 5*entry {
-		t.Errorf("the flooding project queued %d envelopes, %d bytes; want 5, %d", accepted, held, 5*entry)
+	if held := server.db.InboxBytesOf(1); accepted != 7 || held != 7*entry {
+		t.Errorf("the flooding project queued %d envelopes, %d bytes; want 7, %d", accepted, held, 7*entry)
 	}
 
 	expectAnswer(t, server.post("2", fixtures.BrowserKey, eventEnvelope()), http.StatusOK, "", "")
@@ -77,7 +77,8 @@ func TestInboxShares(t *testing.T) {
 		}
 	}
 
-	// Alone (a paused project does not count), a project has the whole queue.
+	// Alone (a paused project does not count), a project has the whole queue;
+	// a share is InboxShareFactor times its part.
 	_, _ = server.db.MarkContact(1, "key1", now)
 	_, _ = server.db.MarkContact(3, "key3", now)
 
@@ -86,18 +87,18 @@ func TestInboxShares(t *testing.T) {
 	// Connected, 50% weighs half as much as 100%.
 	_, _ = server.db.MarkContact(2, "key2", now)
 
-	expect(projects[0], 2000)
-	expect(projects[1], 1000)
+	expect(projects[0], 3000)
+	expect(projects[1], 1500)
 
 	// Data counts without a connection (a DSN reset), once read again.
 	if err := server.db.SaveLogs(context.Background(), []store.NewLog{{ProjectID: 4, Timestamp: now, Level: "info", Body: "hello", Attributes: []byte("{}")}}, 0); err != nil {
 		t.Fatal(err)
 	}
 
-	expect(projects[0], 2000)
+	expect(projects[0], 3000)
 	pipeline.readWithData(context.Background())
-	expect(projects[0], 1200)
-	expect(projects[1], 600)
+	expect(projects[0], 1800)
+	expect(projects[1], 900)
 
 	// A small share still takes one largest envelope.
 	pipeline.MinInboxShare = 1000
@@ -105,7 +106,7 @@ func TestInboxShares(t *testing.T) {
 	expect(projects[1], 1000)
 
 	// Among many, a small share keeps config.MinInboxSharePercent of the queue:
-	// 5% of 3000, more than its 5/255 of it.
+	// 5% of 3000, more than 1.5 times its 5/255 of it.
 	pipeline.MinInboxShare = 0
 
 	expect(config.Project{ID: 5, Name: "five", PublicKey: "key5", DiskShare: 5}, 3000*config.MinInboxSharePercent/100)

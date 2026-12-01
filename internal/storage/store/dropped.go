@@ -15,10 +15,10 @@ const (
 	DropBusy         = "busy"           // the reading budget used up, or the store failing
 	DropQueueShare   = "queue_share"    // the project held its part of the ingest queue
 	DropQueueFull    = "queue_full"     // the inbox over its share of MAX_DATABASE_SIZE (config.InboxPercent): storing is behind
-	DropCompacting   = "compacting"     // a compaction part of the database running, which holds writes for seconds
+	DropCompacting   = "compacting"     // held by a compaction part past config.CompactionWait, or CompactionWaitBytes waiting
 	DropTooLarge     = "too_large"      // over 20 MB (413)
 	DropInvalid      = "invalid"        // not an envelope, or a body that cannot be decoded (400, 415)
-	DropIncomplete   = "incomplete"     // not within 10 s (408), or the client hung up mid-body
+	DropIncomplete   = "incomplete"     // not within 10 s (408), or the client hung up mid-body or waiting
 	DropSDKRateLimit = "sdk_rate_limit" // the SDK held back while a rate limit paused it
 	DropSDKOverflow  = "sdk_overflow"   // the SDK's queue, buffer or offline cache was full
 	DropFull         = "full"           // the data over config.FullLogsPercent (logs) or FullEventsPercent (events) of MAX_DATABASE_SIZE
