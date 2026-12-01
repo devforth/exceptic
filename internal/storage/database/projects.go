@@ -380,7 +380,7 @@ func (database *Store) purgeProject(ctx context.Context, id int) error {
 	}
 
 	// Each chunk goes on after the last log deleted, so no walk passes deleted keys again.
-	logs := database.logs.By("project", kv.U32(uint32(id)))
+	logs := database.logs.By("project", kv.U32(uint32(id))).Head()
 
 	for ctx.Err() == nil {
 		deleted := 0
@@ -388,7 +388,7 @@ func (database *Store) purgeProject(ctx context.Context, id int) error {
 		err := database.update(func(writer *batchWriter) error {
 			err := logs.Limit(deleteChunk).Each(database.db, func(entry kv.Entry[logRecord]) (bool, error) {
 				database.logs.DeleteEntry(writer.batch, entry)
-				logs = database.logs.By("project", kv.U32(uint32(id))).From(kv.U8(levelRank(entry.Record.Level)), kv.U64(entry.Record.Sequence+1))
+				logs = database.logs.By("project", kv.U32(uint32(id))).From(kv.U8(levelRank(entry.Record.Level)), kv.U64(entry.Record.Sequence+1)).Head()
 				deleted++
 
 				return true, nil

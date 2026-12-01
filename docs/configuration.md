@@ -94,7 +94,7 @@ The cleanup deletes in this order:
 10. The latest event of issues not seen for a week (the issue stays in the list).
 11. Whole issues, longest unseen first.
 
-The first three always run; the rest only until the data is back at 70%. The **Cleanup history** on the Projects page shows every run. Records a deleted issue left behind, which only a bug leaves, are removed apart from the cleanup, once an hour while nothing is being received.
+The first three always run; the rest only until the data is back at 70%. The **Cleanup history** on the Projects page shows every run. Records a deleted issue left behind, which only a bug leaves, are removed apart from the cleanup, once an hour while nothing is being received, and at least once a day.
 
 - Events older than a month keep the error and stack trace and lose the rest (breadcrumbs, request, tags).
 - An issue stores at most 10 events a minute; the rest are only counted.

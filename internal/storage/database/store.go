@@ -58,6 +58,9 @@ type Store struct {
 	// lastAppend is when the newest envelope came, refused by a compaction part
 	// too, in Unix nanoseconds; zero before the first.
 	lastAppend atomic.Int64
+	// orphansSweptAt is when the last orphan sweep finished, or the store
+	// opened, in Unix nanoseconds of its clock (SweepOrphans).
+	orphansSweptAt atomic.Int64
 	// backups counts running backups: their snapshot keeps deleted records on disk.
 	backups atomic.Int32
 	// backupsStarted counts every backup started, so a compaction tells one
@@ -152,6 +155,7 @@ func open(engine kv.Engine) (*Store, error) {
 		compactionWake: make(chan struct{}, 1), AppendWait: config.CompactionWait, AppendWaitBytes: config.CompactionWaitBytes,
 		AppendWaiters: config.CompactionWaiters, waitingBy: map[int]int64{}}
 	database.heldDrained = sync.NewCond(&database.heldMutex)
+	database.orphansSweptAt.Store(database.now().UnixNano())
 
 	db, err := kv.OpenDB(engine, schema)
 

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/storage/kv"
 )
 
@@ -16,17 +17,18 @@ import (
 // database lane checks those IDs alone, apart from the cleanup: its cost
 // follows the issues deleted since, never the issues stored.
 
-// SweepOrphans goes through the marks of deleted issues in batches, each
-// within cleanupBatchTime, deleting what they left, and warns of anything
-// found, a bug. It runs only while ingest is quiet (quiet) and stops when
-// envelopes come again; a mark it did not reach waits for the next sweep.
+// SweepOrphans deletes what the marks of deleted issues left, in batches, while
+// ingest is quiet or once no sweep finished for config.OrphanSweepForcedAfter.
 func (database *Store) SweepOrphans(ctx context.Context, logger *slog.Logger) error {
 	var (
 		position []byte
 		found    CleanupCounts
 	)
 
-	for finished := false; !finished && ctx.Err() == nil && database.quiet(); {
+	forced := database.now().Sub(time.Unix(0, database.orphansSweptAt.Load())) >= config.OrphanSweepForcedAfter
+	finished := false
+
+	for !finished && ctx.Err() == nil && (forced || database.quiet()) {
 		err := database.cleanupUpdate(func(writer *batchWriter) error {
 			writer.counted = map[int]*CleanupCounts{}
 			cursor := &cleanupCursor{batch: writer.batch, position: position, always: true, until: time.Now().Add(cleanupBatchTime)}
@@ -49,6 +51,10 @@ func (database *Store) SweepOrphans(ctx context.Context, logger *slog.Logger) er
 		if err != nil {
 			return err
 		}
+	}
+
+	if finished {
+		database.orphansSweptAt.Store(database.now().UnixNano())
 	}
 
 	if found != (CleanupCounts{}) {

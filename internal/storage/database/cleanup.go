@@ -104,27 +104,11 @@ func (database *Store) Lane(maxBytes int64, logger *slog.Logger) background.Lane
 // AllProjects is the scope of the cleanup over the whole database; any other is a project's ID.
 const AllProjects = 0
 
-// CheckSize stores the ignores whose time has passed (ExpireIgnores), thins
-// the events that turned a month old and runs the cleanups due (cleanupPass).
+// CheckSize stores the ignores whose time has passed (ExpireIgnores), runs
+// the cleanups due (cleanupPass), then thins old events in what is left.
 func (database *Store) CheckSize(ctx context.Context, maxBytes int64, logger *slog.Logger) error {
 	if err := database.ExpireIgnores(ctx); err != nil {
 		return fmt.Errorf("storing ended ignores: %w", err)
-	}
-
-	if maxBytes > 0 {
-		thinning, cancel := thinningTime(ctx)
-		reduced, err := database.ReduceAging(thinning)
-
-		cancel()
-
-		// A backlog left at its time goes on at the next pass.
-		if err != nil && (ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded)) {
-			return fmt.Errorf("thinning old events: %w", err)
-		}
-
-		if len(reduced) > 0 {
-			logger.Debug("old events thinned", "step", stepLine(reduced[0], reduced[0].Duration))
-		}
 	}
 
 	runs, err := database.cleanupPass(ctx, maxBytes)
@@ -135,11 +119,32 @@ func (database *Store) CheckSize(ctx context.Context, maxBytes int64, logger *sl
 		}
 	}
 
-	return err
+	if err != nil || maxBytes <= 0 || ctx.Err() != nil {
+		return err
+	}
+
+	thinning, cancel := thinningTime(ctx)
+	reduced, err := database.ReduceAging(thinning)
+
+	cancel()
+
+	// A backlog left at its time goes on at the next pass.
+	if err != nil && (ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded)) {
+		return fmt.Errorf("thinning old events: %w", err)
+	}
+
+	if len(reduced) > 0 {
+		logger.Debug("old events thinned", "step", stepLine(reduced[0], reduced[0].Duration))
+
+		// What thinning left stale is compacted now, as the pass's start would.
+		return database.compactStaleUnlessPending()
+	}
+
+	return nil
 }
 
 // thinningTime is half the time left to ctx: a backlog of events to thin
-// never keeps the cleanup by size from its pass.
+// holds the lane at most that long, as ReduceAging never yields.
 func thinningTime(ctx context.Context) (context.Context, context.CancelFunc) {
 	deadline, ok := ctx.Deadline()
 
@@ -222,14 +227,8 @@ func (database *Store) noteWritten() {
 func (database *Store) cleanupPass(ctx context.Context, maxBytes int64) ([]CleanupRun, error) {
 	// Deleted issues, a purge or thinned events since the last pass; a run's
 	// deleted records are left to its compaction, which records them.
-	pending, err := database.pendingCompactions()
-
-	if err == nil && len(pending) == 0 {
-		err = database.compactStale()
-	}
-
-	if err != nil {
-		return nil, fmt.Errorf("cleanup: %w", err)
+	if err := database.compactStaleUnlessPending(); err != nil {
+		return nil, err
 	}
 
 	runs, err := database.resumeCleanup(ctx, maxBytes)
@@ -261,6 +260,22 @@ func (database *Store) cleanupPass(ctx context.Context, maxBytes int64) ([]Clean
 	}
 
 	return runs, nil
+}
+
+// compactStaleUnlessPending runs compactStale unless a run's compaction is
+// pending, which would then find nothing to record.
+func (database *Store) compactStaleUnlessPending() error {
+	pending, err := database.pendingCompactions()
+
+	if err == nil && len(pending) == 0 {
+		err = database.compactStale()
+	}
+
+	if err != nil {
+		return fmt.Errorf("cleanup: %w", err)
+	}
+
+	return nil
 }
 
 // resumeCleanup goes on with the run a restart or the pass's time limit
@@ -704,13 +719,14 @@ func (scope cleanupScope) compactBefore() (bool, error) {
 	return database.compact(true, collections...)
 }
 
-// logs walks the logs of a level by arrival.
+// logs walks the logs of a level by arrival, each without its body and
+// attributes (decodeLogHead): to delete or date them, never to write back.
 func (scope cleanupScope) logs(rank byte) kv.Query[logRecord] {
 	if scope.project == AllProjects {
-		return scope.database.logs.Primary(kv.U8(rank))
+		return scope.database.logs.Primary(kv.U8(rank)).Head()
 	}
 
-	return scope.database.logs.By("project", kv.U32(uint32(scope.project)), kv.U8(rank))
+	return scope.database.logs.By("project", kv.U32(uint32(scope.project)), kv.U8(rank)).Head()
 }
 
 // events walks the events of a level by arrival.
@@ -1029,6 +1045,7 @@ func (scope cleanupScope) eachIndexed(index string, statuses []string, beyond, a
 				return false, nil
 			}
 
+			writer.walkedIssue(entry)
 			stored, ok := writer.peekIssue(entry.Record.ID)
 			wanted := ok && wants(stored)
 
@@ -1117,6 +1134,7 @@ func (scope cleanupScope) trimCopies() cleanupBatch {
 				return false, nil
 			}
 
+			writer.walkedIssue(entry)
 			issue, ok := writer.issue(entry.Record.ID)
 
 			if !ok || issue.Stored <= config.OldEventsPerIssue {
@@ -1333,6 +1351,7 @@ func (scope cleanupScope) deleteUnseen(seenBefore time.Time, whole bool) cleanup
 				return false, nil
 			}
 
+			writer.walkedIssue(entry)
 			stored, ok := writer.peekIssue(candidate.id)
 			wanted := ok && wants(stored)
 

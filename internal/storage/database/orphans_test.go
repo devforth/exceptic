@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/storage/kv"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
@@ -120,7 +121,8 @@ func TestSweepOrphans(t *testing.T) {
 	}
 }
 
-// While envelopes come, the sweep waits for a quiet moment, then runs.
+// While envelopes come, the sweep waits for a quiet moment, then runs, or
+// runs anyway once none has finished for a day.
 func TestSweepOrphansWaitsForQuietIngest(t *testing.T) {
 	defer func(was time.Duration) { quietFor = was }(quietFor)
 
@@ -140,6 +142,29 @@ func TestSweepOrphansWaitsForQuietIngest(t *testing.T) {
 
 	if events, _ := recordsOf(t, database, lost); events != 3 {
 		t.Fatalf("the sweep ran under ingest: %d of 3 events left", events)
+	}
+
+	// A day without a finished sweep: it runs under ingest too.
+	clockAt(database, time.Unix(0, database.orphansSweptAt.Load()).Add(config.OrphanSweepForcedAfter))
+
+	if err := database.SweepOrphans(context.Background(), slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+
+	if events, _ := recordsOf(t, database, lost); events != 0 {
+		t.Fatalf("an overdue sweep left %d events", events)
+	}
+
+	// Then it waits for quiet ingest again.
+	writeEvents(t, database, "lost again", "error", 3)
+	lost = dropIssueRecord(t, database, storedIssue(database, "lost again"))
+
+	if err := database.SweepOrphans(context.Background(), slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+
+	if events, _ := recordsOf(t, database, lost); events != 3 {
+		t.Fatalf("a sweep after a finished one ran under ingest: %d of 3 events left", events)
 	}
 
 	// Quiet again: the next sweep takes them.

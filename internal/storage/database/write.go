@@ -608,6 +608,28 @@ func (writer *batchWriter) peekIssue(id string) (*issueRecord, bool) {
 	return issue, ok
 }
 
+// walkedIssue keeps an issue a walk through this batch decoded whole for
+// peekIssue and issue; one the batch already has stays as it is.
+func (writer *batchWriter) walkedIssue(entry kv.Entry[issueRecord]) {
+	id := entry.Record.ID
+
+	if _, taken := writer.issues[id]; taken || writer.deleted[id] != nil {
+		return
+	}
+
+	if _, peeked := writer.peeked[id]; peeked {
+		return
+	}
+
+	if writer.peeked == nil {
+		writer.peeked = map[string]*issueRecord{}
+	}
+
+	issue := entry.Record
+	issue.storedSize = entry.Size
+	writer.peeked[id] = &issue
+}
+
 // storesSeveral says an issue stores more than one event, for the cleanup's
 // walks over events: by the several index (a key lookup, a miss mostly
 // answered by the filter, since most issues of a flood have one event), or

@@ -1284,9 +1284,9 @@ func TestTrimCopiesFollowsGrowingIssues(t *testing.T) {
 	checkCollections(t, database)
 }
 
-// A backlog of old events to thin takes at most half of the size check's
-// time: the cleanup by size still starts in the same pass.
-func TestThinningLeavesTheCleanupItsTime(t *testing.T) {
+// A run due goes before a backlog of old events to thin: the slowed run
+// takes the whole pass, and thinning waits for the next one.
+func TestDueCleanupGoesBeforeThinning(t *testing.T) {
 	database := openTest(t)
 	clockAt(database, time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC))
 	writeEvents(t, database, "old", "error", cleanupChunk+1)
@@ -1302,14 +1302,46 @@ func TestThinningLeavesTheCleanupItsTime(t *testing.T) {
 
 	defer cancel()
 
-	// The run, slowed down as well, stops at the time limit and goes on at the next pass.
+	// The run stops at the time limit and goes on at the next pass.
 	if err := database.CheckSize(ctx, live*9/10, slog.New(slog.DiscardHandler)); err != nil && strings.HasPrefix(err.Error(), "thinning") {
 		t.Fatal(err)
 	}
 
 	if runs, err := database.CleanupHistory(context.Background(), 10); err != nil || len(runs) != 1 {
-		t.Fatalf("runs %+v, %v: the cleanup did not start after thinning", runs, err)
+		t.Fatalf("runs %+v, %v: the cleanup did not start", runs, err)
 	}
+
+	if thinned := thinnedEvents(t, database); thinned > 0 {
+		t.Errorf("thinning went up to event %d before the run due", thinned)
+	}
+
+	// With no run due, the same pass thins them.
+	cleanupRest = rest
+
+	if err := database.CheckSize(context.Background(), live*10, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+
+	if thinned := thinnedEvents(t, database); thinned == 0 {
+		t.Error("no event thinned in a pass with no run due")
+	}
+}
+
+// thinnedEvents is how many error events thinning went past (thinBefore's progress).
+func thinnedEvents(t *testing.T, database *Store) uint64 {
+	t.Helper()
+
+	progress, err := database.thin.Get(database.db, kv.K(kv.U8(levelRank("error"))))
+
+	if errors.Is(err, kv.ErrNotFound) {
+		return 0
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return progress.Sequence
 }
 
 // The events below error keep the newest stored event of each issue, also

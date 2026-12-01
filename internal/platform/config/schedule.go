@@ -25,6 +25,9 @@ const (
 	CleanupCompactionAt   = CleanupInterval * 3 / 8
 	OrphanSweepAt         = CleanupInterval * 5 / 8
 	OrphanSweepInterval   = 6 * CleanupInterval
+	// OrphanSweepForcedAfter: an orphan sweep runs under ingest too once
+	// none finished for this long, as it otherwise waits for quiet ingest.
+	OrphanSweepForcedAfter = 24 * time.Hour
 
 	// A pass longer than its limit stops (the size check goes on at once,
 	// from where it stopped) or, if it cannot stop, is left running.
