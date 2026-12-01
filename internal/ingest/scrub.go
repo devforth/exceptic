@@ -813,40 +813,113 @@ func (scrub scrubber) writeText(encoder *jsontext.Encoder, raw jsontext.Value, t
 	return encoder.WriteValue(raw)
 }
 
-// mayHoldCredential reports whether scrubText could change a raw JSON string: it
-// has "=" (a query), ":" (a key: value pair), "@" (a URL's userinfo), "'" (a Python dict repr),
-// an authorization scheme (hasAuthScheme), a card number's digits (hasCardDigits),
-// a chat service's webhook path or "%3A" before a bot token (mayHoldServiceToken),
-// "-----BEGIN" (a private key), or an escape (a quote among them) or a
-// byte beyond ASCII, which are checked the slow way.
+// mayHoldCredential reports whether scrubText could change a raw JSON string:
+// one pass over its bytes, reading on only at those a rule starts at (gateBytes).
 func mayHoldCredential(raw []byte) bool {
-	if hasAuthScheme(raw) || hasCardDigits(raw) || bytes.Contains(raw, []byte("/services/")) || bytes.Contains(raw, []byte("webhooks/")) ||
-		bytes.Contains(raw, []byte("%3")) {
-		return true
-	}
+	digits := 0
 
-	for index, char := range raw {
+	for index := 0; index < len(raw); index++ {
+		char := raw[index]
+
+		// hasCardDigits: single spaces or dashes may part the digits.
 		switch {
-		case char == '=' || char == ':' || char == '@' || char == '\'' || char == '\\' || char >= 0x80:
+		case isDigit(char):
+			if digits++; digits >= minCardDigits {
+				return true
+			}
+
+			continue
+		case (char == ' ' || char == '-') && index > 0 && isDigit(raw[index-1]):
+		default:
+			digits = 0
+		}
+
+		switch gateBytes[char] {
+		case gateNone:
+		case gatePair:
 			return true
-		case char == '-' && bytes.HasPrefix(raw[index:], []byte(pemBegin)):
-			return true
+		case gateEscape:
+			if index+1 < len(raw) && (raw[index+1] == '"' || raw[index+1] == 'u' || raw[index+1] == '/') {
+				return true
+			}
+		case gateDash:
+			if bytes.HasPrefix(raw[index:], []byte(pemBegin)) {
+				return true
+			}
+		case gateSlash:
+			if bytes.HasPrefix(raw[index:], []byte("/services/")) {
+				return true
+			}
+		case gateWebhooks:
+			if bytes.HasPrefix(raw[index:], []byte("webhooks/")) {
+				return true
+			}
+		case gatePercent:
+			if index+1 < len(raw) && raw[index+1] == '3' {
+				return true
+			}
+		case gateScheme:
+			if schemeStartsAt(raw, index) {
+				return true
+			}
+		case gateJWT:
+			if bytes.HasPrefix(raw[index:], []byte(jwtStart)) {
+				return true
+			}
 		}
 	}
 
 	return false
 }
 
+// The kinds of bytes mayHoldCredential reads further at.
+const (
+	gateNone = iota
+	gatePair
+	gateEscape
+	gateDash
+	gateSlash
+	gateWebhooks
+	gatePercent
+	gateScheme
+	gateJWT
+)
+
+// gateBytes is the kind of every byte.
+var gateBytes = func() (kinds [256]uint8) {
+	for _, char := range []byte("=:@'") {
+		kinds[char] = gatePair
+	}
+
+	kinds['\\'], kinds['-'], kinds['/'], kinds['w'], kinds['%'], kinds['e'] = gateEscape, gateDash, gateSlash, gateWebhooks, gatePercent, gateJWT
+
+	for _, scheme := range authSchemes {
+		kinds[scheme[0]], kinds[scheme[0]-'a'+'A'] = gateScheme, gateScheme
+	}
+
+	return kinds
+}()
+
 // mayHoldServiceToken reports whether text may hold a token that
-// textutil.ReplaceServiceTokens replaces: a webhook's path, or digits (a
-// bot's id) before ':' or "%3A".
+// textutil.ReplaceServiceTokens replaces: a webhook's path, or before ':'
+// or '%' (of "%3A") a bot's id: 6 digits or more, or digits after "bot".
 func mayHoldServiceToken(text string) bool {
 	if strings.Contains(text, "/services/") || strings.Contains(text, "webhooks/") {
 		return true
 	}
 
 	for index := 1; index < len(text); index++ {
-		if (text[index] == ':' || text[index] == '%') && isDigit(text[index-1]) {
+		if text[index] != ':' && text[index] != '%' || !isDigit(text[index-1]) {
+			continue
+		}
+
+		start := index - 1
+
+		for start > 0 && isDigit(text[start-1]) {
+			start--
+		}
+
+		if index-start >= textutil.MinBotID || strings.HasSuffix(text[:start], "bot") {
 			return true
 		}
 	}
@@ -866,16 +939,28 @@ func filteredServiceToken(path string) string {
 // authSchemes are the words authCredential starts at, in lowercase.
 var authSchemes = []string{"bearer", "basic", "token", "apikey", "api-key", "digest", "aws4-hmac-sha256", "negotiate", "ntlm"}
 
-// hasAuthScheme reports whether text has one of authSchemes in any case.
+// hasAuthScheme reports whether a word of text starts with one of
+// authSchemes in any case, as authCredential reads them (\b).
 func hasAuthScheme[Text ~string | ~[]byte](text Text) bool {
 	for index := 0; index < len(text); index++ {
-		switch text[index] | 0x20 {
-		case 'a', 'b', 'd', 'n', 't':
-			for _, scheme := range authSchemes {
-				if hasPrefixFold(text[index:], scheme) {
-					return true
-				}
-			}
+		if gateBytes[text[index]] == gateScheme && schemeStartsAt(text, index) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// schemeStartsAt reports whether one of authSchemes starts a word at index.
+// In raw JSON a word also starts after an escape such as \n.
+func schemeStartsAt[Text ~string | ~[]byte](text Text, index int) bool {
+	if index > 0 && isWordByte(text[index-1]) && (index < 2 || text[index-2] != '\\') {
+		return false
+	}
+
+	for _, scheme := range authSchemes {
+		if hasPrefixFold(text[index:], scheme) {
+			return true
 		}
 	}
 
@@ -976,7 +1061,7 @@ func scrubText(text string) string {
 }
 
 // scrubFreeText removes credentials from free text: the bodies of private
-// keys (scrubPrivateKeys), the tokens of chat services in URL paths, the
+// keys (scrubPrivateKeys), JWTs (scrubJWTs), the tokens of chat services in URL paths, the
 // secret fields of multipart form data (scrubMultipart), "key": value pairs
 // of JSON inside it or cut short,
 // the credentials of authorization schemes (authCredential) and of command
@@ -1004,6 +1089,10 @@ func scrubTextAs(text string, code bool) string {
 		text = scrubPrivateKeys(text)
 	}
 
+	if strings.Contains(text, jwtStart) {
+		text = scrubJWTs(text)
+	}
+
 	if mayHoldServiceToken(text) {
 		text = textutil.ReplaceServiceTokens(text, filteredServiceToken)
 	}
@@ -1016,9 +1105,9 @@ func scrubTextAs(text string, code bool) string {
 		text = scrubQuotedPairs(text)
 	}
 
-	// The regexps run only when their words are there: most strings have none
-	// (non-ASCII text always: the regexp also folds letters such as ſ to s).
-	if !isASCII(text) || hasAuthScheme(text) {
+	// The regexp runs only when a scheme's word is there, in ASCII letters:
+	// most strings have none.
+	if hasAuthScheme(text) {
 		text = authCredential.ReplaceAllStringFunc(text, filterAuthCredential)
 	}
 
@@ -1031,7 +1120,7 @@ func scrubTextAs(text string, code bool) string {
 	case !strings.ContainsAny(text, " \t\n"):
 		text = scrubLink(text)
 	default:
-		text = linkInText.ReplaceAllStringFunc(text, scrubLink)
+		text = replaceLinks(text, scrubLink)
 	}
 
 	if strings.ContainsAny(text, "=:") {
@@ -2135,6 +2224,78 @@ func cardGroups(text string, groups [][2]int) int {
 	return found
 }
 
+// jwtStart starts the header and the payload of a JWT: base64url of `{"`.
+const jwtStart = "eyJ"
+
+// scrubJWTs replaces every JWT standing alone: three base64url parts, the
+// header and the payload JSON objects (or "e30", `{}`), the signature possibly empty.
+func scrubJWTs(text string) string {
+	var output strings.Builder
+
+	copied := 0
+
+	for from := 0; ; {
+		start := strings.Index(text[from:], jwtStart)
+
+		if start < 0 {
+			break
+		}
+
+		start += from
+		from = start + 1
+
+		if start > 0 && isBase64URLByte(text[start-1]) {
+			continue
+		}
+
+		header := start + runOf(text[start:], isBase64URLByte)
+
+		if header >= len(text) || text[header] != '.' {
+			continue
+		}
+
+		payload := text[header+1:]
+
+		if !strings.HasPrefix(payload, jwtStart) && !strings.HasPrefix(payload, "e30") {
+			continue
+		}
+
+		end := header + 1 + runOf(payload, isBase64URLByte)
+
+		if end >= len(text) || text[end] != '.' {
+			continue
+		}
+
+		end += 1 + runOf(text[end+1:], isBase64URLByte)
+
+		output.WriteString(text[copied:start])
+		output.WriteString(filteredText)
+
+		copied, from = end, end
+	}
+
+	if copied == 0 {
+		return text
+	}
+
+	return output.String() + text[copied:]
+}
+
+func isBase64URLByte(char byte) bool {
+	return isWordByte(char) || char == '-'
+}
+
+// runOf returns how many bytes at the start of text pass is.
+func runOf(text string, is func(byte) bool) int {
+	length := 0
+
+	for length < len(text) && is(text[length]) {
+		length++
+	}
+
+	return length
+}
+
 // pemBegin opens a PEM block; one whose label names a private key holds one.
 const pemBegin = "-----BEGIN "
 
@@ -2231,10 +2392,134 @@ func lineBreak(text string, ends func(text, part string) bool, edge int) int {
 	return 0
 }
 
-// linkInText finds absolute URLs, and relative ones with a query, a fragment
-// or a path parameter ("GET /reset?token=… 200", "/cart;jsessionid=…"),
-// inside longer text.
-var linkInText = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+|/[^\s"'<>?#;]*[?#;][^\s"'<>]+`)
+// replaceLinks replaces the absolute URLs inside text and the relative ones with
+// a query, a fragment or a path parameter, as the regexp linkInText of the tests.
+func replaceLinks(text string, replace func(link string) string) string {
+	var output strings.Builder
+
+	copied := 0
+	// The next absolute link stays the next until a link passes its start.
+	absolute, absoluteEnd := nextAbsoluteLink(text, 0)
+
+	for position := 0; position < len(text); {
+		if absolute >= 0 && absolute < position {
+			absolute, absoluteEnd = nextAbsoluteLink(text, position)
+		}
+
+		start, end := nextLink(text, position, absolute, absoluteEnd)
+
+		if start < 0 {
+			break
+		}
+
+		output.WriteString(text[copied:start])
+		output.WriteString(replace(text[start:end]))
+		copied, position = end, end
+	}
+
+	if copied == 0 {
+		return text
+	}
+
+	return output.String() + text[copied:]
+}
+
+// nextLink finds the first link at or after position, as replaceLinks
+// reads them, or -1: a relative one before the next absolute one, else that.
+func nextLink(text string, position, absolute, absoluteEnd int) (start, end int) {
+	limit := len(text)
+
+	if absolute >= 0 {
+		limit = absolute
+	}
+
+	for slash := position; slash < limit; {
+		next := strings.IndexByte(text[slash:limit], '/')
+
+		if next < 0 {
+			break
+		}
+
+		slash += next
+
+		// Every slash of a path ends at the same delimiter, so a path that
+		// fails is passed whole.
+		pathEnd := slash + 1 + linkRun(text[slash+1:], "?#;")
+
+		if pathEnd < len(text) && strings.IndexByte("?#;", text[pathEnd]) >= 0 {
+			if rest := linkRun(text[pathEnd+1:], ""); rest > 0 {
+				return slash, pathEnd + 1 + rest
+			}
+		}
+
+		slash = pathEnd + 1
+	}
+
+	return absolute, absoluteEnd
+}
+
+// nextAbsoluteLink finds the first scheme://… at or after position, the
+// scheme starting with a letter at the start of a word.
+func nextAbsoluteLink(text string, position int) (start, end int) {
+	for from := position; ; {
+		separator := strings.Index(text[from:], "://")
+
+		if separator < 0 {
+			return -1, -1
+		}
+
+		separator += from
+		from = separator + 1
+
+		schemeStart := separator
+
+		for schemeStart > position && isSchemeByte(text[schemeStart-1]) {
+			schemeStart--
+		}
+
+		for start := schemeStart; start < separator; start++ {
+			if !isASCIILetter(text[start]) || start > 0 && isWordByte(text[start-1]) {
+				continue
+			}
+
+			// Checked after the scheme: a run of "1://" must not read to its end each time.
+			if rest := linkRun(text[separator+len("://"):], ""); rest > 0 {
+				return start, separator + len("://") + rest
+			}
+
+			break
+		}
+	}
+}
+
+// linkRun is how many bytes at the start of text a link takes: up to a
+// space, a quote, an angle bracket or a byte of stop.
+func linkRun(text, stop string) int {
+	for index := 0; index < len(text); index++ {
+		switch char := text[index]; {
+		case char == ' ' || char == '\t' || char == '\n' || char == '\r' || char == '\f' ||
+			char == '"' || char == '\'' || char == '<' || char == '>':
+			return index
+		case strings.IndexByte(stop, char) >= 0:
+			return index
+		}
+	}
+
+	return len(text)
+}
+
+func isASCIILetter(char byte) bool {
+	return char|0x20 >= 'a' && char|0x20 <= 'z'
+}
+
+func isSchemeByte(char byte) bool {
+	return isASCIILetter(char) || isDigit(char) || char == '+' || char == '.' || char == '-'
+}
+
+// isWordByte is a character of a word as regexp's \b reads it.
+func isWordByte(char byte) bool {
+	return isASCIILetter(char) || isDigit(char) || char == '_'
+}
 
 // filteredParameter replaces a value in a query or userinfo.
 var filteredParameter = url.QueryEscape(filteredText)
@@ -2437,9 +2722,14 @@ func scrubQuery(raw string, withCredentialNames bool) string {
 
 		pair := raw[start:end]
 
-		if key, _, hasValue := strings.Cut(pair, "="); hasValue && sensitiveParameter(key, withCredentialNames) {
+		if key, value, hasValue := strings.Cut(pair, "="); hasValue && sensitiveParameter(key, withCredentialNames) {
 			pair = key + "=" + filteredParameter
 			changed = true
+		} else if hasValue {
+			if scrubbed, nested := scrubEncodedLink(value); nested {
+				pair = key + "=" + scrubbed
+				changed = true
+			}
 		}
 
 		output.WriteString(pair)
@@ -2456,6 +2746,30 @@ func scrubQuery(raw string, withCredentialNames bool) string {
 	}
 
 	return output.String()
+}
+
+// scrubEncodedLink scrubs a URL or query encoded into a parameter's value
+// ("next=%2Freset%3Ftoken%3D…") and reports whether that changed it.
+func scrubEncodedLink(value string) (string, bool) {
+	if !strings.Contains(value, "%3D") && !strings.Contains(value, "%3d") {
+		return value, false
+	}
+
+	decoded, err := url.QueryUnescape(value)
+
+	// One level: a value encoded twice over stays (each level would read
+	// the whole value again).
+	if err != nil || strings.Contains(decoded, "%3D") || strings.Contains(decoded, "%3d") {
+		return value, false
+	}
+
+	scrubbed := scrubLink(decoded)
+
+	if scrubbed == decoded {
+		return value, false
+	}
+
+	return strings.ReplaceAll(url.QueryEscape(scrubbed), url.QueryEscape(filteredParameter), filteredParameter), true
 }
 
 func sensitiveParameter(key string, withCredentialNames bool) bool {

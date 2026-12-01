@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"unsafe"
@@ -120,8 +121,15 @@ func TestScrubJSONLeavesInvalidInput(t *testing.T) {
 func TestScrubText(t *testing.T) {
 	testCases := map[string]string{
 		"plain error text": "plain error text",
-		"x = a == b":       "x = a == b",
-		"/orders?page=2":   "/orders?page=2",
+		// A JWT without a key or a scheme before it.
+		"call failed: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl here": "call failed: [Filtered] here",
+		"token eyJhbGciOiJub25lIn0.e30. was refused":                          "token [Filtered] was refused",
+		"key eyJhbGciOiJIUzI1NiJ9 alone":                                      "key eyJhbGciOiJIUzI1NiJ9 alone",
+		"heyJude.eyJx.y":                                                      "heyJude.eyJx.y",
+		// A URL inside a parameter, encoded.
+		"GET /login?next=%2Freset%3Ftoken%3Dabc123def&lang=en 302": "GET /login?next=%2Freset%3Ftoken%3D%5BFiltered%5D&lang=en 302",
+		"x = a == b":     "x = a == b",
+		"/orders?page=2": "/orders?page=2",
 		"call https://x.example.com/a?token=abc done": "call https://x.example.com/a?token=%5BFiltered%5D done",
 		"Authorization: Basic dXNlcjpwYXNzd29yZA==":   "Authorization: Basic [Filtered]",
 		"retry with bearer opaqueAccessToken":         "retry with bearer [Filtered]",
@@ -226,7 +234,7 @@ func TestScrubTextJSON(t *testing.T) {
 func TestIsSensitiveKey(t *testing.T) {
 	secret := []string{
 		// Words and their separators: snake, kebab, dots, spaces, camel case, digits.
-		"password", "PASSWORD", "user_password", "newPassword", "password_confirmation", "passwords", "passwd", "pass", "pw", "pwd", "DB_PWD",
+		"password", "PASSWORD", "user_password", "newPassword", "password_confirmation", "passwords", "passwd", "pass", "pw", "pwd", "DB_PWD", "mysql_pwd",
 		"passphrase", "passcode", "secret", "client_secret", "clientSecret", "aws.secret_access_key", "\u017fecret", "\xffpassword", "secrets",
 		"token", "access_token", "AccessToken", "accesstoken", "refresh_token", "id_token", "auth_token", "authToken", "X-Auth-Token", "X-CSRF-Token",
 		"csrftoken", "xsrf-token", "csrf", "xsrf", "pin_token", "api_tokens",
@@ -830,4 +838,30 @@ func TestRememberedKeysAreCopies(t *testing.T) {
 	if !found {
 		t.Fatal("the key was not remembered")
 	}
+}
+
+// linkInText is the regexp replaceLinks replaced, kept to check it against.
+var linkInText = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+|/[^\s"'<>?#;]*[?#;][^\s"'<>]+`)
+
+func FuzzReplaceLinksMatchesTheRegexp(f *testing.F) {
+	for _, seed := range []string{
+		"GET /reset?token=abc 200", "see https://a.example.com/x?y=1 and /cart;jsessionid=1/items",
+		"x+y.z-1://host/p", "a/b/c?#;", "//?x", "1http://a", "_http://a", "a.http://b", "http:// x", "/a?\"b",
+		"ftp://u:p@h/p#f <https://e.com> 'http://q'", "a://b://c", "/x;y=1?z=2#w",
+	} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, text string) {
+		// The regexp folds ſ and the Kelvin sign into its letters; a scheme is ASCII.
+		if strings.ContainsAny(text, "ſ\u212a") {
+			t.Skip()
+		}
+
+		mark := func(link string) string { return "[" + link + "]" }
+
+		if got, want := replaceLinks(text, mark), linkInText.ReplaceAllStringFunc(text, mark); got != want {
+			t.Errorf("replaceLinks(%q) = %q, the regexp %q", text, got, want)
+		}
+	})
 }
