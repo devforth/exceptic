@@ -813,91 +813,70 @@ func (scrub scrubber) writeText(encoder *jsontext.Encoder, raw jsontext.Value, t
 	return encoder.WriteValue(raw)
 }
 
-// mayHoldCredential reports whether scrubText could change a raw JSON string:
-// one pass over its bytes, reading on only at those a rule starts at (gateBytes).
+// mayHoldCredential reports whether scrubText could change a raw JSON string.
+// Each trigger is a bytes.Index scan, which reads many bytes at once.
 func mayHoldCredential(raw []byte) bool {
-	digits := 0
-
-	for index := 0; index < len(raw); index++ {
-		char := raw[index]
-
-		// hasCardDigits: single spaces or dashes may part the digits.
-		switch {
-		case isDigit(char):
-			if digits++; digits >= minCardDigits {
-				return true
-			}
-
-			continue
-		case (char == ' ' || char == '-') && index > 0 && isDigit(raw[index-1]):
-		default:
-			digits = 0
-		}
-
-		switch gateBytes[char] {
-		case gateNone:
-		case gatePair:
+	for _, char := range []byte("=:@'") {
+		if bytes.IndexByte(raw, char) >= 0 {
 			return true
-		case gateEscape:
-			if index+1 < len(raw) && (raw[index+1] == '"' || raw[index+1] == 'u' || raw[index+1] == '/') {
-				return true
-			}
-		case gateDash:
-			if bytes.HasPrefix(raw[index:], []byte(pemBegin)) {
-				return true
-			}
-		case gateSlash:
-			if bytes.HasPrefix(raw[index:], []byte("/services/")) {
-				return true
-			}
-		case gateWebhooks:
-			if bytes.HasPrefix(raw[index:], []byte("webhooks/")) {
-				return true
-			}
-		case gatePercent:
-			if index+1 < len(raw) && raw[index+1] == '3' {
-				return true
-			}
-		case gateScheme:
-			if schemeStartsAt(raw, index) {
-				return true
-			}
-		case gateJWT:
-			if bytes.HasPrefix(raw[index:], []byte(jwtStart)) {
-				return true
-			}
 		}
 	}
 
-	return false
+	for _, marker := range gateMarkers {
+		if bytes.Contains(raw, marker) {
+			return true
+		}
+	}
+
+	return hasEscapeTrigger(raw) || hasCardDigits(raw) || hasAuthScheme(raw)
 }
 
-// The kinds of bytes mayHoldCredential reads further at.
-const (
-	gateNone = iota
-	gatePair
-	gateEscape
-	gateDash
-	gateSlash
-	gateWebhooks
-	gatePercent
-	gateScheme
-	gateJWT
-)
+// gateMarkers start a private key, a chat path, a bot token's "%3A" and a JWT.
+var gateMarkers = [][]byte{[]byte(pemBegin), []byte("/services/"), []byte("webhooks/"), []byte("%3"), []byte(jwtStart)}
 
-// gateBytes is the kind of every byte.
-var gateBytes = func() (kinds [256]uint8) {
-	for _, char := range []byte("=:@'") {
-		kinds[char] = gatePair
+// hasEscapeTrigger reports an escaped quote, slash or \u (JSON inside the
+// text, a character an encoder escaped); \n and the like pass nothing.
+func hasEscapeTrigger(raw []byte) bool {
+	for index := 0; ; index++ {
+		next := bytes.IndexByte(raw[index:], '\\')
+
+		if next < 0 || index+next+1 >= len(raw) {
+			return false
+		}
+
+		index += next + 1
+
+		if char := raw[index]; char == '"' || char == 'u' || char == '/' {
+			return true
+		}
+	}
+}
+
+// wordBytes are the bytes of a word as regexp's \b reads them.
+var wordBytes = func() (word [256]bool) {
+	for char := range word {
+		word[char] = isWordByte(byte(char))
 	}
 
-	kinds['\\'], kinds['-'], kinds['/'], kinds['w'], kinds['%'], kinds['e'] = gateEscape, gateDash, gateSlash, gateWebhooks, gatePercent, gateJWT
+	return word
+}()
 
+// schemeSeconds has, by a scheme's first letter, a bit for each second letter.
+var schemeSeconds = func() (seconds [256]uint32) {
 	for _, scheme := range authSchemes {
-		kinds[scheme[0]], kinds[scheme[0]-'a'+'A'] = gateScheme, gateScheme
+		seconds[scheme[0]] |= 1 << (scheme[1] & 31)
 	}
 
-	return kinds
+	return seconds
+}()
+
+// schemeFirst marks the first letters of authSchemes in either case.
+var schemeFirst = func() (first [256]bool) {
+	for _, scheme := range authSchemes {
+		first[scheme[0]], first[scheme[0]-'a'+'A'] = true, true
+	}
+
+	return first
 }()
 
 // mayHoldServiceToken reports whether text may hold a token that
@@ -942,10 +921,18 @@ var authSchemes = []string{"bearer", "basic", "token", "apikey", "api-key", "dig
 // hasAuthScheme reports whether a word of text starts with one of
 // authSchemes in any case, as authCredential reads them (\b).
 func hasAuthScheme[Text ~string | ~[]byte](text Text) bool {
+	previous := byte(' ')
+
 	for index := 0; index < len(text); index++ {
-		if gateBytes[text[index]] == gateScheme && schemeStartsAt(text, index) {
+		char := text[index]
+
+		// A word starts after a byte of no word, or an escape such as \n.
+		if schemeFirst[char] && index+1 < len(text) && schemeSeconds[char|0x20]&(1<<((text[index+1]|0x20)&31)) != 0 &&
+			(!wordBytes[previous] || index >= 2 && text[index-2] == '\\') && schemeStartsAt(text, index) {
 			return true
 		}
+
+		previous = char
 	}
 
 	return false
@@ -2029,17 +2016,19 @@ const (
 // hasCardDigits reports whether text has minCardDigits digits in a row,
 // single spaces or dashes between them allowed.
 func hasCardDigits[Text ~string | ~[]byte](text Text) bool {
-	digits := 0
+	for index := 0; index < len(text); {
+		for index < len(text) && !isDigit(text[index]) {
+			index++
+		}
 
-	for index := 0; index < len(text); index++ {
-		switch char := text[index]; {
-		case isDigit(char):
-			if digits++; digits >= minCardDigits {
-				return true
+		for digits := 0; index < len(text); index++ {
+			if char := text[index]; isDigit(char) {
+				if digits++; digits >= minCardDigits {
+					return true
+				}
+			} else if char != ' ' && char != '-' || !isDigit(text[index-1]) {
+				break
 			}
-		case (char == ' ' || char == '-') && index > 0 && isDigit(text[index-1]):
-		default:
-			digits = 0
 		}
 	}
 
