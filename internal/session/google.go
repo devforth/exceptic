@@ -342,7 +342,7 @@ func (auth *Auth) googleTag(encoded string) string {
 func (auth *Auth) setGoogleCookie(w http.ResponseWriter, r *http.Request, value string, expires time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name: googleCookie, Value: value, Path: "/auth/google", Expires: expires, HttpOnly: true,
-		Secure: server.IsHTTPS(r, auth.trustedProxies),
+		Secure: auth.secure(r),
 		// Lax: Google sends the browser back with a top-level GET, which carries it.
 		SameSite: http.SameSiteLaxMode,
 	})

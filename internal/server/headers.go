@@ -2,9 +2,10 @@ package server
 
 import (
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
+
+	"github.com/devforth/exceptic/internal/platform/config"
 )
 
 // ContentSecurityPolicy is the policy of a page: scripts and styles only from
@@ -31,7 +32,7 @@ func SecurityHeaders(header http.Header, policy string) {
 // the same host, a network attacker's, must not act on the HTTPS site). A
 // page of another site cannot forge Origin. oauth compares with PUBLIC_URL
 // instead, since agents may reach the server at another address than the browser.
-func SameOrigin(r *http.Request, trustedProxies []netip.Prefix) bool {
+func SameOrigin(r *http.Request, trustedProxies config.Proxies) bool {
 	origin, err := url.Parse(r.Header.Get("Origin"))
 
 	return err == nil && origin.Host != "" && strings.EqualFold(origin.Host, r.Host) &&

@@ -83,10 +83,8 @@ func (collection *Collection[T]) Check(reader Reader) ([]string, error) {
 			problems = append(problems, fmt.Sprintf("%s %x: stored under another key than its own", collection.name, primary))
 		}
 
-		reached := collection.reached(primary)
-
 		for _, key := range collection.indexKeys(entry.Record) {
-			if key.backfilled && !reached {
+			if !collection.holds(key, primary) {
 				continue
 			}
 

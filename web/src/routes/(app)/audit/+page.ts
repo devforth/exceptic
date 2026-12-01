@@ -1,9 +1,10 @@
-import { get, listAll, pageError } from '#lib/api/client.ts';
-import { pageWithin, readPaging } from '#lib/filters.ts';
-import type { PageLoad } from './$types';
+import { get, listAll } from '#lib/api/client.ts';
+import { deferred } from '#lib/deferred.ts';
+import { pagedList, readPaging } from '#lib/filters.ts';
+import type { PageLoadEvent } from './$types';
 import { auditChoices, auditInput, readAuditFilters } from './audit.ts';
 
-export const load: PageLoad = async ({ url }) => {
+export const load = deferred(async ({ url }: PageLoadEvent) => {
 	const params = url.searchParams;
 	// The users the viewer sees (their names); hidden ones show in the log as Admin or User. The
 	// filters offer only what some entry has (list_audit_choices).
@@ -11,21 +12,16 @@ export const load: PageLoad = async ({ url }) => {
 		listAll('list_projects'),
 		get('list_users'),
 		get('list_audit_choices')
-	]).catch(pageError);
+	]);
 	const filters = readAuditFilters(params, projects);
 	const input = auditInput(filters);
 	const paging = readPaging(params);
-	const count = await get('count_audit', input).catch(pageError);
-	// A page past the end shows the last one.
-	const page = pageWithin(paging, count.count);
-	const entries =
-		count.count === 0
-			? undefined
-			: await get('list_audit', {
-					...input,
-					limit: paging.perPage,
-					cursor: String((page - 1) * paging.perPage)
-				}).catch(pageError);
+	// The count and the rows load after the page shows: a search can take a while.
+	const results = pagedList(
+		paging,
+		() => get('count_audit', input),
+		(window) => get('list_audit', { ...input, ...window })
+	);
 
 	const users = (listed.items ?? []).map(({ user }) => ({
 		id: user.id,
@@ -42,9 +38,7 @@ export const load: PageLoad = async ({ url }) => {
 			users.map((user) => user.id)
 		),
 		users,
-		count,
-		page,
 		perPage: paging.perPage,
-		entries: entries?.items ?? []
+		results
 	};
-};
+});

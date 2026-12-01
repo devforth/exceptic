@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { arrivedLine, compactionLine, compactionState, heldLine, type Run } from './cleanups.ts';
+import {
+	arrivedLine,
+	compactionLine,
+	compactionState,
+	heldLine,
+	stepDeleted,
+	stepTimes,
+	tookLine,
+	type Run
+} from './cleanups.ts';
 
 describe('the compaction after a run', () => {
 	it('reads as its state', () => {
@@ -58,6 +67,19 @@ describe('the compaction after a run', () => {
 		expect(compactionLine(retried, 10, 3)).toBe(
 			'The compaction afterwards failed (disk full); it is tried again on the next pass, 1 of 3 attempts made.'
 		);
+		expect(
+			compactionLine(
+				{
+					status: 'done',
+					first: true,
+					took: '1m30s',
+					files_before: '7.6 GB',
+					files_after: '5.9 GB'
+				},
+				10,
+				3
+			)
+		).toBe('Compacted first in 1m30s: the files went from 7.6 GB to 5.9 GB.');
 		expect(compactionLine({ status: 'failed', error: 'disk full', attempts: 3 }, 10, 3)).toBe(
 			'The compaction afterwards failed 3 times, the last: disk full.'
 		);
@@ -126,5 +148,68 @@ describe('the data a run started with', () => {
 		expect(heldLine({ ...run, before_files: true, size_after: '', freed: '' })).toBe(
 			'Files: 2.0 GB before, so about 400.0 MB to free (recorded before the data held was measured apart from the files).'
 		);
+	});
+});
+
+describe("where a run's time went", () => {
+	const run = {
+		id: 1,
+		started_at: '2026-11-24T10:00:00Z',
+		status: 'done',
+		limit: '2.0 GB',
+		size_before: '2.0 GB',
+		compacted: '2.0 GB',
+		size_after: '1.6 GB',
+		freed: '400.0 MB',
+		stop: '1.6 GB',
+		needed: '400.0 MB',
+		deleted_steps: '5',
+		result: 'stopped in step 5',
+		took: '3m11s',
+		steps: []
+	} as Run;
+
+	it('is what the steps add up to, and the rest between passes apart', () => {
+		expect(tookLine({ ...run, took: '1m2s', span: '16m0s', between: '14m58s' })).toBe(
+			"Took 1m2s, which the steps below add up to; from start to end 16m0s, the other 14m58s between its passes (the server stopped, the size check's other jobs or waiting for its next pass)."
+		);
+		expect(
+			tookLine({ ...run, status: 'running', took: '40s', span: '2m0s', between: '1m20s' })
+		).toMatch(/^Worked 40s so far, which the steps below add up to; started 2m0s ago/);
+	});
+
+	it('is the total for a run recorded before the parts', () => {
+		expect(tookLine(run)).toBe('Took 3m11s.');
+	});
+
+	it('gives a step its time by part and in all, and what each project lost with All', () => {
+		const step = {
+			number: 5,
+			name: 'logs',
+			freed: '1 GB',
+			took: '2m',
+			deleted: '5 logs',
+			projects: []
+		};
+		const projects = [
+			{ project: 'backend', deleted: '3 logs' },
+			{ project: 'frontend', deleted: '2 logs' }
+		];
+
+		expect(stepTimes({ ...step, deleting: '15s', waiting: '40s', writing: '1m5s' })).toEqual([
+			{ label: 'Working, writes held', value: '15s' },
+			{ label: 'Waiting for writes', value: '40s' },
+			{ label: 'Writing', value: '1m5s' },
+			{ label: 'All', value: '2m', total: true }
+		]);
+		expect(stepTimes(step)).toEqual([{ label: 'All', value: '2m', total: true }]);
+		expect(stepDeleted({ ...step, projects }).at(-1)).toEqual({
+			label: 'All',
+			value: '5 logs',
+			total: true
+		});
+		expect(stepDeleted({ ...step, projects: projects.slice(0, 1) })).toEqual([
+			{ label: 'backend', value: '3 logs' }
+		]);
 	});
 });

@@ -5,7 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/devforth/exceptic/internal/platform/config"
 )
 
 func networks(values ...string) []netip.Prefix {
@@ -19,7 +23,7 @@ func networks(values ...string) []netip.Prefix {
 }
 
 func TestClientIP(t *testing.T) {
-	proxies := networks("172.17.0.0/16")
+	proxies := config.Proxies{Networks: networks("172.17.0.0/16")}
 	testCases := []struct {
 		name, remote, forwarded, want string
 	}{
@@ -53,6 +57,104 @@ func TestClientIP(t *testing.T) {
 	}
 }
 
+// A proxy on this machine (the default with an https PUBLIC_URL): only the
+// entry it appended counts, so a client of a private network cannot pass off
+// an address it wrote to the left of its own, nor a direct one any header.
+func TestClientIPLocalProxy(t *testing.T) {
+	proxies := config.Proxies{Networks: config.LocalNetworks(netip.MustParseAddr("172.17.0.1")), Local: true}
+	testCases := []struct {
+		name, remote, forwarded, want string
+	}{
+		{"behind the proxy", "172.17.0.1:5000", "198.51.100.4", "198.51.100.4"},
+		{"a forged entry left of the real client", "172.17.0.1:5000", "127.0.0.1, 198.51.100.4", "198.51.100.4"},
+		{"a private client forging a public address", "172.17.0.1:5000", "203.0.113.9, 192.168.1.50", "192.168.1.50"},
+		{"a direct client from the internet", "203.0.113.7:5000", "10.0.0.1", "203.0.113.7"},
+		{"another container on the network", "172.17.0.5:5000", "203.0.113.7", "172.17.0.5"},
+		{"a host of the network", "192.168.1.50:5000", "203.0.113.7", "192.168.1.50"},
+		{"the proxy without the header", "127.0.0.1:5000", "", "127.0.0.1"},
+		{"a malformed entry", "172.17.0.1:5000", "not-an-ip", "172.17.0.1"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			request.RemoteAddr = testCase.remote
+
+			if testCase.forwarded != "" {
+				request.Header.Set("X-Forwarded-For", testCase.forwarded)
+			}
+
+			if got := ClientIP(request, proxies); got.String() != testCase.want {
+				t.Fatalf("got %s, want %s", got, testCase.want)
+			}
+		})
+	}
+}
+
+// The binary listens on every interface: outside the image only loopback is
+// the proxy, so a client of the network that comes straight to the port keeps
+// its own address whatever header it writes.
+func TestClientIPLocalProxyOutsideTheImage(t *testing.T) {
+	proxies := config.Proxies{Networks: config.LocalNetworks(netip.Addr{}), Local: true}
+
+	for _, testCase := range []struct{ remote, want string }{
+		{"127.0.0.1:5000", "198.51.100.4"},
+		{"[::1]:5000", "198.51.100.4"},
+		{"192.168.1.50:5000", "192.168.1.50"},
+		{"10.8.0.2:5000", "10.8.0.2"},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.RemoteAddr = testCase.remote
+		request.Header.Set("X-Forwarded-For", "198.51.100.4")
+
+		if got := ClientIP(request, proxies); got.String() != testCase.want {
+			t.Errorf("from %s: got %s, want %s", testCase.remote, got, testCase.want)
+		}
+	}
+}
+
+// Trusting a local proxy by default, a request from a local address without
+// X-Forwarded-For came past the proxy: warned once, a proxied one never.
+func TestWarnBypassedProxy(t *testing.T) {
+	var logs strings.Builder
+
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	handler := RequireAllowedIP(logger, nil, config.Proxies{Networks: config.LocalNetworks(netip.MustParseAddr("172.17.0.1")), Local: true}, ok)
+	send := func(remote, forwarded string) {
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/list_issues", nil)
+		request.RemoteAddr = remote
+
+		if forwarded != "" {
+			request.Header.Set("X-Forwarded-For", forwarded)
+		}
+
+		handler.ServeHTTP(httptest.NewRecorder(), request)
+	}
+
+	for _, warned := range []*atomic.Bool{&bypassWarned, &untrustedWarned} {
+		warned.Store(false)
+		t.Cleanup(func() { warned.Store(false) })
+	}
+
+	send("172.17.0.1:5000", "198.51.100.4")
+	send("172.17.0.5:5000", "")
+
+	if logs.Len() != 0 {
+		t.Fatalf("a proxied request or a plain one warned: %s", logs.String())
+	}
+
+	for range 2 {
+		send("172.17.0.1:5000", "")
+		send("172.17.0.5:5000", "198.51.100.4")
+	}
+
+	for _, warning := range []string{"without X-Forwarded-For", "X-Forwarded-For ignored"} {
+		if count := strings.Count(logs.String(), warning); count != 1 {
+			t.Errorf("%q warned %d times, want once: %s", warning, count, logs.String())
+		}
+	}
+}
+
 func TestClientNetwork(t *testing.T) {
 	cases := map[string]string{
 		"203.0.113.7":               "203.0.113.7/32",
@@ -72,7 +174,7 @@ func TestClientNetwork(t *testing.T) {
 var ok = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 
 func TestRequireAllowedIP(t *testing.T) {
-	handler := RequireAllowedIP(slog.New(slog.DiscardHandler), networks("10.0.0.0/8", "fe80::/10"), networks("172.17.0.1/32"), ok)
+	handler := RequireAllowedIP(slog.New(slog.DiscardHandler), networks("10.0.0.0/8", "fe80::/10"), config.Proxies{Networks: networks("172.17.0.1/32")}, ok)
 	testCases := []struct {
 		remote, forwarded string
 		want              int
@@ -102,7 +204,7 @@ func TestRequireAllowedIP(t *testing.T) {
 	}
 
 	open := httptest.NewRecorder()
-	RequireAllowedIP(slog.New(slog.DiscardHandler), nil, nil, ok).ServeHTTP(open, httptest.NewRequest(http.MethodGet, "/", nil))
+	RequireAllowedIP(slog.New(slog.DiscardHandler), nil, config.Proxies{}, ok).ServeHTTP(open, httptest.NewRequest(http.MethodGet, "/", nil))
 
 	if open.Code != http.StatusOK {
 		t.Fatal("an empty allowlist must allow everyone")

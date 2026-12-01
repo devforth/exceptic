@@ -1,7 +1,7 @@
 // The rules the notifications pages apply in the browser while the user types; the server
 // checks every one of them again.
 import { limits } from '#lib/api/catalog.gen.ts';
-import { post } from '#lib/api/client.ts';
+import { get, listAll, post } from '#lib/api/client.ts';
 import type { Confirmation } from '#lib/components/confirm.ts';
 import type { StatusTone } from '#lib/components/status.ts';
 import { toast } from '#lib/toast.svelte.ts';
@@ -156,4 +156,9 @@ export function deliveryStatus(delivery: { status: string; retrying: boolean }):
 	};
 
 	return { label: delivery.status, tone: tones[delivery.status] ?? 'muted' };
+}
+
+/** What a connection form reads besides the connection: the defaults and the viewer's projects. */
+export function connectionFormRequests() {
+	return { defaults: get('get_connection_defaults'), projects: listAll('list_projects') };
 }

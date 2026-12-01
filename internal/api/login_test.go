@@ -86,7 +86,7 @@ func seedAdmin(t *testing.T, database *database.Store, email, password string) {
 
 // behindProxy trusts httptest's peer, so a test picks the client address with X-Forwarded-For.
 func behindProxy(settings *config.Config) {
-	settings.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
+	settings.TrustedProxies = config.Proxies{Networks: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}}
 }
 
 // browser is a browser of the web app: it keeps the cookies the server sets.
@@ -495,6 +495,46 @@ func TestUIDeviceCookieOnlyAfterSuccess(t *testing.T) {
 			if cookie := other.cookies[name]; cookie == nil || cookie.Secure != secure {
 				t.Errorf("%s over %s: %+v, want Secure %v", name, proto, cookie, secure)
 			}
+		}
+	}
+}
+
+// Behind the proxy trusted by default only the entry it appended counts: a
+// client that writes addresses left of it, a local one last (which a walk
+// over trusted entries would pass), is still one address to the login limit.
+func TestUILocalProxiesIgnoreForgedAddresses(t *testing.T) {
+	server := newLoginServer(t, func(settings *config.Config) {
+		// httptest's peer, 192.0.2.1, stands for the container's gateway.
+		settings.TrustedProxies = config.Proxies{Networks: config.LocalNetworks(netip.MustParseAddr("192.0.2.1")), Local: true}
+	})
+	guesser := server.browser()
+	refused := 0
+
+	for index := range session.MaxLoginFailures + 2 {
+		forwarded := []string{"X-Forwarded-For", fmt.Sprintf("203.0.113.%d, 127.0.0.1", index)}
+
+		if guesser.login(fmt.Sprintf("user%d@example.com", index), "wrong password", forwarded...).Code == http.StatusTooManyRequests {
+			refused++
+		}
+	}
+
+	if refused == 0 {
+		t.Error("forged X-Forwarded-For addresses got past the login limit")
+	}
+}
+
+// With an https PUBLIC_URL the cookies are Secure without TRUSTED_PROXIES:
+// behind an HTTPS proxy setting the address is enough.
+func TestUISecureCookiesFromPublicURL(t *testing.T) {
+	server := newLoginServer(t, func(settings *config.Config) {
+		settings.Notifications.PublicURL = "https://errors.example.com"
+	})
+	client := server.browser()
+	client.loggedIn("admin", adminPassword)
+
+	for _, name := range []string{session.CookieName, "exceptic_device"} {
+		if cookie := client.cookies[name]; cookie == nil || !cookie.Secure {
+			t.Errorf("%s: %+v, want Secure", name, cookie)
 		}
 	}
 }

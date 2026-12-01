@@ -38,6 +38,7 @@ type collections struct {
 	purges       *kv.Collection[projectPurge]
 	contacts     *kv.Collection[projectContact]
 	dropNotices  *kv.Collection[dropNotice]
+	goneIssues   *kv.Collection[goneIssue]
 	destinations *kv.Collection[destinationRecord]
 	connections  *kv.Collection[connectionRecord]
 	outbox       *kv.Collection[store.OutboxRecord]
@@ -91,10 +92,13 @@ func defineCollections(schema *kv.Schema) collections {
 				{Name: "trim", Key: func(issue issueRecord) kv.Key {
 					return kv.KIf(issue.Stored > config.OldEventsPerIssue, kv.U32(uint32(issue.ProjectID)), kv.U64(uint64(issue.Stored)), kv.Text(issue.ID))
 				}},
+				// issue.several/<id>: the issues storing more than one event, which
+				// the cleanup's steps keeping each issue's latest look up per event.
+				{Name: "several", Key: func(issue issueRecord) kv.Key { return kv.KIf(issue.Stored > 1, kv.Text(issue.ID)) }},
 			},
-			Backfill: &kv.Backfill{Name: "trim", Indexes: []string{"trim"}},
-			Counter:  func(issueRecord) kv.Key { return sizeCounter(kindIssue, 0, 0) },
-			Group:    func(issue issueRecord) kv.Key { return projectCounter(issue.ProjectID) },
+			Backfills: []kv.Backfill{{Name: "trim", Indexes: []string{"trim"}}, {Name: "several", Indexes: []string{"several"}}},
+			Counter:   func(issueRecord) kv.Key { return sizeCounter(kindIssue, 0, 0) },
+			Group:     func(issue issueRecord) kv.Key { return projectCounter(issue.ProjectID) },
 			Tally: func(issue issueRecord) []kv.Key {
 				return []kv.Key{issueTally(issue.ProjectID, issue.Status, issue.Level)}
 			},
@@ -271,6 +275,11 @@ func defineCollections(schema *kv.Schema) collections {
 		dropNotices: kv.Define(schema, kv.Definition[dropNotice]{
 			Name: "drop_notice",
 			Key:  func(notice dropNotice) kv.Key { return projectKey(notice.ProjectID) },
+		}),
+		// gone_issue/<id>: an issue deleted since the cleanup's orphan step last ran (orphans.go).
+		goneIssues: kv.Define(schema, kv.Definition[goneIssue]{
+			Name: "gone_issue",
+			Key:  func(gone goneIssue) kv.Key { return textKey(gone.IssueID) },
 		}),
 		// destination/<id>: where notifications go, an email address or a chat.
 		destinations: kv.Define(schema, kv.Definition[destinationRecord]{

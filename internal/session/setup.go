@@ -83,7 +83,7 @@ func (auth *Auth) clearSetupCookie(w http.ResponseWriter, r *http.Request) {
 func (auth *Auth) writeSetupCookie(w http.ResponseWriter, r *http.Request, value string, expires time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name: setupCookie, Value: value, Path: setupPath, Expires: expires, HttpOnly: true,
-		Secure: server.IsHTTPS(r, auth.trustedProxies), SameSite: http.SameSiteStrictMode,
+		Secure: auth.secure(r), SameSite: http.SameSiteStrictMode,
 	})
 }
 

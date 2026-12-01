@@ -83,8 +83,8 @@ func TestDroppedCutOff(t *testing.T) {
 	}
 }
 
-// A full inbox drops the events and logs of the envelope.
-func TestDroppedWhenBusy(t *testing.T) {
+// A full inbox drops the events and logs of the envelope, counted as the queue full.
+func TestDroppedWhenQueueFull(t *testing.T) {
 	server := newTestServer(t, testSettings())
 	server.pipeline.MaxInboxBytes = -1
 
@@ -92,7 +92,7 @@ func TestDroppedWhenBusy(t *testing.T) {
 		t.Fatalf("got %d", response.Code)
 	}
 
-	want := "[{busy logs 3} {busy events 1}]"
+	want := "[{queue_full logs 3} {queue_full events 1}]"
 
 	if got := server.handler.dropped.Dropped(1); fmt.Sprint(got) != want {
 		t.Errorf("dropped %v, want %s", got, want)

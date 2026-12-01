@@ -11,7 +11,7 @@ For local development copy [.env.example](../.env.example) to `.env.local`.
 | `APP_NAME` | `Exceptic` | The name shown in the UI, emails and to coding agents. Up to 60 characters. |
 | `PORT` | `8000` | Port to listen on. |
 | `DATA_DIR` | `./data` (`/data` in the image) | Where the data is kept. Put it on a volume. |
-| `PUBLIC_URL` | | The address users and apps reach the server at, e.g. `https://errors.example.com`. Used in DSNs, links in notifications and the MCP address. |
+| `PUBLIC_URL` | | The address users and apps reach the server at, e.g. `https://errors.example.com`. Used in DSNs, links in notifications and the MCP address. With `https://` the login works only over HTTPS. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. `debug` logs every request and why an envelope was rejected. |
 | `GOMEMLIMIT` | `200MiB` | Memory the server tries to stay under. |
 | `LOG_FORMAT` | `auto` | `auto` (colored in a terminal, logfmt elsewhere), `pretty`, `text` or `json`. |
@@ -31,7 +31,7 @@ Projects are added on the Projects page (or by a coding agent with `create_proje
 | `GOOGLE_CLIENT_SECRET` | | The secret of that Google client. |
 | `API_TOKEN` | | Token for the [REST API](api.md), at least 32 characters (`openssl rand -hex 32`). Without it the REST API is off. |
 | `ALLOWED_IPS` | any | Addresses or networks (`203.0.113.7,10.0.0.0/8`) that may open the UI, REST API and MCP. Apps can always send errors. |
-| `TRUSTED_PROXIES` | | The address of your reverse proxy, e.g. `172.30.0.1`: [HTTPS and a reverse proxy](deployment.md#https-and-a-reverse-proxy). |
+| `TRUSTED_PROXIES` | the proxy on this machine, with an https `PUBLIC_URL` | Reverse proxies whose `X-Forwarded-For` gives each person's address, for the login limit and `ALLOWED_IPS`. Not needed for a proxy on the same machine; `none` trusts no proxy. When to set it: [Other setups](deployment.md#other-setups). |
 
 ## Ingest
 
@@ -41,7 +41,7 @@ Projects are added on the Projects page (or by a coding agent with `create_proje
 | `RATE_LIMIT_LOGS_PER_MINUTE` | `10000` | Logs a project may send per minute. Keep it at least `100`, the most logs the JavaScript SDK sends at once. `0` = no limit. |
 | `RECORD_LOG_LEVELS` | `all` | Log levels to store: `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `all`/`none`. A project can choose its own. Errors of every level are always stored. |
 
-What the server accepted waits in a queue until it is stored, up to 20% of `MAX_DATABASE_SIZE`. Each active project (connected or holding data, not paused) may fill only its part of the queue, by its disk share: 4 projects at 100% get a quarter each, a project at 50% half as much as one at 100%. Every active project keeps at least 5% of the queue, and at least 20 MB. A project over its part is told to wait a few seconds (429) while the others are still accepted.
+What the server accepted waits in a queue until it is stored, up to 30% of `MAX_DATABASE_SIZE`. Each active project (connected or holding data, not paused) may fill only its part of the queue, by its disk share: 4 projects at 100% get a quarter each, a project at 50% half as much as one at 100%. Every active project keeps at least 5% of the queue, and at least 20 MB. A project over its part is told to wait a few seconds (429) while the others are still accepted.
 
 ### Size limits
 
@@ -74,24 +74,25 @@ Nothing is deleted by age. Data stays until the database nears its size limit.
 
 | Variable | Default | |
 |---|---|---|
-| `MAX_DATABASE_SIZE` | `2GB` | When the data reaches 99% of it, the least useful data is deleted until it is at 80%. Give the disk 1.3 times this. At least `500MB`; `0` turns the limit off. |
+| `MAX_DATABASE_SIZE` | `2GB` | When the data reaches 90% of it, the least useful data is deleted until it is at 70%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Give the disk 1.4 times this: the most it can take, under a flood the data at the limit, new data waiting in the queue and deleted data not yet compacted. At least `500MB`; `0` turns the limit off. |
+| `CLEANUP_HOLDS_INGEST` | | An experiment: `1` makes the cleanup's steps hold new data back while they delete; it waits in the queue and is stored after them. |
+| `COMPACTION_HOLDS_INGEST` | `1` | `0` lets new data in while each part of a compaction runs; under a steady flow the compaction then goes on for as long as data comes, and the cleanup waits for it. |
 
 The cleanup deletes in this order:
 
-1. Leftovers of deleted issues.
-2. Logs older than a month.
-3. Events older than a month, keeping the newest 20 of each issue.
-4. Events of resolved and ignored issues, keeping the latest.
-5. Logs below error, oldest first.
-6. Events below error, oldest first, keeping the latest of each issue.
-7. Every issue down to its newest 20 events.
-8. Error and fatal logs, oldest first.
-9. Events older than a week, keeping the latest of each issue.
-10. Events of the last week, keeping the latest of each issue.
-11. The latest event of issues not seen for a week (the issue stays in the list).
-12. Whole issues, longest unseen first.
+1. Logs older than a month.
+2. Events older than a month, keeping the newest 20 of each issue.
+3. Events of resolved and ignored issues, keeping the latest.
+4. Logs below error, oldest first.
+5. Events below error, oldest first, keeping the latest of each issue.
+6. Every issue down to its newest 20 events.
+7. Error and fatal logs, oldest first.
+8. Events older than a week, keeping the latest of each issue.
+9. Events of the last week, keeping the latest of each issue.
+10. The latest event of issues not seen for a week (the issue stays in the list).
+11. Whole issues, longest unseen first.
 
-The first four always run; the rest only until the data is back at 80%. The **Cleanup history** on the Projects page shows every run.
+The first three always run; the rest only until the data is back at 70%. The **Cleanup history** on the Projects page shows every run. Records a deleted issue left behind, which only a bug leaves, are removed apart from the cleanup, once an hour while nothing is being received.
 
 - Events older than a month keep the error and stack trace and lose the rest (breadcrumbs, request, tags).
 - An issue stores at most 10 events a minute; the rest are only counted.

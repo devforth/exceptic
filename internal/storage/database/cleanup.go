@@ -34,6 +34,12 @@ const (
 // cleanupRest is the pause between batches, a variable for tests.
 var cleanupRest = 2 * time.Millisecond
 
+// cleanupBatchTime bounds a batch, which holds the write lock: a step's reads
+// can cross long runs of records deleted and not yet compacted, which none of
+// its counts see (the orphan step's seek from one issue to the next, after a
+// run deleted the events between), and ingest must not wait behind them.
+var cleanupBatchTime = 250 * time.Millisecond
+
 // The records of a run are the store's.
 type (
 	CleanupRun    = store.CleanupRun
@@ -90,6 +96,8 @@ func (database *Store) Lane(maxBytes int64, logger *slog.Logger) background.Lane
 			Note: "the data of deleted projects", Run: database.PurgeProjects},
 		{Name: "project sizes", AtStart: true, First: config.BackfillAt, Every: config.CleanupInterval, Timeout: config.BackfillTimeout,
 			Note: "counts data stored before them, once", Run: database.Backfill},
+		{Name: "orphan sweep", First: config.OrphanSweepAt, Every: config.OrphanSweepInterval, Timeout: config.OrphanSweepTimeout,
+			Note: "what deleted issues left, which only a bug leaves", Run: func(ctx context.Context) error { return database.SweepOrphans(ctx, logger) }},
 	}}
 }
 
@@ -115,7 +123,7 @@ func (database *Store) CheckSize(ctx context.Context, maxBytes int64, logger *sl
 		}
 
 		if len(reduced) > 0 {
-			logger.Debug("old events thinned", "step", stepLine(reduced[0]))
+			logger.Debug("old events thinned", "step", stepLine(reduced[0], reduced[0].Duration))
 		}
 	}
 
@@ -174,25 +182,21 @@ func (database *Store) logCleanup(logger *slog.Logger, run CleanupRun) {
 	attributes = append(attributes, "duration", run.Duration.Round(time.Millisecond))
 
 	for _, step := range run.Steps {
-		attributes = append(attributes, fmt.Sprintf("step_%d", step.Number), stepLine(step))
-
-		if step.Number == orphanStep {
-			logger.Warn("records of missing issues deleted, which only a bug leaves", "scope", database.scope(run.Project).name(), "deleted", stepLine(step))
-		}
+		attributes = append(attributes, fmt.Sprintf("step_%d", step.Number), stepLine(step, run.TimeOf(step.Number)))
 	}
 
 	logger.Info("cleanup", attributes...)
 }
 
 // stepLine reads "logs below error, freed 1.2 MB in 40ms: project 1: 300 logs; project 2: 12 logs".
-func stepLine(step CleanupStep) string {
+func stepLine(step CleanupStep, took time.Duration) string {
 	var projects []string
 
 	for _, project := range slices.Sorted(maps.Keys(step.Projects)) {
 		projects = append(projects, fmt.Sprintf("project %d: %s", project, step.Projects[project]))
 	}
 
-	return fmt.Sprintf("%s, freed %s in %s: %s", step.Name, config.FormatSize(step.Freed), step.Duration.Round(time.Millisecond),
+	return fmt.Sprintf("%s, freed %s in %s: %s", step.Name, config.FormatSize(step.Freed), took.Round(time.Millisecond),
 		strings.Join(projects, "; "))
 }
 
@@ -294,13 +298,13 @@ func (database *Store) resumeCleanup(ctx context.Context, maxBytes int64) ([]Cle
 
 // runningCleanup is the newest run when it is still running, a zero run otherwise.
 func (database *Store) runningCleanup() (CleanupRun, error) {
-	latest, err := database.cleanups.Primary().Newest().First(database.db)
+	runs, err := database.cleanupRuns()
 
-	if errors.Is(err, kv.ErrNotFound) || (err == nil && latest.Record.Status != cleanupRunning) {
-		return CleanupRun{}, nil
+	if err != nil || len(runs) == 0 || runs[len(runs)-1].Status != cleanupRunning {
+		return CleanupRun{}, err
 	}
 
-	return latest.Record, err
+	return runs[len(runs)-1], nil
 }
 
 // errCleanupRunning: a run stopped by a restart or ctx is still to finish.
@@ -370,11 +374,19 @@ func (database *Store) startCleanup(target cleanupTarget) (CleanupRun, error) {
 
 	run.SizeBefore, run.Compacted = size, size
 
-	if overflows(usage) {
+	// Data over the start deletes first: compacting before would rewrite the
+	// files under ingest for as long as it comes, and what the run deletes is
+	// compacted after it. Only files over the limit with the data under the
+	// start are compacted first, and then deleted for if they still are.
+	dataDue := due(size)
+
+	if !dataDue && overflows(usage) {
+		began, from := time.Now(), usage.files
 		compacted, err := scope.compactBefore()
 
 		if err == nil && compacted {
 			run.Compacted, usage, err = scope.size()
+			run.CompactedFrom, run.CompactedTo, run.CompactedIn = from, usage.files, time.Since(began)
 		}
 
 		if err != nil {
@@ -382,7 +394,7 @@ func (database *Store) startCleanup(target cleanupTarget) (CleanupRun, error) {
 		}
 	}
 
-	if overflows(usage) {
+	if !dataDue && overflows(usage) {
 		run.Files = usage.files
 	}
 
@@ -393,7 +405,8 @@ func (database *Store) startCleanup(target cleanupTarget) (CleanupRun, error) {
 		return run, database.saveCleanup(&run)
 	}
 
-	run.Goal = scope.counted() - int64(float64(run.Need(config.CleanupStopPercent))/max(usage.ratio, 1e-9))
+	run.Counted = scope.counted()
+	run.Goal = run.Counted - int64(float64(run.Need(config.CleanupStopPercent))/max(usage.ratio, 1e-9))
 	run.Ratio = usage.ratio
 	run.Status, run.Reached = cleanupRunning, 1
 
@@ -429,7 +442,7 @@ func (database *Store) finishCleanup(run *CleanupRun, err error, stopped string)
 		run.Status = cleanupFailed
 	}
 
-	err = errors.Join(err, database.db.Update(true, func(batch *kv.Batch) error { return database.cleanups.Save(batch, *run) }))
+	err = errors.Join(err, database.db.Update(true, func(batch *kv.Batch) error { return database.putRun(batch, *run) }))
 
 	if err == nil && run.Status == cleanupDone && len(run.Steps) > 0 && database.cleanupDone != nil {
 		database.cleanupDone(*run)
@@ -457,6 +470,8 @@ func (database *Store) saveCleanup(run *CleanupRun) error {
 			return err
 		}
 
+		batch.AfterWrite(database.forgetRuns)
+
 		var stored []kv.Key
 
 		err := database.cleanups.Primary().Keys(database.db, func(key kv.Key) (bool, error) {
@@ -475,8 +490,13 @@ func (database *Store) saveCleanup(run *CleanupRun) error {
 	})
 }
 
+// CleanupHistory is the newest limit runs, newest first.
 func (database *Store) CleanupHistory(_ context.Context, limit int) ([]CleanupRun, error) {
-	return database.cleanups.Primary().Newest().Limit(limit).All(database.db)
+	runs, err := database.cleanupRuns()
+
+	slices.Reverse(runs)
+
+	return runs[:min(limit, len(runs))], err
 }
 
 func (database *Store) logicalSize() int64 {
@@ -515,15 +535,18 @@ type cleanupCursor struct {
 	need     int64 // bytes still to free; only steps that are not always stop there
 	always   bool
 	records  int
-	passed   int // keys passed over without reading their records
-	decoded  int // bytes of payloads parsed (thinning), which is what takes the time
+	passed   int       // keys passed over without reading their records
+	decoded  int       // bytes of payloads parsed (thinning), which is what takes the time
+	until    time.Time // the batch's end by time (cleanupBatchTime); zero: none
 }
 
 // full says the batch has done enough: cleanupChunk records, cleanupPassed
-// keys passed over or cleanupDecode bytes parsed (the write lock is held
-// meanwhile), or freed what is needed.
+// keys passed over, cleanupDecode bytes parsed or its time (the write lock is
+// held meanwhile; by time only once it did something, so every batch goes
+// forward), or freed what is needed.
 func (cursor *cleanupCursor) full() bool {
 	return cursor.records >= cleanupChunk || cursor.passed >= cleanupPassed || cursor.decoded >= cleanupDecode ||
+		(cursor.records+cursor.passed > 0 && !cursor.until.IsZero() && time.Now().After(cursor.until)) ||
 		(!cursor.always && -cursor.batch.Counted() >= cursor.need)
 }
 
@@ -540,7 +563,6 @@ func (database *Store) cleanupSteps(project int) []cleanupStep {
 	month, week := now.Add(-config.CleanupAge), now.Add(-config.CleanupRecentAge)
 
 	return []cleanupStep{
-		{"events and status changes of missing issues", "Orphaned records", true, scope.deleteOrphans()},
 		{"logs older than a month", "Logs over a month", true, scope.deleteLogs(allRanks, func() uint64 { return database.sequenceFrom(month) })},
 		// By first seen: an issue first seen within the month has no older event, so the walk stops at the first one.
 		{"events older than a month beyond the newest of their issue", "Old event copies", true, scope.trimIssues(config.OldEventsPerIssue, month, func(issue *issueRecord) bool {
@@ -723,14 +745,19 @@ func (database *Store) ReduceAging(ctx context.Context) ([]CleanupStep, error) {
 
 			err := database.update(func(writer *batchWriter) error {
 				writer.counted = map[int]*CleanupCounts{}
-				cursor := &cleanupCursor{batch: writer.batch, position: run.Position, always: true}
+				cursor := &cleanupCursor{batch: writer.batch, position: run.Position, always: true, until: time.Now().Add(cleanupBatchTime)}
 
 				var err error
 
 				finished, err = step.batch(writer, cursor)
 				// The run is in memory only: a restart starts over, and the steps skip what is done.
 				writer.batch.AfterWrite(func() {
-					run = withBatch(run, step.name, writer.counted, -writer.batch.Counted(), time.Since(started))
+					run = withBatch(run, step.name, writer.counted, -writer.batch.Counted())
+
+					if len(run.Steps) > 0 {
+						run.Steps[len(run.Steps)-1].Duration += time.Since(started)
+					}
+
 					run.Position = cursor.position
 				})
 
@@ -761,6 +788,13 @@ func (database *Store) advance(ctx context.Context, run *CleanupRun) error {
 	scope := database.scope(run.Project)
 	steps := database.cleanupSteps(run.Project)
 
+	// Ingest waits only for a run over the database its data started (at
+	// cleanupStart of the limit): not a project's share, nor the files alone.
+	if database.HoldsIngest && run.Project == AllProjects && float64(run.Compacted) >= cleanupStart*float64(run.Limit) {
+		database.cleanupHold.Lock()
+		defer database.cleanupHold.Unlock()
+	}
+
 	for ctx.Err() == nil {
 		if run.Reached > len(steps) {
 			run.Reached = len(steps)
@@ -769,7 +803,7 @@ func (database *Store) advance(ctx context.Context, run *CleanupRun) error {
 		}
 
 		step := steps[run.Reached-1]
-		need := scope.counted() - run.Goal
+		need := run.ToFree(scope.counted())
 
 		if !step.always && need <= 0 {
 			// A step started has a position or deleted something; one not started does not count.
@@ -780,34 +814,43 @@ func (database *Store) advance(ctx context.Context, run *CleanupRun) error {
 			return nil
 		}
 
-		var next CleanupRun
+		var (
+			next             CleanupRun
+			locked, released time.Time
+		)
 
-		started := time.Now()
+		number, started := run.Reached, time.Now()
 
 		err := database.cleanupUpdate(func(writer *batchWriter) error {
+			locked = time.Now()
 			writer.counted = map[int]*CleanupCounts{}
-			cursor := &cleanupCursor{batch: writer.batch, position: run.Position, need: need, always: step.always}
+			cursor := &cleanupCursor{batch: writer.batch, position: run.Position, need: need, always: step.always, until: locked.Add(cleanupBatchTime)}
 			finished, err := step.batch(writer, cursor)
 
 			if err != nil {
 				return err
 			}
 
-			next = withBatch(*run, step.name, writer.counted, -writer.batch.Counted(), time.Since(started))
+			next = withBatch(*run, step.name, writer.counted, -writer.batch.Counted())
+			next.AddTime(number, step.name, store.StepTime{Deleting: time.Since(locked), Waited: locked.Sub(started)})
 			next.Position = cursor.position
 
 			if finished {
 				next.Reached, next.Position = next.Reached+1, nil
 			}
 
-			return database.cleanups.Save(writer.batch, next)
+			released = time.Now()
+
+			return database.putRun(writer.batch, next)
 		})
 
 		if err != nil {
 			return err
 		}
 
+		// Known only now: saved with the next batch, or the run's end.
 		*run = next
+		run.AddTime(number, step.name, store.StepTime{Wrote: time.Since(released)})
 
 		select {
 		case <-ctx.Done():
@@ -819,7 +862,7 @@ func (database *Store) advance(ctx context.Context, run *CleanupRun) error {
 }
 
 // withBatch returns a copy of the run with a batch of its current step added.
-func withBatch(run CleanupRun, name string, counted map[int]*CleanupCounts, freed int64, took time.Duration) CleanupRun {
+func withBatch(run CleanupRun, name string, counted map[int]*CleanupCounts, freed int64) CleanupRun {
 	steps := make([]CleanupStep, len(run.Steps))
 
 	for index, step := range run.Steps {
@@ -845,7 +888,6 @@ func withBatch(run CleanupRun, name string, counted map[int]*CleanupCounts, free
 
 	step := &run.Steps[len(run.Steps)-1]
 	step.Freed += freed
-	step.Duration += took
 
 	for project, counts := range counted {
 		total := step.Projects[project]
@@ -1138,11 +1180,7 @@ func (scope cleanupScope) deleteOldestEvents(cutoff time.Time, ranks []byte) cle
 
 	return func(writer *batchWriter, cursor *cleanupCursor) (bool, error) {
 		from := cursor.number(0)
-		several := func(key kv.Key) bool {
-			issue, ok := writer.peekIssue(kv.Decode(key, 0).Text())
-
-			return ok && issue.Stored > 1
-		}
+		several := func(key kv.Key) bool { return writer.storesSeveral(kv.Decode(key, 0).Text()) }
 		queries := make([]kv.Query[eventRecord], 0, len(ranks))
 
 		for _, rank := range ranks {

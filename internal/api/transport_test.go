@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/services"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
@@ -143,7 +144,7 @@ func (failingSessions) User(*http.Request) (store.User, error) {
 // A session that cannot be checked is a server error, not a logout: a 401
 // would send the browser to the login again and again.
 func TestUISessionCheckFails(t *testing.T) {
-	handler := NewUI(slog.New(slog.DiscardHandler), Endpoints(nil, nil), nil, failingSessions{}, "", nil)
+	handler := NewUI(slog.New(slog.DiscardHandler), Endpoints(nil, nil), nil, failingSessions{}, "", config.Proxies{})
 	router := http.NewServeMux()
 	handler.Register(router, func(next http.Handler) http.Handler { return next })
 
@@ -163,7 +164,7 @@ func TestUIPlainRequests(t *testing.T) {
 
 		w.WriteHeader(http.StatusNoContent)
 	})
-	handler := NewUI(slog.New(slog.DiscardHandler), Endpoints(nil, nil), map[string]http.Handler{"login": login}, failingSessions{}, "", nil)
+	handler := NewUI(slog.New(slog.DiscardHandler), Endpoints(nil, nil), map[string]http.Handler{"login": login}, failingSessions{}, "", config.Proxies{})
 
 	send := func(protect func(http.Handler) http.Handler, method, contentType, origin string) *httptest.ResponseRecorder {
 		router := http.NewServeMux()
@@ -211,7 +212,7 @@ func TestUIPlainNamesOnly(t *testing.T) {
 		}
 	}()
 
-	NewUI(slog.New(slog.DiscardHandler), nil, map[string]http.Handler{"list_issues": http.NotFoundHandler()}, failingSessions{}, "", nil)
+	NewUI(slog.New(slog.DiscardHandler), nil, map[string]http.Handler{"list_issues": http.NotFoundHandler()}, failingSessions{}, "", config.Proxies{})
 }
 
 // Over HTTP a refused input names its fields and the record that already

@@ -31,6 +31,11 @@ type Store struct {
 	// minute is the cap of events an issue stores a minute; used only inside updates.
 	minute minuteCounts
 
+	history runHistory
+
+	// lastUsage is the last diskUsage liveSize measured, for HeldEstimate.
+	lastUsage atomic.Pointer[diskUsage]
+
 	marksMutex sync.RWMutex
 	marks      []timeMark
 
@@ -62,6 +67,16 @@ type Store struct {
 	// and for writing by a compaction part (compactRange): goleveldb repeats a
 	// range compaction as long as new files come, so none may come meanwhile.
 	ingestWrites sync.RWMutex
+
+	// HoldsIngest (config.Retention.CleanupHoldsIngest): a run's steps hold
+	// cleanupHold, so ingest's Write waits for them and envelopes wait in the
+	// inbox; Append is never held. Set before the lane starts.
+	HoldsIngest bool
+	cleanupHold sync.RWMutex
+
+	// CompactionHoldsIngest (config.Retention.CompactionHoldsIngest): each
+	// compaction part holds ingest's writes (compactRange). Set before the lane starts.
+	CompactionHoldsIngest bool
 
 	now func() time.Time
 	// compactFault, for tests, fails compactions with its error.

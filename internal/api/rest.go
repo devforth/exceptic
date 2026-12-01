@@ -7,10 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"strings"
 
+	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/server"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
@@ -22,12 +22,12 @@ type REST struct {
 	logger         *slog.Logger
 	endpoints      []Endpoint
 	publicURL      string
-	trustedProxies []netip.Prefix
+	trustedProxies config.Proxies
 }
 
 // NewREST serves the catalog under /api/v1/<name> (docs/api.md);
 // publicURL and trustedProxies give the server's address for DSNs.
-func NewREST(logger *slog.Logger, endpoints []Endpoint, publicURL string, trustedProxies []netip.Prefix) *REST {
+func NewREST(logger *slog.Logger, endpoints []Endpoint, publicURL string, trustedProxies config.Proxies) *REST {
 	return &REST{logger: logger, endpoints: endpoints, publicURL: publicURL, trustedProxies: trustedProxies}
 }
 

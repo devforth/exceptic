@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.ts';
-import LoginPage from './+page.svelte';
+import LoginPage from './LoginPage.svelte';
 
 const mocks = vi.hoisted(() => ({ send: vi.fn(), assign: vi.fn() }));
 

@@ -7,7 +7,7 @@ a button (`expanded`: what it opens is open, a popup); with `remove` the whole b
 links to where it goes away (a filter's value), a × inside it. A state (on, off) is a StatusText.
 -->
 <script lang="ts">
-	import { page } from '$app/state';
+	import { session } from '#lib/session.svelte.ts';
 	import type { BadgeTone } from './badge.ts';
 
 	type Props = {
@@ -65,7 +65,7 @@ links to where it goes away (a filter's value), a × inside it. A state (on, off
 
 	const project = $derived(tone === 'project' ? label : undefined);
 	const color = $derived(
-		project ? (chosen ?? page.data.session?.project_colors?.[project]) : undefined
+		project ? (chosen ?? session.value?.project_colors?.[project]) : undefined
 	);
 </script>
 

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/devforth/exceptic/internal/platform/logging"
+
+	"github.com/devforth/exceptic/internal/platform/config"
 )
 
 // Pinger reports whether the storage is reachable.
@@ -59,7 +61,7 @@ type Options struct {
 	Unsubscribe    interface{ Register(router *http.ServeMux) }
 	APIToken       string
 	AllowedIPs     []netip.Prefix
-	TrustedProxies []netip.Prefix
+	TrustedProxies config.Proxies
 }
 
 type Server struct {

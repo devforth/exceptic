@@ -1,11 +1,11 @@
-import { get, listAll, pageError } from '#lib/api/client.ts';
-import type { PageLoad } from './$types';
+import { get, listAll } from '#lib/api/client.ts';
+import { deferred } from '#lib/deferred.ts';
 
-export const load: PageLoad = async () => {
-	const [projects, storage] = await Promise.all([
-		listAll('list_projects'),
-		get('get_storage')
-	]).catch(pageError);
+// The sizes take longer (the oldest record of each project): the list shows without them.
+export const load = deferred(async () => {
+	const storage = get('get_storage');
 
-	return { projects, storage };
-};
+	storage.catch(() => {});
+
+	return { projects: await listAll('list_projects'), storage };
+});

@@ -1,14 +1,16 @@
 import { choices } from '#lib/api/catalog.gen.ts';
-import { get, pageError } from '#lib/api/client.ts';
-import { pageWithin, readChoice, readPaging } from '#lib/filters.ts';
-import type { PageLoad } from './$types';
+import { get } from '#lib/api/client.ts';
+import { deferred } from '#lib/deferred.ts';
+import { pagedList, readChoice, readPaging } from '#lib/filters.ts';
+import type { PageLoadEvent } from './$types';
 
 // ?connection=<id>&status=…&page=…&per_page=…: only a known connection and status are kept.
-export const load: PageLoad = async ({ url }) => {
+export const load = deferred(async ({ url }: PageLoadEvent) => {
 	const params = url.searchParams;
-	const connections = ((await get('list_connections').catch(pageError)).items ?? []).map(
-		(connection) => ({ id: connection.id, name: connection.name })
-	);
+	const connections = ((await get('list_connections')).items ?? []).map((connection) => ({
+		id: connection.id,
+		name: connection.name
+	}));
 	const filters = {
 		connection: readChoice(
 			params,
@@ -22,21 +24,12 @@ export const load: PageLoad = async ({ url }) => {
 		status: filters.status || undefined
 	};
 	const paging = readPaging(params);
-	const count = await get('count_deliveries', input).catch(pageError);
-	// A page past the end shows the last one.
-	const page = pageWithin(paging, count.count);
-	const deliveries = await get('list_deliveries', {
-		...input,
-		limit: paging.perPage,
-		cursor: String((page - 1) * paging.perPage)
-	}).catch(pageError);
+	// The count and the rows load after the page shows.
+	const results = pagedList(
+		paging,
+		() => get('count_deliveries', input),
+		(window) => get('list_deliveries', { ...input, ...window })
+	);
 
-	return {
-		connections,
-		filters,
-		count: count.count,
-		page,
-		perPage: paging.perPage,
-		deliveries: deliveries.items ?? []
-	};
-};
+	return { connections, filters, perPage: paging.perPage, results };
+});

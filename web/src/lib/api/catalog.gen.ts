@@ -774,18 +774,25 @@ export interface Endpoints {
 				deleted_steps: string;
 				result: string;
 				took: string;
+				span?: string;
+				between?: string;
 				error?: string;
 				steps: ({
 					number: number;
 					name: string;
 					freed: string;
 					took: string;
+					deleting?: string;
+					waiting?: string;
+					writing?: string;
+					deleted?: string;
 					projects: {
 						project: string;
 						deleted: string;
 					}[] | null;
 				})[] | null;
 				compaction?: {
+					first?: boolean;
 					status: string;
 					attempts?: number;
 					files_before?: string;
@@ -1626,7 +1633,6 @@ export const projectPalette = [
 
 /** The steps of the cleanup by size in order; those that always run go in full, the rest only while needed. */
 export const cleanupSteps = [
-	{ name: 'events and status changes of missing issues', always: true },
 	{ name: 'logs older than a month', always: true },
 	{ name: 'events older than a month beyond the newest of their issue', always: true },
 	{ name: 'events of resolved and ignored issues but the latest', always: true },
@@ -1642,8 +1648,8 @@ export const cleanupSteps = [
 
 /** The numbers of the cleanup by size. */
 export const cleanupRules = {
-	startPercent: 99,
-	stopPercent: 80,
+	startPercent: 90,
+	stopPercent: 70,
 	ageDays: 30,
 	recentAgeDays: 7,
 	oldEventsPerIssue: 20,
@@ -1678,8 +1684,8 @@ export const help = {
 			'Allowed domains': 'Sites whose browsers may send to the project, e.g. https://app.example.com or https://*.example.com. Empty: any site. Backend apps are not checked.',
 			'Color': 'The color of the project\'s badge in lists and emails.',
 			'DSN': 'The address the app\'s Sentry SDK sends to. Safe to put in browser code: it only allows sending to this project. Reset DSN on the Installation page gives a new one and stops the old one; the project shows as connected again once an app sends with the new one.',
-			'Disk share': 'The part of MAX_DATABASE_SIZE the project may take. When it reaches 99% of it, the project\'s own oldest data is deleted down to 80% of its share, so a flood in one project does not push out the others. 100% means no limit of its own.',
-			'Dropped': 'What the project sent in the last 24 hours that was not stored: over its rate limit, over its part of the queue, the server busy, too large or unreadable. Resets on restart.',
+			'Disk share': 'The part of MAX_DATABASE_SIZE the project may take. When it reaches 90% of it, the project\'s own oldest data is deleted down to 70% of its share, so a flood in one project does not push out the others. 100% means no limit of its own.',
+			'Dropped': 'What the project sent in the last 24 hours that was not stored: over its rate limit, over its part of the queue, the queue full (storing behind), the database compacting or full, the server busy, too large or unreadable. Resets on restart.',
 			'History kept': 'The oldest record of each kind still stored. When the database is full, the least useful data goes first (Retention).',
 			'Logs': 'Log levels to store; others are dropped. Errors of every level are always stored.',
 			'Paused': 'While paused, nothing the project\'s apps send is stored or notified.',
@@ -1691,6 +1697,6 @@ export const help = {
 		},
 	},
 	settings: {
-		MAX_DATABASE_SIZE: 'When the data reaches 99% of it, the least useful data is deleted until it is at 80%. Give the disk 1.3 times this. At least 500MB; 0 turns the limit off.',
+		MAX_DATABASE_SIZE: 'When the data reaches 90% of it, the least useful data is deleted until it is at 70%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Give the disk 1.4 times this: the most it can take, under a flood the data at the limit, new data waiting in the queue and deleted data not yet compacted. At least 500MB; 0 turns the limit off.',
 	}
 } as const;

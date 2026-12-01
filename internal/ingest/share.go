@@ -19,8 +19,8 @@ const shareRefresh = time.Minute
 // accepted. A project with nothing queued is always accepted, so the shares
 // count only under load (database.InboxLimit, checked and added under one lock).
 var (
-	errInboxFull = &requestError{status: http.StatusTooManyRequests, message: "server busy", retryAfter: inboxFullRetry}
-	errOverShare = &requestError{status: http.StatusTooManyRequests, message: "server busy: the project's share of the queue is full", retryAfter: inboxFullRetry}
+	errInboxFull = &requestError{status: http.StatusTooManyRequests, message: "server busy", retryAfter: inboxFullRetry, dropAs: dropQueueFull}
+	errOverShare = &requestError{status: http.StatusTooManyRequests, message: "server busy: the project's share of the queue is full", retryAfter: inboxFullRetry, dropAs: dropQueueShare}
 )
 
 // inboxShare is the bytes of the inbox a project may hold: MaxInboxBytes
