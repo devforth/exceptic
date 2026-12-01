@@ -13,6 +13,14 @@ import (
 // first when it nears it.
 type Retention struct {
 	MaxDatabaseBytes int64 // 0: no limit
+	// CleanupHoldsIngest (CLEANUP_HOLDS_INGEST, an experiment): while a
+	// cleanup run deletes, ingest stores nothing; envelopes wait in the inbox.
+	CleanupHoldsIngest bool
+	// CompactionHoldsIngest (COMPACTION_HOLDS_INGEST, on unless "0"): each
+	// part of a compaction holds ingest back (429 to new envelopes); without,
+	// under ingest a part goes on for as long as data comes and holds the
+	// database lane, the size check included.
+	CompactionHoldsIngest bool
 }
 
 const (
@@ -26,8 +34,8 @@ const (
 	// The cleanup (database/cleanup.go; order in docs/configuration.md):
 	// it starts when the data held reaches CleanupStartPercent of the limit
 	// and deletes down to CleanupStopPercent.
-	CleanupStartPercent = 99
-	CleanupStopPercent  = 80
+	CleanupStartPercent = 90
+	CleanupStopPercent  = 70
 	// A limit holds when ingest outpaces the cleanup: from FullLogsPercent of
 	// it new logs are refused (429), from FullEventsPercent new events too,
 	// until the cleanup brings the data under (ingest.Pipeline.full).
@@ -54,7 +62,7 @@ const MinDatabaseBytes = 500 << 20 // 500 MB
 
 // InboxPercent of MAX_DATABASE_SIZE (or of its default when it is off) may
 // wait in the ingest queue; beyond it new envelopes get 429.
-const InboxPercent = 20
+const InboxPercent = 30
 
 // MaxInboxBytes is the ingest queue's share of maxDatabaseBytes, or of the
 // default when the limit is off (0).
@@ -67,7 +75,9 @@ func MaxInboxBytes(maxDatabaseBytes int64) int64 {
 }
 
 func parseRetention(getenv func(string) string) (Retention, error) {
-	retention := Retention{MaxDatabaseBytes: DefaultMaxDatabaseBytes}
+	retention := Retention{MaxDatabaseBytes: DefaultMaxDatabaseBytes, CleanupHoldsIngest: getenv("CLEANUP_HOLDS_INGEST") == "1",
+		CompactionHoldsIngest: getenv("COMPACTION_HOLDS_INGEST") != "0",
+	}
 
 	if value := strings.TrimSpace(getenv("MAX_DATABASE_SIZE")); value != "" {
 		size, err := parseSize(value)

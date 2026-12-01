@@ -1,9 +1,11 @@
 package database
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/devforth/exceptic/internal/storage/kv"
@@ -35,6 +37,11 @@ func (database *Store) Write(envelopes []Envelope) ([][]store.SaveResult, error)
 			}
 		}
 	}
+
+	// A cleanup run holding ingest (HoldsIngest) holds the batch until its steps end.
+	database.cleanupHold.RLock()
+
+	defer database.cleanupHold.RUnlock()
 
 	// A compaction part running holds the batch until it ends.
 	database.ingestWrites.RLock()
@@ -492,8 +499,13 @@ func (writer *batchWriter) finish(first uint64) error {
 	}
 
 	// By key: the copy has lost its events, the stored value has the size.
+	// Each with its mark for the orphan step, which checks no other issue.
 	for _, issue := range writer.deleted {
 		if _, err := writer.database.issues.DeleteKey(writer.batch, writer.database.issues.KeyOf(*issue)); err != nil {
+			return err
+		}
+
+		if err := writer.database.goneIssues.Save(writer.batch, goneIssue{IssueID: issue.ID, ProjectID: issue.ProjectID}); err != nil {
 			return err
 		}
 	}
@@ -592,6 +604,66 @@ func (writer *batchWriter) peekIssue(id string) (*issueRecord, bool) {
 	writer.peeked[id] = issue
 
 	return issue, ok
+}
+
+// storesSeveral says an issue stores more than one event, for the cleanup's
+// walks over events: by the several index (a key lookup, a miss mostly
+// answered by the filter, since most issues of a flood have one event), or
+// for an issue its backfill has not reached, from its stored value's
+// "stored" alone, without decoding the rest.
+func (writer *batchWriter) storesSeveral(id string) bool {
+	if issue, ok := writer.issues[id]; ok {
+		return issue.Stored > 1
+	}
+
+	if issue, ok := writer.peeked[id]; ok || writer.deleted[id] != nil {
+		return issue != nil && issue.Stored > 1
+	}
+
+	key := kv.K(kv.Text(id))
+
+	if writer.database.issues.Indexed("several", key) {
+		several, err := writer.database.issues.Taken(writer.batch, "several", key)
+
+		return err == nil && several
+	}
+
+	value, err := writer.database.issues.GetValue(writer.batch, key)
+
+	if err != nil {
+		return false
+	}
+
+	stored, found := storedOf(value)
+
+	if !found {
+		issue, ok := writer.peekIssue(id)
+
+		return ok && issue.Stored > 1
+	}
+
+	return stored > 1
+}
+
+// storedOf reads the "stored" member of an issue's JSON; found is false when
+// it is not there as a plain number.
+func storedOf(value []byte) (int, bool) {
+	at := bytes.Index(value, []byte(`"stored":`))
+
+	if at < 0 {
+		return 0, false
+	}
+
+	number := value[at+len(`"stored":`):]
+	end := 0
+
+	for end < len(number) && number[end] >= '0' && number[end] <= '9' {
+		end++
+	}
+
+	stored, err := strconv.Atoi(string(number[:end]))
+
+	return stored, err == nil
 }
 
 // readIssue reads an issue as stored, with its stored size; a read that

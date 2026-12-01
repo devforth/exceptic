@@ -611,32 +611,32 @@ func TestCleanupCountsPerStep(t *testing.T) {
 
 	writeLogs(t, database, "info", 10, "minor")
 
-	// Down to half the minor logs: the old ones go in full (step 2), the minor ones oldest first
-	// until the goal (step 5).
+	// Down to half the minor logs: the old ones go in full (step 1), the minor ones oldest first
+	// until the goal (step 4).
 	steps, reached, err := database.cleanTo(ctx, (database.logicalSize()-before)/2)
 
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if reached != 5 || len(steps) != 2 {
+	if reached != 4 || len(steps) != 2 {
 		t.Fatalf("reached %d, steps %+v", reached, steps)
 	}
 
 	old, minor := steps[0], steps[1]
 
-	if old.Number != 2 || old.Projects[1].Logs != 20 || old.Projects[2].Logs != 20 || old.Freed <= 0 {
-		t.Fatalf("step 2: %+v %+v %+v", old, old.Projects[1], old.Projects[2])
+	if old.Number != 1 || old.Projects[1].Logs != 20 || old.Projects[2].Logs != 20 || old.Freed <= 0 {
+		t.Fatalf("step 1: %+v %+v %+v", old, old.Projects[1], old.Projects[2])
 	}
 
-	if gone := minor.Projects[1].Logs + minor.Projects[2].Logs; minor.Number != 5 || gone < 4 || gone > 6 {
-		t.Fatalf("step 5: %+v", minor)
+	if gone := minor.Projects[1].Logs + minor.Projects[2].Logs; minor.Number != 4 || gone < 4 || gone > 6 {
+		t.Fatalf("step 4: %+v", minor)
 	}
 }
 
 // Every step that ran has its time, in parts: waiting for the write lock
 // (held here by another write, as ingest holds it), deleting with it held and
-// writing; a step that deleted nothing too (step 1 here, which waited), so the
+// writing; a step that deleted nothing too (step 2 here), so the
 // steps add up to what the run worked.
 func TestCleanupStepTime(t *testing.T) {
 	database := openTest(t)
@@ -668,7 +668,7 @@ func TestCleanupStepTime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(run.Steps) != 1 || run.Steps[0].Number != 2 {
+	if len(run.Steps) != 1 || run.Steps[0].Number != 1 {
 		t.Fatalf("steps that deleted %+v", run.Steps)
 	}
 
@@ -678,7 +678,7 @@ func TestCleanupStepTime(t *testing.T) {
 		numbers = append(numbers, step.Number)
 	}
 
-	if !slices.Equal(numbers, []int{1, 2, 3, 4}) {
+	if !slices.Equal(numbers, []int{1, 2, 3}) {
 		t.Fatalf("steps timed %v, want every step that ran", numbers)
 	}
 
@@ -751,8 +751,8 @@ func TestCleanupJudgesIssuesAsTheyAre(t *testing.T) {
 	writeEvents(t, database, "second", "error", 1)
 	clockAt(database, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
 
-	// Step 11: the first batch has room for one issue.
-	position, finished := runBatch(t, database, 11, nil, cleanupChunk-1)
+	// Step 10: the first batch has room for one issue.
+	position, finished := runBatch(t, database, 10, nil, cleanupChunk-1)
 
 	if finished || storedEvents(database, "first") != 0 || storedEvents(database, "second") != 1 {
 		t.Fatalf("first batch: finished %v, first %d, second %d", finished, storedEvents(database, "first"), storedEvents(database, "second"))
@@ -760,11 +760,11 @@ func TestCleanupJudgesIssuesAsTheyAre(t *testing.T) {
 
 	writeEvents(t, database, "second", "error", 1)
 
-	if _, finished := runBatch(t, database, 11, position, 0); !finished || storedEvents(database, "second") != 2 {
+	if _, finished := runBatch(t, database, 10, position, 0); !finished || storedEvents(database, "second") != 2 {
 		t.Fatalf("seen again, second keeps %d events (finished %v)", storedEvents(database, "second"), finished)
 	}
 
-	// Step 4: an issue reopened between batches keeps its events.
+	// Step 3: an issue reopened between batches keeps its events.
 	writeEvents(t, database, "reopened", "error", 3)
 
 	issue := storedIssue(database, "reopened")
@@ -773,18 +773,18 @@ func TestCleanupJudgesIssuesAsTheyAre(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	position, _ = runBatch(t, database, 4, nil, cleanupChunk)
+	position, _ = runBatch(t, database, 3, nil, cleanupChunk)
 
 	if _, err := database.SetIssuesStatus(context.Background(), []string{issue.ID}, store.StatusUnresolved, store.Actor{}); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, finished := runBatch(t, database, 4, position, 0); !finished || storedEvents(database, "reopened") != 3 {
+	if _, finished := runBatch(t, database, 3, position, 0); !finished || storedEvents(database, "reopened") != 3 {
 		t.Fatalf("reopened keeps %d events (finished %v)", storedEvents(database, "reopened"), finished)
 	}
 }
 
-// Step 12 goes on inside an issue whose events take more than a batch after
+// Step 11 goes on inside an issue whose events take more than a batch after
 // the last event it deleted, so no batch walks the deleted keys again.
 func TestCleanupGoesOnInsideAnIssue(t *testing.T) {
 	database := openTest(t)
@@ -792,7 +792,7 @@ func TestCleanupGoesOnInsideAnIssue(t *testing.T) {
 	writeEvents(t, database, "large", "error", 30)
 	issueID := storedIssue(database, "large").ID
 
-	position, finished := runBatch(t, database, 12, nil, cleanupChunk-10)
+	position, finished := runBatch(t, database, 11, nil, cleanupChunk-10)
 
 	if finished || storedEvents(database, "large") != 20 {
 		t.Fatalf("first batch: finished %v, %d events left", finished, storedEvents(database, "large"))
@@ -808,7 +808,7 @@ func TestCleanupGoesOnInsideAnIssue(t *testing.T) {
 		t.Fatalf("position: issue %q, from %d; next event %d (%v)", started, from, next.Record.Sequence, err)
 	}
 
-	if _, finished := runBatch(t, database, 12, position, 0); !finished || storedIssue(database, "large") != nil {
+	if _, finished := runBatch(t, database, 11, position, 0); !finished || storedIssue(database, "large") != nil {
 		t.Fatalf("second batch: finished %v, issue left %v", finished, storedIssue(database, "large") != nil)
 	}
 }
@@ -826,8 +826,8 @@ func TestCleanupStopsAtTheGoal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Step 7 deletes one event.
-	if reached != 7 || storedEvents(database, "busy") != 299 || len(steps) != 1 || steps[0].Projects[1].Events != 1 {
+	// Step 6 deletes one event.
+	if reached != 6 || storedEvents(database, "busy") != 299 || len(steps) != 1 || steps[0].Projects[1].Events != 1 {
 		t.Fatalf("reached %d, busy keeps %d, steps %+v", reached, storedEvents(database, "busy"), steps)
 	}
 }
@@ -870,7 +870,7 @@ func TestCleanupBatchesEndByTime(t *testing.T) {
 		t.Fatal("the run never ended: a batch cut by time went nowhere")
 	}
 
-	if len(run.Steps) != 1 || run.Steps[0].Number != 2 || run.Steps[0].Projects[1].Logs+run.Steps[0].Projects[2].Logs != 40 {
+	if len(run.Steps) != 1 || run.Steps[0].Number != 1 || run.Steps[0].Projects[1].Logs+run.Steps[0].Projects[2].Logs != 40 {
 		t.Fatalf("steps %+v", run.Steps)
 	}
 }
@@ -908,6 +908,54 @@ func TestCleanupFreesWhatItStartedWith(t *testing.T) {
 	}
 }
 
+// With HoldsIngest a run's steps hold ingest's writes: they wait until the
+// steps end, while envelopes still go into the inbox.
+func TestCleanupHoldsIngest(t *testing.T) {
+	database := openTest(t)
+	database.HoldsIngest = true
+	clockAt(database, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
+
+	// Steps that never end until the test lets them: the hold is the run's.
+	database.cleanupHold.Lock()
+
+	written := make(chan error, 1)
+
+	go func() {
+		_, err := database.Write([]Envelope{{Logs: []store.NewLog{{ProjectID: 1, Timestamp: database.now(), Level: "info", Body: "held"}}}})
+
+		written <- err
+	}()
+
+	if _, err := database.Append(1, database.now(), []byte(`{"envelope":1}`)); err != nil {
+		t.Fatalf("the inbox refused while a run held ingest: %v", err)
+	}
+
+	select {
+	case err := <-written:
+		t.Fatalf("ingest wrote while a run held it (%v)", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	database.cleanupHold.Unlock()
+
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+
+	// And a run takes the hold itself.
+	run := CleanupRun{Status: cleanupRunning, Reached: 1, Goal: database.logicalSize()}
+
+	if err := database.advance(context.Background(), &run); err != nil {
+		t.Fatal(err)
+	}
+
+	if !database.cleanupHold.TryLock() {
+		t.Fatal("the run kept the hold after its steps")
+	}
+
+	database.cleanupHold.Unlock()
+}
+
 // A run stopped by a restart goes on from its step and position.
 func TestCleanupGoesOn(t *testing.T) {
 	ctx := context.Background()
@@ -917,8 +965,8 @@ func TestCleanupGoesOn(t *testing.T) {
 	clockAt(database, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
 	writeLogs(t, database, "error", 10, "error")
 
-	// Stopped at step 8 with the goal still ahead; steps 1 to 7 do not run again.
-	run := CleanupRun{Status: cleanupRunning, Reached: 8, Goal: database.logicalSize() - bytesOf(database, kindLog, levelRank("error")), Limit: 1 << 40, Order: cleanupOrder()}
+	// Stopped at step 7 with the goal still ahead; steps 1 to 6 do not run again.
+	run := CleanupRun{Status: cleanupRunning, Reached: 7, Goal: database.logicalSize() - bytesOf(database, kindLog, levelRank("error")), Limit: 1 << 40, Order: cleanupOrder()}
 
 	if err := database.saveCleanup(&run); err != nil {
 		t.Fatal(err)
@@ -932,7 +980,7 @@ func TestCleanupGoesOn(t *testing.T) {
 
 	done := runs[0]
 
-	if err != nil || done.Status != cleanupDone || done.Reached != 8 || len(done.Steps) != 1 || done.Steps[0].Number != 8 {
+	if err != nil || done.Status != cleanupDone || done.Reached != 7 || len(done.Steps) != 1 || done.Steps[0].Number != 7 {
 		t.Fatalf("run: %+v, %v", done, err)
 	}
 
@@ -955,7 +1003,7 @@ func TestCleanupStopsWhenStepsChanged(t *testing.T) {
 			clockAt(database, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
 			writeLogs(t, database, "error", 10, "error")
 
-			run := CleanupRun{Status: cleanupRunning, Reached: 8, Position: []byte{1}, Goal: database.logicalSize() - bytesOf(database, kindLog, levelRank("error")), Limit: 1 << 40, Order: order}
+			run := CleanupRun{Status: cleanupRunning, Reached: 7, Position: []byte{1}, Goal: database.logicalSize() - bytesOf(database, kindLog, levelRank("error")), Limit: 1 << 40, Order: order}
 
 			if err := database.saveCleanup(&run); err != nil {
 				t.Fatal(err)
@@ -992,7 +1040,7 @@ func TestCleanupStopsWhenLimitChanged(t *testing.T) {
 			clockAt(database, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
 			writeLogs(t, database, "error", 10, "error")
 
-			run := CleanupRun{Status: cleanupRunning, Reached: 8, Goal: database.logicalSize() - bytesOf(database, kindLog, levelRank("error")), Limit: 1, Order: cleanupOrder()}
+			run := CleanupRun{Status: cleanupRunning, Reached: 7, Goal: database.logicalSize() - bytesOf(database, kindLog, levelRank("error")), Limit: 1, Order: cleanupOrder()}
 
 			if err := database.saveCleanup(&run); err != nil {
 				t.Fatal(err)
@@ -1032,7 +1080,7 @@ func TestCleanupErrorAndFatalOldestFirst(t *testing.T) {
 }
 
 // An issue fed by a loop loses its events beyond the newest of each issue
-// (step 7) before any error or fatal log goes (step 8).
+// (step 6) before any error or fatal log goes (step 7).
 func TestCleanupTrimsIssuesBeforeErrorLogs(t *testing.T) {
 	ctx := context.Background()
 	database := openTest(t)
@@ -1046,7 +1094,7 @@ func TestCleanupTrimsIssuesBeforeErrorLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if errors := countLogs(t, database, store.LogFilter{}); errors != 10 || reached != 7 || len(steps) != 1 || steps[0].Number != 7 {
+	if errors := countLogs(t, database, store.LogFilter{}); errors != 10 || reached != 6 || len(steps) != 1 || steps[0].Number != 6 {
 		t.Fatalf("error logs %d, reached %d, steps %+v", errors, reached, steps)
 	}
 
@@ -1142,10 +1190,10 @@ func TestOldestEventsPassOverSingleEventIssues(t *testing.T) {
 		}
 	}
 
-	step := database.cleanupSteps(AllProjects)[5]
+	step := database.cleanupSteps(AllProjects)[4]
 
 	if step.name != "events below error but the latest of their issue" {
-		t.Fatalf("step 6 is %q", step.name)
+		t.Fatalf("step 5 is %q", step.name)
 	}
 
 	var position []byte
@@ -1197,7 +1245,7 @@ func storedIssueByID(database *Store, id string) *issueRecord {
 	return &issue
 }
 
-// Step 7 passes over no issue whose events grow between its batches: it
+// Step 6 passes over no issue whose events grow between its batches: it
 // walks the issues storing more than it keeps from the top at every batch,
 // so an issue that stored more after a batch, past the one the batch stopped
 // at, is trimmed too (a position in an index of counts would leave it).
@@ -1208,7 +1256,7 @@ func TestTrimCopiesFollowsGrowingIssues(t *testing.T) {
 	writeEvents(t, database, "other", "error", 40)
 
 	// The first batch has room for 10 events: it stops halfway through "loop".
-	if _, finished := runBatch(t, database, 7, nil, cleanupChunk-10); finished {
+	if _, finished := runBatch(t, database, 6, nil, cleanupChunk-10); finished {
 		t.Fatal("the first batch finished")
 	}
 
@@ -1216,7 +1264,7 @@ func TestTrimCopiesFollowsGrowingIssues(t *testing.T) {
 	writeEvents(t, database, "other", "error", 40)
 
 	for range 10 {
-		if _, finished := runBatch(t, database, 7, nil, 0); finished {
+		if _, finished := runBatch(t, database, 6, nil, 0); finished {
 			break
 		}
 	}

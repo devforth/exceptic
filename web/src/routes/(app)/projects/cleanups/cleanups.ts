@@ -74,7 +74,7 @@ export function tookLine(run: Run): string {
 	const running = run.status === 'running';
 	const took = running ? `Worked ${run.took} so far` : `Took ${run.took}`;
 	const parts = run.steps?.some((step) => step.deleting)
-		? ' In a step, waiting is for the data apps send to be written first, writing is its deletes going to the files.'
+		? ' In a step, working is its search and deletes while writes wait, waiting is for the data apps send to be written first, writing is its deletes going to the files.'
 		: '';
 
 	if (!run.span) return `${took}.${parts}`;
@@ -89,7 +89,7 @@ export type StepRow = { label: string; value: string; total?: boolean };
 export function stepTimes(step: Step): StepRow[] {
 	const parts = step.deleting
 		? [
-				{ label: 'Deleting', value: step.deleting },
+				{ label: 'Working, writes held', value: step.deleting },
 				{ label: 'Waiting for writes', value: step.waiting ?? '' },
 				{ label: 'Writing', value: step.writing ?? '' }
 			]

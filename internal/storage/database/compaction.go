@@ -98,9 +98,12 @@ func (database *Store) compact(forced bool, collections ...compactable) (bool, e
 // writes it would hold the lane for as long as they come while goleveldb's
 // own compactions wait (measured: parts of minutes, level 1 past a GB).
 // Envelopes arriving meanwhile get 429 (ErrCompacting), the writer waits.
+// Only with CompactionHoldsIngest (an experiment): without, ingest goes on.
 func (database *Store) compactRange(part compactRange) error {
-	database.ingestWrites.Lock()
-	defer database.ingestWrites.Unlock()
+	if database.CompactionHoldsIngest {
+		database.ingestWrites.Lock()
+		defer database.ingestWrites.Unlock()
+	}
 
 	if database.whileCompacting != nil {
 		database.whileCompacting()

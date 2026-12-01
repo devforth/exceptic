@@ -38,6 +38,11 @@ func options() *opt.Options {
 		WriteL0SlowdownTrigger: 16,
 		WriteL0PauseTrigger:    32,
 		DisableSeeksCompaction: true,
+		// The buffer pool hands blocks buffers of any larger size, which the
+		// block cache counts in full: index and filter blocks of the tables are
+		// pushed out, and every point read decodes its table's index again
+		// (measured: an orphan walk 1m18s with it, 3 s without).
+		DisableBufferPool: true,
 	}
 }
 

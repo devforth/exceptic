@@ -48,6 +48,9 @@ type requestError struct {
 	retryAfter string // seconds, only for 429
 	rateLimits string // X-Sentry-Rate-Limits of a 429; empty: every category
 	incomplete bool   // the body did not arrive whole
+	// dropAs: the reason it counts as dropped (DropCounter), when it is no
+	// general one of its status: the queue full, a compaction part.
+	dropAs dropReason
 }
 
 func (err *requestError) Error() string { return err.message }
@@ -305,6 +308,8 @@ func (handler *Handler) countRefused(project config.Project, err error, envelope
 		switch {
 		case rejection.rateLimits != "":
 			return
+		case rejection.dropAs != dropRateLimit:
+			reason = rejection.dropAs
 		case rejection.status == http.StatusRequestEntityTooLarge:
 			reason = dropTooLarge
 		case rejection.incomplete:

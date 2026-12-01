@@ -24,7 +24,9 @@ func shownToAll(runs ...store.CleanupRun) []services.ShownRun {
 
 func TestCleanupResult(t *testing.T) {
 	stop := config.CleanupStopPercent
-	// The data it started with: 990 bytes on disk, 2 per byte counted; 190 to free.
+	// The data it started with: 990 bytes on disk, 2 per byte counted; enough
+	// (in bytes counted) frees what is needed down to the stop.
+	enough := (990-int64(10*stop))/2 + 5
 	started := func(run store.CleanupRun) store.CleanupRun {
 		run.Status, run.Limit, run.SizeBefore, run.Compacted, run.Ratio = cmp.Or(run.Status, store.CleanupDone), 1000, 990, 990, 2
 
@@ -38,11 +40,11 @@ func TestCleanupResult(t *testing.T) {
 		want string
 	}{
 		// The last step began and stopped once enough was deleted: it did not run out.
-		{"stopped in the last step", started(store.CleanupRun{Reached: store.CleanupSteps, Position: []byte{1}, Steps: freed(100)}),
+		{"stopped in the last step", started(store.CleanupRun{Reached: store.CleanupSteps, Position: []byte{1}, Steps: freed(enough)}),
 			fmt.Sprintf("stopped in step %d: freed what was needed to bring the data it started with to %d%%", store.CleanupSteps, stop)},
-		{"a project's run", started(store.CleanupRun{Project: 3, Reached: 6, Steps: freed(100)}),
+		{"a project's run", started(store.CleanupRun{Project: 3, Reached: 6, Steps: freed(enough)}),
 			fmt.Sprintf("stopped in step 6: freed what was needed to bring the project's data it started with to %d%%", stop)},
-		{"the steps that always run", started(store.CleanupRun{Reached: store.CleanupAlwaysSteps, Steps: freed(100)}),
+		{"the steps that always run", started(store.CleanupRun{Reached: store.CleanupAlwaysSteps, Steps: freed(enough)}),
 			fmt.Sprintf("steps 1–%d always run; after them the data it started with was under %d%%", store.CleanupAlwaysSteps, stop)},
 		{"the files started it", started(store.CleanupRun{Reached: 6, Files: 1300, Steps: freed(200)}),
 			fmt.Sprintf("stopped in step 6: freed what was needed to bring the data it started with to %d%% and the files (%s after compacting, over %d%% of the limit) under the limit",
@@ -52,10 +54,10 @@ func TestCleanupResult(t *testing.T) {
 			fmt.Sprintf("stopped in step 6: other deletes meanwhile freed the rest of what was needed to bring the data it started with to %d%%", stop)},
 		{"the steps that always run, others deleted", started(store.CleanupRun{Reached: store.CleanupAlwaysSteps, Steps: freed(10)}),
 			fmt.Sprintf("steps 1–%d always run; other deletes meanwhile freed the rest of what was needed to bring the data it started with to %d%%", store.CleanupAlwaysSteps, stop)},
-		{"every step ran and freed enough", started(store.CleanupRun{Reached: store.CleanupSteps, Steps: freed(100)}), "every step ran"},
+		{"every step ran and freed enough", started(store.CleanupRun{Reached: store.CleanupSteps, Steps: freed(enough)}), "every step ran"},
 		{"every step ran short of the goal", started(store.CleanupRun{Reached: store.CleanupSteps, Steps: freed(10)}),
 			fmt.Sprintf("every step ran, still above %d%%", stop)},
-		{"every step ran short of the files' goal", started(store.CleanupRun{Reached: store.CleanupSteps, Files: 1300, Steps: freed(100)}),
+		{"every step ran short of the files' goal", started(store.CleanupRun{Reached: store.CleanupSteps, Files: 1600, Steps: freed(enough)}),
 			"every step ran, still short of what was needed"},
 		{"stored before the ratio", store.CleanupRun{Status: store.CleanupDone, Reached: store.CleanupSteps}, "every step ran"},
 		{"compacting was enough", store.CleanupRun{Status: store.CleanupDone}, "compacting was enough, nothing deleted"},
@@ -118,7 +120,7 @@ func TestCleanupsOutput(t *testing.T) {
 	output := cleanups(shownToAll(run), func(id int) string { return fmt.Sprintf("p%d", id) }, time.Now())
 	got := output.Runs[0]
 
-	if got.DeletedSteps != "1, 3–5" || got.Took != "12s" || got.Steps[0].Took != "1.235s" || got.Stop != config.FormatSize(800) || got.Needed != config.FormatSize(100) {
+	if got.DeletedSteps != "1, 3–5" || got.Took != "12s" || got.Steps[0].Took != "1.235s" || got.Stop != config.FormatSize(int64(10*config.CleanupStopPercent)) || got.Needed != config.FormatSize(900-int64(10*config.CleanupStopPercent)) {
 		t.Errorf("%+v", got)
 	}
 

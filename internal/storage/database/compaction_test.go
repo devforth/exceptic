@@ -543,12 +543,14 @@ func TestCompactionsTakeStaleOffOnce(t *testing.T) {
 	}
 }
 
-// A compaction part holds ingest's writes for its time: goleveldb's range
-// compaction goes on for as long as new files overlap its range, so none may
-// come. An envelope is refused at once (ErrCompacting, ingest answers 429),
-// a batch of the writer waits for the part to end and is written then.
+// With CompactionHoldsIngest a compaction part holds ingest's writes for its
+// time: goleveldb's range compaction goes on for as long as new files overlap
+// its range, so none may come. An envelope is refused at once (ErrCompacting,
+// ingest answers 429), a batch of the writer waits for the part to end and is
+// written then.
 func TestCompactionPartHoldsIngest(t *testing.T) {
 	database := liveStore(t)
+	database.CompactionHoldsIngest = true
 	written := make(chan error, 1)
 
 	var appendErr error
@@ -585,6 +587,28 @@ func TestCompactionPartHoldsIngest(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the batch held by the part was never written")
+	}
+}
+
+// Without CompactionHoldsIngest a part holds nothing: an envelope and a batch
+// of the writer go in while it runs.
+func TestCompactionPartLetsIngestOn(t *testing.T) {
+	database := liveStore(t)
+
+	var appendErr, writeErr error
+
+	database.whileCompacting = func() {
+		database.whileCompacting = nil
+		_, appendErr = database.Append(1, scenarioNow, []byte(`{}`))
+		_, writeErr = database.Write([]Envelope{{}})
+	}
+
+	if finished, err := database.compact(true, database.logs); err != nil || !finished {
+		t.Fatal(finished, err)
+	}
+
+	if appendErr != nil || writeErr != nil {
+		t.Errorf("during a part: append %v, write %v", appendErr, writeErr)
 	}
 }
 
@@ -648,10 +672,12 @@ func TestCleanupDoneIsTold(t *testing.T) {
 	}
 }
 
-// An envelope refused during a part counts as ingest: the parts after it
-// wait for ingest to be quiet again, the compaction stays pending.
+// With CompactionHoldsIngest an envelope refused during a part counts as
+// ingest: the parts after it wait for ingest to be quiet again, the
+// compaction stays pending.
 func TestRefusedEnvelopeStopsTheNextPart(t *testing.T) {
 	database, engine := openRecording(t, t.TempDir())
+	database.CompactionHoldsIngest = true
 	liveData(t, database)
 	run := pendingRun(t, database)
 

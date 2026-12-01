@@ -86,7 +86,7 @@ server {
 |---|---|---|
 | CPU | 1 vCPU | 2 vCPU for many busy projects |
 | Memory | 256 MB | 512 MB |
-| Disk | 1.3 × `MAX_DATABASE_SIZE` | the same, on an SSD |
+| Disk | 1.4 × `MAX_DATABASE_SIZE` | the same, on an SSD |
 
 The server uses about 200 MB of memory whatever the load; more memory does not make it faster.
 

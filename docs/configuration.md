@@ -72,24 +72,25 @@ Nothing is deleted by age. Data stays until the database nears its size limit.
 
 | Variable | Default | |
 |---|---|---|
-| `MAX_DATABASE_SIZE` | `2GB` | When the data reaches 99% of it, the least useful data is deleted until it is at 80%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Give the disk 1.3 times this. At least `500MB`; `0` turns the limit off. |
+| `MAX_DATABASE_SIZE` | `2GB` | When the data reaches 90% of it, the least useful data is deleted until it is at 70%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Give the disk 1.4 times this: the most it can take, under a flood the data at the limit, new data waiting in the queue and deleted data not yet compacted. At least `500MB`; `0` turns the limit off. |
+| `CLEANUP_HOLDS_INGEST` | | An experiment: `1` makes the cleanup's steps hold new data back while they delete; it waits in the queue and is stored after them. |
+| `COMPACTION_HOLDS_INGEST` | `1` | `0` lets new data in while each part of a compaction runs; under a steady flow the compaction then goes on for as long as data comes, and the cleanup waits for it. |
 
 The cleanup deletes in this order:
 
-1. Leftovers of deleted issues.
-2. Logs older than a month.
-3. Events older than a month, keeping the newest 20 of each issue.
-4. Events of resolved and ignored issues, keeping the latest.
-5. Logs below error, oldest first.
-6. Events below error, oldest first, keeping the latest of each issue.
-7. Every issue down to its newest 20 events.
-8. Error and fatal logs, oldest first.
-9. Events older than a week, keeping the latest of each issue.
-10. Events of the last week, keeping the latest of each issue.
-11. The latest event of issues not seen for a week (the issue stays in the list).
-12. Whole issues, longest unseen first.
+1. Logs older than a month.
+2. Events older than a month, keeping the newest 20 of each issue.
+3. Events of resolved and ignored issues, keeping the latest.
+4. Logs below error, oldest first.
+5. Events below error, oldest first, keeping the latest of each issue.
+6. Every issue down to its newest 20 events.
+7. Error and fatal logs, oldest first.
+8. Events older than a week, keeping the latest of each issue.
+9. Events of the last week, keeping the latest of each issue.
+10. The latest event of issues not seen for a week (the issue stays in the list).
+11. Whole issues, longest unseen first.
 
-The first four always run; the rest only until the data is back at 80%. The **Cleanup history** on the Projects page shows every run.
+The first three always run; the rest only until the data is back at 70%. The **Cleanup history** on the Projects page shows every run. Records a deleted issue left behind, which only a bug leaves, are removed apart from the cleanup, once an hour while nothing is being received.
 
 - Events older than a month keep the error and stack trace and lose the rest (breadcrumbs, request, tags).
 - An issue stores at most 10 events a minute; the rest are only counted.

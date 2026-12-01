@@ -197,7 +197,7 @@ describe("where a run's time went", () => {
 		];
 
 		expect(stepTimes({ ...step, deleting: '15s', waiting: '40s', writing: '1m5s' })).toEqual([
-			{ label: 'Deleting', value: '15s' },
+			{ label: 'Working, writes held', value: '15s' },
 			{ label: 'Waiting for writes', value: '40s' },
 			{ label: 'Writing', value: '1m5s' },
 			{ label: 'All', value: '2m', total: true }

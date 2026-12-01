@@ -96,6 +96,8 @@ func (database *Store) Lane(maxBytes int64, logger *slog.Logger) background.Lane
 			Note: "the data of deleted projects", Run: database.PurgeProjects},
 		{Name: "project sizes", AtStart: true, First: config.BackfillAt, Every: config.CleanupInterval, Timeout: config.BackfillTimeout,
 			Note: "counts data stored before them, once", Run: database.Backfill},
+		{Name: "orphan sweep", First: config.OrphanSweepAt, Every: config.OrphanSweepInterval, Timeout: config.OrphanSweepTimeout,
+			Note: "what deleted issues left, which only a bug leaves", Run: func(ctx context.Context) error { return database.SweepOrphans(ctx, logger) }},
 	}}
 }
 
@@ -181,10 +183,6 @@ func (database *Store) logCleanup(logger *slog.Logger, run CleanupRun) {
 
 	for _, step := range run.Steps {
 		attributes = append(attributes, fmt.Sprintf("step_%d", step.Number), stepLine(step, run.TimeOf(step.Number)))
-
-		if step.Number == orphanStep {
-			logger.Warn("records of missing issues deleted, which only a bug leaves", "scope", database.scope(run.Project).name(), "deleted", stepLine(step, run.TimeOf(step.Number)))
-		}
 	}
 
 	logger.Info("cleanup", attributes...)
@@ -376,7 +374,13 @@ func (database *Store) startCleanup(target cleanupTarget) (CleanupRun, error) {
 
 	run.SizeBefore, run.Compacted = size, size
 
-	if overflows(usage) {
+	// Data over the start deletes first: compacting before would rewrite the
+	// files under ingest for as long as it comes, and what the run deletes is
+	// compacted after it. Only files over the limit with the data under the
+	// start are compacted first, and then deleted for if they still are.
+	dataDue := due(size)
+
+	if !dataDue && overflows(usage) {
 		began, from := time.Now(), usage.files
 		compacted, err := scope.compactBefore()
 
@@ -390,7 +394,7 @@ func (database *Store) startCleanup(target cleanupTarget) (CleanupRun, error) {
 		}
 	}
 
-	if overflows(usage) {
+	if !dataDue && overflows(usage) {
 		run.Files = usage.files
 	}
 
@@ -559,7 +563,6 @@ func (database *Store) cleanupSteps(project int) []cleanupStep {
 	month, week := now.Add(-config.CleanupAge), now.Add(-config.CleanupRecentAge)
 
 	return []cleanupStep{
-		{"events and status changes of missing issues", "Orphaned records", true, scope.deleteOrphans()},
 		{"logs older than a month", "Logs over a month", true, scope.deleteLogs(allRanks, func() uint64 { return database.sequenceFrom(month) })},
 		// By first seen: an issue first seen within the month has no older event, so the walk stops at the first one.
 		{"events older than a month beyond the newest of their issue", "Old event copies", true, scope.trimIssues(config.OldEventsPerIssue, month, func(issue *issueRecord) bool {
@@ -784,6 +787,13 @@ func (database *Store) ReduceAging(ctx context.Context) ([]CleanupStep, error) {
 func (database *Store) advance(ctx context.Context, run *CleanupRun) error {
 	scope := database.scope(run.Project)
 	steps := database.cleanupSteps(run.Project)
+
+	// Ingest waits only for a run over the database its data started (at
+	// cleanupStart of the limit): not a project's share, nor the files alone.
+	if database.HoldsIngest && run.Project == AllProjects && float64(run.Compacted) >= cleanupStart*float64(run.Limit) {
+		database.cleanupHold.Lock()
+		defer database.cleanupHold.Unlock()
+	}
 
 	for ctx.Err() == nil {
 		if run.Reached > len(steps) {
@@ -1170,11 +1180,7 @@ func (scope cleanupScope) deleteOldestEvents(cutoff time.Time, ranks []byte) cle
 
 	return func(writer *batchWriter, cursor *cleanupCursor) (bool, error) {
 		from := cursor.number(0)
-		several := func(key kv.Key) bool {
-			issue, ok := writer.peekIssue(kv.Decode(key, 0).Text())
-
-			return ok && issue.Stored > 1
-		}
+		several := func(key kv.Key) bool { return writer.storesSeveral(kv.Decode(key, 0).Text()) }
 		queries := make([]kv.Query[eventRecord], 0, len(ranks))
 
 		for _, rank := range ranks {

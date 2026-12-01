@@ -180,11 +180,11 @@ func TestProjectsLookup(t *testing.T) {
 
 // The ingest queue gets a fifth of the size limit, of the default one when the limit is off.
 func TestMaxInboxBytes(t *testing.T) {
-	if got := MaxInboxBytes(1000); got != 200 {
+	if got := MaxInboxBytes(1000); got != 1000*InboxPercent/100 {
 		t.Errorf("of 1000: %d", got)
 	}
 
-	if got := MaxInboxBytes(0); got != DefaultMaxDatabaseBytes/5 {
+	if got := MaxInboxBytes(0); got != DefaultMaxDatabaseBytes*InboxPercent/100 {
 		t.Errorf("with no limit: %d", got)
 	}
 }
