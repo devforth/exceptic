@@ -49,6 +49,9 @@ func ReplaceServiceTokens(text string, replace func(path string) string) string 
 	return output.String() + text[copied:]
 }
 
+// MinBotID is the fewest digits of a bot's id without "bot" before it.
+const MinBotID = 6
+
 // serviceTokenAt reads the token that starts at index: the path before it
 // and where it ends, or -1 when none does.
 func serviceTokenAt(text string, index int) (path string, end int) {
@@ -60,7 +63,7 @@ func serviceTokenAt(text string, index int) (path string, end int) {
 			return "bot", index + len("bot") + end
 		}
 	case isDigit(rest[0]) && (index == 0 || !isDigit(text[index-1])):
-		if end := botToken(rest, 6, 30); end >= 0 {
+		if end := botToken(rest, MinBotID, 30); end >= 0 {
 			return "", index + end
 		}
 	case strings.HasPrefix(rest, "/services/T"):

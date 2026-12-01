@@ -733,6 +733,67 @@ func BenchmarkPrepareEvent(b *testing.B) {
 	}
 }
 
+// appLogLines are the lines of an application's logs, none with a secret:
+// what the scrubber reads most of the time.
+var appLogLines = []string{
+	`level=info msg="request done" method=GET path=/api/orders/42 status=200 duration=12ms`,
+	`GET https://api.example.com/v1/orders?page=2&limit=50 200 31ms`,
+	`{"user_id": 42, "action": "checkout", "items": 3, "total": 129.5}`,
+	`SELECT id, name FROM orders WHERE customer_id = $1 AND created_at > $2 LIMIT 50`,
+	`connecting to postgres://app@db:5432/orders (pool 10/20)`,
+	`    at OrderService.create (/app/src/orders/service.ts:42:13)`,
+	`job sync-inventory finished at 12:04:31 in 1.2s, 340 rows updated`,
+	`cache miss for key orders:customer:42, loading from the database`,
+	`Retrying request to https://payments.example.com/charges (attempt 2 of 5)`,
+	`user 42 opened /settings/notifications from 10.0.0.12`,
+}
+
+// proseWords make log bodies of random words, as the flood tool sends.
+var proseWords = strings.Fields("the order was shipped after the payment cleared and the customer got an email with the tracking number for the parcel")
+
+// BenchmarkScrubLogs scrubs log items of 16 KB bodies: lines of an
+// application, prose, and Cyrillic prose.
+func BenchmarkScrubLogs(b *testing.B) {
+	body := func(next func(index int) string) string {
+		var text strings.Builder
+
+		for index := 0; text.Len() < 16<<10; index++ {
+			text.WriteString(next(index))
+			text.WriteByte('\n')
+		}
+
+		return text.String()
+	}
+
+	for _, corpus := range []struct{ name, body string }{
+		{"app", body(func(index int) string { return appLogLines[index%len(appLogLines)] })},
+		{"prose", body(func(index int) string {
+			return proseWords[index*7%len(proseWords)] + " " + proseWords[index%len(proseWords)]
+		})},
+		{"cyrillic", body(func(int) string {
+			return "замовлення відправлено після оплати, клієнт отримав лист"
+		})},
+	} {
+		item, err := json.Marshal(map[string]any{"items": []any{map[string]any{
+			"timestamp": 1.7e9, "level": "info", "body": corpus.body,
+			"attributes": map[string]any{"sentry.environment": map[string]any{"value": "production", "type": "string"}},
+		}}})
+
+		if err != nil {
+			b.Fatal(err)
+		}
+
+		b.Run(corpus.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(len(item)))
+
+			for b.Loop() {
+				prepared = scrubJSON(item)
+			}
+		})
+	}
+}
+
 // Quotes in free text cost time in proportion to the size: an apostrophe
 // opens no string, so it must not send the scan to the end of the text.
 func TestQuotesInTextStayLinear(t *testing.T) {
@@ -930,6 +991,7 @@ func TestCredentialScansStayLinear(t *testing.T) {
 		"path parameters": "/a" + strings.Repeat(";b=c", size/4),
 		"userinfo":        "a://u:" + strings.Repeat("@a/", size/3),
 		"schemes in URLs": strings.Repeat("a://u:p@", size/8),
+		"links in text":   "a=b " + strings.Repeat("1://", size/4),
 	} {
 		started := time.Now()
 
