@@ -297,7 +297,7 @@ func TestCleanupAfterIgnoreTime(t *testing.T) {
 	ignore(t, database, storedIssue(database, "expired").ID, store.IgnoreBound{For: time.Hour})
 	now = start.Add(48 * time.Hour)
 
-	if _, finished := runBatch(t, database, 4, nil, 0); !finished || storedEvents(database, "expired") != 4 {
+	if _, finished := runBatch(t, database, 3, nil, 0); !finished || storedEvents(database, "expired") != 4 {
 		t.Fatalf("expired ignore keeps %d events (finished %v)", storedEvents(database, "expired"), finished)
 	}
 }

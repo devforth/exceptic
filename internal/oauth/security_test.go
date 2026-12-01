@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/storage/storetest"
 
 	"github.com/devforth/exceptic/internal/server"
@@ -426,7 +427,7 @@ func TestOAuthEndpointsRespectIPAllowlist(t *testing.T) {
 	authorization, _ := testAuthorization(t)
 	router := http.NewServeMux()
 	authorization.Register(router, func(next http.Handler) http.Handler {
-		return server.RequireAllowedIP(slog.New(slog.DiscardHandler), []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, nil, next)
+		return server.RequireAllowedIP(slog.New(slog.DiscardHandler), []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}, config.Proxies{}, next)
 	})
 
 	for _, path := range []string{RegisterPath, TokenPath, "/.well-known/oauth-protected-resource/mcp"} {
@@ -486,7 +487,7 @@ func TestConcurrentTokenExchanges(t *testing.T) {
 func TestOriginBehindTrustedProxy(t *testing.T) {
 	authorization, _ := testAuthorization(t)
 	authorization.PublicURL = ""
-	authorization.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	authorization.TrustedProxies = config.Proxies{Networks: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}
 	request := httptest.NewRequest(http.MethodPost, "http://errors.example.com/mcp", nil)
 	request.RemoteAddr = "10.0.0.1:1234"
 	request.Header.Set("X-Forwarded-Proto", "https")

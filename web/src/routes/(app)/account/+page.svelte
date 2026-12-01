@@ -20,12 +20,10 @@ With a temporary password it is the only page open, and only the password form s
 	import SignInActivity from '#lib/components/SignInActivity.svelte';
 	import TextField from '#lib/components/TextField.svelte';
 	import { FormState } from '#lib/form.svelte.ts';
+	import { session } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
-	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
-
-	const user = $derived(data.session.user);
+	const user = $derived(session.current.user);
 
 	// The saved name, until the user types; it follows the session after a save.
 	let name = $derived(user.display_name);

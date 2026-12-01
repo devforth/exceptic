@@ -10,6 +10,9 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
+
+	"github.com/devforth/exceptic/internal/platform/config"
 )
 
 // ClientIP returns the address of the client that made the request.
@@ -19,14 +22,23 @@ import (
 // from, so the list is read from the right, skipping trusted proxies. The first
 // untrusted address is the client. Entries to the left of it could have been
 // written by the client itself, so they are never used.
-func ClientIP(r *http.Request, trustedProxies []netip.Prefix) netip.Addr {
+func ClientIP(r *http.Request, trustedProxies config.Proxies) netip.Addr {
 	remote := remoteAddr(r)
 
-	if !contains(trustedProxies, remote) {
+	if !contains(trustedProxies.Networks, remote) {
 		return remote
 	}
 
 	forwarded := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+
+	// A proxy on this machine: only the entry it appended, the rightmost.
+	if trustedProxies.Local {
+		if address, ok := forwardedAddr(strings.TrimSpace(forwarded[len(forwarded)-1])); ok {
+			return address
+		}
+
+		return remote
+	}
 
 	for index := len(forwarded) - 1; index >= 0; index-- {
 		address, ok := forwardedAddr(strings.TrimSpace(forwarded[index]))
@@ -36,7 +48,7 @@ func ClientIP(r *http.Request, trustedProxies []netip.Prefix) netip.Addr {
 			return remote
 		}
 
-		if !contains(trustedProxies, address) {
+		if !contains(trustedProxies.Networks, address) {
 			return address
 		}
 	}
@@ -82,13 +94,13 @@ func remoteAddr(r *http.Request) netip.Addr {
 
 // FromTrustedProxy reports whether the request came directly from a trusted
 // reverse proxy, so its X-Forwarded-* headers can be believed.
-func FromTrustedProxy(r *http.Request, trustedProxies []netip.Prefix) bool {
-	return contains(trustedProxies, remoteAddr(r))
+func FromTrustedProxy(r *http.Request, trustedProxies config.Proxies) bool {
+	return contains(trustedProxies.Networks, remoteAddr(r))
 }
 
 // IsHTTPS reports whether the client talks to us over HTTPS, directly or
 // through a trusted proxy that says so.
-func IsHTTPS(r *http.Request, trustedProxies []netip.Prefix) bool {
+func IsHTTPS(r *http.Request, trustedProxies config.Proxies) bool {
 	if r.TLS != nil {
 		return true
 	}
@@ -99,7 +111,7 @@ func IsHTTPS(r *http.Request, trustedProxies []netip.Prefix) bool {
 // PublicURL is where clients reach this server: publicURL (PUBLIC_URL) when
 // set, since SDKs and agents may use another address than the user's
 // browser, otherwise the address of this request.
-func PublicURL(r *http.Request, publicURL string, trustedProxies []netip.Prefix) *url.URL {
+func PublicURL(r *http.Request, publicURL string, trustedProxies config.Proxies) *url.URL {
 	if public, err := url.Parse(publicURL); err == nil && public.Host != "" {
 		return &url.URL{Scheme: public.Scheme, Host: public.Host, Path: strings.TrimRight(public.Path, "/")}
 	}
@@ -127,6 +139,35 @@ func ClientNetwork(address netip.Addr) netip.Prefix {
 	return network
 }
 
+// bypassWarned and untrustedWarned: each warning of warnBypassedProxy is logged once.
+var bypassWarned, untrustedWarned atomic.Bool
+
+// warnBypassedProxy warns once, trusting a proxy on this machine by default,
+// of a request of the web app, the API or MCP that does not fit it. From the
+// proxy's address without X-Forwarded-For: something reaches the port past the
+// proxy, or the proxy does not set the header, so clients could write it.
+// From any other address with the header: a proxy that is not trusted (in a
+// container of its own, say), or a client writing it; it is ignored.
+func warnBypassedProxy(logger *slog.Logger, r *http.Request, trustedProxies config.Proxies) {
+	if !trustedProxies.Local {
+		return
+	}
+
+	forwarded := r.Header.Get("X-Forwarded-For") != ""
+	trusted := FromTrustedProxy(r, trustedProxies)
+
+	if trusted && !forwarded && !bypassWarned.Swap(true) {
+		logger.Warn("a request came from the proxy's address without X-Forwarded-For: something reaches the port past the proxy "+
+			"(publish it on 127.0.0.1 only), or the proxy does not set X-Forwarded-For (set it, or TRUSTED_PROXIES=none)",
+			"peer", remoteAddr(r), "path", r.URL.Path)
+	}
+
+	if !trusted && forwarded && !untrustedWarned.Swap(true) {
+		logger.Warn("X-Forwarded-For ignored from an address that is not the proxy on this machine: if it is your proxy, set TRUSTED_PROXIES to its address",
+			"peer", remoteAddr(r), "path", r.URL.Path)
+	}
+}
+
 func contains(networks []netip.Prefix, address netip.Addr) bool {
 	if !address.IsValid() {
 		return false
@@ -143,12 +184,16 @@ func contains(networks []netip.Prefix, address netip.Addr) bool {
 
 // RequireAllowedIP rejects clients outside allowedIPs with 403, logging at
 // debug level the address it saw. An empty list allows everyone.
-func RequireAllowedIP(logger *slog.Logger, allowedIPs, trustedProxies []netip.Prefix, next http.Handler) http.Handler {
-	if len(allowedIPs) == 0 {
-		return next
-	}
-
+func RequireAllowedIP(logger *slog.Logger, allowedIPs []netip.Prefix, trustedProxies config.Proxies, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		warnBypassedProxy(logger, r, trustedProxies)
+
+		if len(allowedIPs) == 0 {
+			next.ServeHTTP(w, r)
+
+			return
+		}
+
 		if client := ClientIP(r, trustedProxies); !contains(allowedIPs, client) {
 			logger.Debug("refused by ALLOWED_IPS", "client", client, "peer", remoteAddr(r), "path", r.URL.Path)
 			JSONError(w, http.StatusForbidden, "access from this address is not allowed")

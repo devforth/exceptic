@@ -234,8 +234,9 @@ func TestDiskShareMeasuresProjectsHonestly(t *testing.T) {
 
 	check(fmt.Sprintf("%s of inbox in the tables", config.FormatSize(inbox)))
 
-	// Project 2 at 110% of its share; the database well below its limit.
-	maxBytes := limitFor(usage(t, database).OnDisk[2], 25, 1.1)
+	// Project 2 a little over the start of its share, so what it deletes stays
+	// under config.StalePercent (no compaction after); the database well below its limit.
+	maxBytes := limitFor(usage(t, database).OnDisk[2], 25, float64(config.CleanupStartPercent+5)/100)
 	runs := checkSize(t, database, maxBytes)
 
 	if len(runs) != 1 || runs[0].Project != 2 || runs[0].Status != cleanupDone {
@@ -252,7 +253,7 @@ func TestDiskShareMeasuresProjectsHonestly(t *testing.T) {
 		t.Fatalf("the run left %d stale of %d counted, want some below %d%%", stale, database.logicalSize(), config.StalePercent)
 	}
 
-	// Steps 1 to 4 have nothing to delete here, so the run stops at the first batch past 80%.
+	// Steps 1 to 3 have nothing to delete here, so the run stops at the first batch past the stop.
 	if after := float64(run.SizeAfter) / float64(run.Limit); after < cleanupStop-0.02 || after > cleanupStop+0.01 {
 		t.Errorf("the run ends measured at %.1f%% of the share's limit, want about %d%%", after*100, config.CleanupStopPercent)
 	}
@@ -669,7 +670,7 @@ func TestDiskShareOtherProjectsChanges(t *testing.T) {
 			intoTables(t, database)
 
 			before := measured(t, database, 2)
-			maxBytes := limitFor(before, 20, 0.9)
+			maxBytes := limitFor(before, 20, float64(config.CleanupStartPercent-5)/100)
 
 			if runs := checkSize(t, database, maxBytes); len(runs) != 0 {
 				t.Fatalf("runs before the change: %+v", runs)

@@ -15,7 +15,7 @@ import (
 func TestAllowedIPsCoverEveryRoute(t *testing.T) {
 	server := newRESTServerWith(t, func(settings *config.Config) {
 		settings.AllowedIPs = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
-		settings.TrustedProxies = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")} // httptest's peer
+		settings.TrustedProxies = config.Proxies{Networks: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}} // httptest's peer
 	})
 	paths := []string{
 		"/", "/login", "/account", "/issues", "/logs", "/projects", "/notifications", "/agents", "/users",

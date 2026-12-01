@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Out } from '#lib/api/client.ts';
 import { projectPalette } from '#lib/api/catalog.gen.ts';
 import {
 	deleteConfirmation,
 	deleteProject,
 	droppedSummary,
+	droppedTotals,
 	freeColor,
 	keptFacts,
 	errorsKept,
 	paletteName,
 	projectInput,
+	bySize,
 	usageSegments
 } from './projects.ts';
 
@@ -195,5 +198,43 @@ describe('what a project dropped', () => {
 	it('says nothing when nothing was dropped', () => {
 		expect(droppedSummary([])).toBeUndefined();
 		expect(droppedSummary(null)).toBeUndefined();
+	});
+});
+
+describe('bySize', () => {
+	it('puts the largest project first, those without data last', () => {
+		const storage = {
+			projects: [
+				{ id: 1, bytes: 10 },
+				{ id: 2, bytes: 300 },
+				{ id: 3, bytes: 0 }
+			]
+		} as Out<'get_storage'>;
+
+		expect(
+			bySize([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }], storage).map((project) => project.id)
+		).toEqual([2, 1, 3, 4]);
+	});
+});
+
+describe('droppedTotals', () => {
+	it('adds up every project by kind and reason, largest first', () => {
+		const storage = {
+			projects: [
+				{ dropped: [{ kind: 'logs', count: 5, reason: 'full', reason_text: 'database full' }] },
+				{
+					dropped: [
+						{ kind: 'logs', count: 7, reason: 'full', reason_text: 'database full' },
+						{ kind: 'events', count: 20, reason: 'rate_limit', reason_text: 'rate limit' }
+					]
+				},
+				{ dropped: null }
+			]
+		} as unknown as Parameters<typeof droppedTotals>[0];
+
+		expect(droppedTotals(storage)).toEqual([
+			{ kind: 'events', count: 20, reason: 'rate_limit', reason_text: 'rate limit' },
+			{ kind: 'logs', count: 12, reason: 'full', reason_text: 'database full' }
+		]);
 	});
 });

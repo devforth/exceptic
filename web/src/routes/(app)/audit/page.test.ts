@@ -3,8 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditEntry } from '#lib/audit.ts';
-import type { PageProps } from './$types';
-import Page from './+page.svelte';
+import { session, type Session } from '#lib/session.svelte.ts';
+import type { PageData } from './$types';
+import AuditPage from './AuditPage.svelte';
 
 const api = vi.hoisted(() => ({ get: vi.fn() }));
 const navigation = vi.hoisted(() => ({ afterNavigate: [] as (() => void)[] }));
@@ -20,8 +21,7 @@ vi.mock('$app/paths', () => ({
 vi.mock('$app/state', () => ({
 	page: {
 		url: new URL('http://localhost/audit'),
-		route: { id: '/(app)/audit' },
-		data: { session: { can_administer: true, project_colors: {} } }
+		route: { id: '/(app)/audit' }
 	},
 	navigating: { to: null }
 }));
@@ -61,6 +61,8 @@ const grouped = entry({
 });
 const single = entry({ id: 3 });
 
+session.set(() => ({ can_administer: true, project_colors: {} }) as unknown as Session);
+
 function renderPage(entries: AuditEntry[], filters: Record<string, unknown> = {}) {
 	const data = {
 		filters: { resource: [], action: [], project: [], user: [], ...filters },
@@ -75,13 +77,11 @@ function renderPage(entries: AuditEntry[], filters: Record<string, unknown> = {}
 			{ id: 'a7c2d4e9', name: 'Ann Lee', email: 'lee@example.com' },
 			{ id: 'b8d3e5f0', name: 'Bob', email: 'bob@example.com' }
 		],
-		count: { count: entries.length },
-		page: 1,
 		perPage: 20,
-		entries
-	} as unknown as PageProps['data'];
+		results: Promise.resolve({ rows: entries, total: entries.length, more: false, page: 1 })
+	} as unknown as Awaited<PageData['loaded']>;
 
-	return render(Page, { data } as PageProps);
+	return render(AuditPage, { data });
 }
 
 const dialog = () => screen.getByRole('dialog');
@@ -110,7 +110,7 @@ describe('the audit page', () => {
 		});
 		renderPage([grouped]);
 
-		await userEvent.click(screen.getByRole('button', { name: '2 issues' }));
+		await userEvent.click(await screen.findByRole('button', { name: '2 issues' }));
 
 		expect(api.get).toHaveBeenCalledWith('get_audit_entry', { id: 2 });
 		await waitFor(() =>
@@ -124,7 +124,7 @@ describe('the audit page', () => {
 		api.get.mockReset();
 		renderPage([single]);
 
-		await userEvent.click(screen.getByRole('button', { name: 'Show the change' }));
+		await userEvent.click(await screen.findByRole('button', { name: 'Show the change' }));
 
 		expect(api.get).not.toHaveBeenCalled();
 		expect(within(dialog()).getByRole('rowheader', { name: 'status' })).toBeTruthy();
@@ -141,7 +141,7 @@ describe('the audit page', () => {
 
 		renderPage([grouped, other]);
 
-		await userEvent.click(screen.getByRole('button', { name: '2 issues' }));
+		await userEvent.click(await screen.findByRole('button', { name: '2 issues' }));
 		await userEvent.click(screen.getByRole('button', { name: '3 issues' }));
 		answers[1]({
 			...other,
@@ -160,7 +160,7 @@ describe('the audit page', () => {
 		navigation.afterNavigate.length = 0;
 		renderPage([single]);
 
-		await userEvent.click(screen.getByRole('button', { name: 'Show the change' }));
+		await userEvent.click(await screen.findByRole('button', { name: 'Show the change' }));
 		expect(screen.getByRole('dialog')).toBeTruthy();
 
 		for (const callback of navigation.afterNavigate) callback();
@@ -178,10 +178,10 @@ describe('the audit page', () => {
 		expect(chip.textContent).not.toContain('k3x9q2mf');
 	});
 
-	it('names a user who still exists by their current name, the old one in the tooltip', () => {
+	it('names a user who still exists by their current name, the old one in the tooltip', async () => {
 		renderPage([{ ...single, user_name: 'Ann Smith' }]);
 
-		const link = screen.getAllByRole('link', { name: 'Ann' })[0];
+		const link = (await screen.findAllByRole('link', { name: 'Ann' }))[0];
 
 		expect(link.getAttribute('title')).toBe('Named Ann Smith then');
 	});

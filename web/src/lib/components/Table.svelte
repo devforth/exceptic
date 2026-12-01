@@ -11,11 +11,13 @@ Every second row is shaded. Without rows it shows the empty snippet in an EmptyS
 - `rowTone` tints a row (error, success, faded) and `rowTitle` is its tooltip; `selectedKey`
   marks the row shown elsewhere on the page; `headerless` keeps the headings for screen
   readers only.
-- `busy`: the rows are being loaded again (a filter changed): faded under a running bar.
+- `busy`: the rows are being loaded (again, when a filter changed): faded under a running bar;
+  without rows yet, the empty box says Loading… under it.
 -->
 <script lang="ts" generics="Row, Key extends string">
 	import type { Snippet } from 'svelte';
 	import EmptyState from './EmptyState.svelte';
+	import LoadingBar from './LoadingBar.svelte';
 	import { checkClasses } from './field.ts';
 	import { cardClasses } from './surface.ts';
 	import Icon from './Icon.svelte';
@@ -100,24 +102,21 @@ Every second row is shaded. Without rows it shows the empty snippet in an EmptyS
 		'border-b border-border text-xs font-medium tracking-[.03em] text-muted uppercase'
 	]);
 
-	// Literal class names, so Tailwind builds them.
-	const tones: Record<RowTone, string> = {
-		error: '[&>*]:bg-row-error even:[&>*]:bg-row-error-even',
-		success: '[&>*]:bg-row-success even:[&>*]:bg-row-success-even',
-		faded: 'opacity-50 even:[&>*]:bg-[linear-gradient(var(--color-stripe),var(--color-stripe))]'
+	// Literal class names, so Tailwind builds them: a row's [odd, even] look, by its place in the rows.
+	const stripe = '[&>*]:bg-[linear-gradient(var(--color-stripe),var(--color-stripe))]';
+	const tones: Record<RowTone | 'plain', [string, string]> = {
+		plain: ['', stripe],
+		error: ['[&>*]:bg-row-error', '[&>*]:bg-row-error-even'],
+		success: ['[&>*]:bg-row-success', '[&>*]:bg-row-success-even'],
+		faded: ['opacity-50', `opacity-50 ${stripe}`]
 	};
-	const striped = 'even:[&>*]:bg-[linear-gradient(var(--color-stripe),var(--color-stripe))]';
 
-	function rowClasses(row: Row) {
-		const tone = rowTone?.(row);
-
+	function rowClasses(row: Row, index: number) {
 		return [
 			'border-b border-border last:border-b-0',
 			selectedKey !== undefined && rowKey?.(row) === selectedKey
 				? '[&>*]:bg-selected'
-				: tone
-					? tones[tone]
-					: striped
+				: tones[rowTone?.(row) ?? 'plain'][index % 2]
 		];
 	}
 
@@ -151,14 +150,18 @@ Every second row is shaded. Without rows it shows the empty snippet in an EmptyS
 	});
 </script>
 
-{#if rows.length === 0 && empty}
+{#if rows.length === 0 && busy}
+	<!-- No rows yet: the running bar over the empty box, for every table alike. -->
+	<div class="relative overflow-hidden rounded-note" aria-busy="true">
+		<div class="absolute inset-x-0 top-0 z-10"><LoadingBar /></div>
+		<EmptyState>Loading…</EmptyState>
+	</div>
+{:else if rows.length === 0 && empty}
 	<EmptyState>{@render empty()}</EmptyState>
 {:else}
 	<div class={[box, 'relative']} aria-busy={busy || undefined}>
 		{#if busy}
-			<div class="absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden" aria-hidden="true">
-				<div class="h-full w-1/3 animate-loading-bar bg-accent motion-reduce:animate-none"></div>
-			</div>
+			<div class="absolute inset-x-0 top-0 z-10"><LoadingBar /></div>
 		{/if}
 		<table
 			class={['w-full border-collapse transition-opacity', busy && 'opacity-50']}
@@ -218,7 +221,7 @@ Every second row is shaded. Without rows it shows the empty snippet in an EmptyS
 				{#each rows as row, index (rowKey ? rowKey(row) : index)}
 					{@const key = rowKey?.(row)}
 					<tr
-						class={rowClasses(row)}
+						class={rowClasses(row, index)}
 						title={rowTitle?.(row)}
 						aria-current={selectedKey !== undefined && key === selectedKey ? 'true' : undefined}
 					>

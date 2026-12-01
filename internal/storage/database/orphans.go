@@ -1,148 +1,155 @@
 package database
 
 import (
+	"context"
 	"errors"
+	"log/slog"
+	"time"
 
 	"github.com/devforth/exceptic/internal/storage/kv"
 )
 
-// Events and status changes whose issue is not stored: the other steps go
-// by issue and never reach them. Nothing should leave them, so finding any
-// is a bug; the first step of every run deletes them.
+// Events and status changes whose issue is not stored: the cleanup's steps
+// go by issue and never reach them. Only a deletion of an issue that left
+// them behind makes them, a bug; so every deletion of an issue record leaves
+// its ID in gone_issue (batchWriter.finish), and the orphan sweep of the
+// database lane checks those IDs alone, apart from the cleanup: its cost
+// follows the issues deleted since, never the issues stored.
 
-// orphanStep is the number of that step.
-const orphanStep = 1
+// SweepOrphans goes through the marks of deleted issues in batches, each
+// within cleanupBatchTime, deleting what they left, and warns of anything
+// found, a bug. It runs only while ingest is quiet (quiet) and stops when
+// envelopes come again; a mark it did not reach waits for the next sweep.
+func (database *Store) SweepOrphans(ctx context.Context, logger *slog.Logger) error {
+	var (
+		position []byte
+		found    CleanupCounts
+	)
 
-// deleteOrphans deletes the status changes, then the events, of the issue IDs
-// no stored issue has: over all projects every one, in a project's run those
-// whose events are the project's. It reads a key per issue ID (eachOrphan)
-// and the head of one event per missing issue, never every event.
-// Position: phase (0 status changes, 1 events), issue ID, sequence in it.
-func (scope cleanupScope) deleteOrphans() cleanupBatch {
-	database := scope.database
+	for finished := false; !finished && ctx.Err() == nil && database.quiet(); {
+		err := database.cleanupUpdate(func(writer *batchWriter) error {
+			writer.counted = map[int]*CleanupCounts{}
+			cursor := &cleanupCursor{batch: writer.batch, position: position, always: true, until: time.Now().Add(cleanupBatchTime)}
 
-	return func(writer *batchWriter, cursor *cleanupCursor) (bool, error) {
-		decoder := kv.Decode(cursor.position, 0)
-		phase, from, sequence := decoder.U8(), decoder.Text(), decoder.U64()
+			var err error
 
-		if phase == 0 {
-			if done, err := orphanPhase(cursor, scope, database.status, 0, from, sequence, func(entry kv.Entry[statusRecord], project int) {
-				database.status.DeleteEntry(writer.batch, entry)
-				writer.count(project).StatusChanges++
-			}); err != nil || !done {
-				return false, err
+			if finished, err = database.deleteOrphans(writer, cursor); err != nil {
+				return err
 			}
 
-			from, sequence = "", 0
-		}
+			position = cursor.position
 
-		return orphanPhase(cursor, scope, database.events, 1, from, sequence, func(entry kv.Entry[eventRecord], _ int) {
-			writer.deleteEvent(entry)
+			for _, counts := range writer.counted {
+				found.Add(*counts)
+			}
+
+			return nil
 		})
+
+		if err != nil {
+			return err
+		}
 	}
+
+	if found != (CleanupCounts{}) {
+		logger.Warn("records of deleted issues removed, which only a bug leaves", "deleted", found.String())
+	}
+
+	return ctx.Err()
 }
 
-// orphanPhase deletes the records of collection (keys: issue ID, sequence)
-// of missing issues, from the issue ID from and the sequence in it on. A
-// key read counts as a record, so a batch holds the write lock for at most
-// cleanupChunk of them. It says whether it reached the end.
-func orphanPhase[T any](cursor *cleanupCursor, scope cleanupScope, collection *kv.Collection[T], phase byte,
-	from string, sequence uint64, remove func(entry kv.Entry[T], project int),
-) (bool, error) {
-	database := scope.database
+// goneIssue marks an issue deleted since the orphan step last ran.
+type goneIssue struct {
+	IssueID   string `json:"issue_id"`
+	ProjectID int    `json:"project_id"`
+}
+
+// deleteOrphans is a batch of the sweep: of each marked issue still missing
+// it deletes the status changes and events left, then its mark. An issue
+// stored under the ID again keeps its records. Position: issue ID, the
+// sequence of the next event in it.
+func (database *Store) deleteOrphans(writer *batchWriter, cursor *cleanupCursor) (bool, error) {
+	decoder := kv.Decode(cursor.position, 0)
+	from, sequence := decoder.Text(), decoder.U64()
+	query := database.goneIssues.Primary()
+
+	if from != "" {
+		query = query.From(kv.Text(from))
+	}
+
 	done := true
 
-	err := eachOrphan(database.db, database, collection, from, func(id string, gone bool) (bool, error) {
-		if id != from {
+	err := query.Each(database.db, func(entry kv.Entry[goneIssue]) (bool, error) {
+		gone := entry.Record
+
+		if gone.IssueID != from {
 			sequence = 0
 		}
 
 		if cursor.full() {
-			cursor.position, done = kv.K(kv.U8(phase), kv.Text(id), kv.U64(sequence)), false
+			cursor.position, done = kv.K(kv.Text(gone.IssueID), kv.U64(sequence)), false
 
 			return false, nil
 		}
 
 		cursor.records++
 
-		if !gone {
-			return true, nil
+		left, err := database.orphansOf(writer, cursor, gone, &sequence)
+
+		if err != nil || left {
+			cursor.position, done = kv.K(kv.Text(gone.IssueID), kv.U64(sequence)), false
+
+			return false, err
 		}
 
-		project, ok, err := database.orphanProject(id)
+		_, err = database.goneIssues.DeleteKey(writer.batch, entry.Key)
 
-		if err != nil || (!scope.all() && (!ok || project != scope.project)) {
-			return err == nil, err
-		}
-
-		err = collection.Primary(kv.Text(id)).From(kv.U64(sequence)).Head().Each(database.db, func(entry kv.Entry[T]) (bool, error) {
-			if cursor.full() {
-				done = false
-
-				return false, nil
-			}
-
-			remove(entry, project)
-
-			cursor.records++
-
-			key := kv.Decode(entry.Key, 0)
-			key.Text()
-			sequence = key.U64() + 1
-
-			return true, nil
-		})
-
-		if !done {
-			cursor.position = kv.K(kv.U8(phase), kv.Text(id), kv.U64(sequence))
-		}
-
-		return done && err == nil, err
+		return err == nil, err
 	})
 
 	return done, err
 }
 
-// orphanProject is the project of a missing issue's events; ok is false
-// when it has none left.
-func (database *Store) orphanProject(id string) (int, bool, error) {
-	first, err := database.events.Primary(kv.Text(id)).Head().First(database.db)
+// orphansOf deletes the status changes and events a missing issue left, its
+// events from sequence on while the batch has room; left says some remain.
+func (database *Store) orphansOf(writer *batchWriter, cursor *cleanupCursor, gone goneIssue, sequence *uint64) (bool, error) {
+	_, err := database.issues.GetValue(database.db, kv.K(kv.Text(gone.IssueID)))
 
-	if errors.Is(err, kv.ErrNotFound) {
-		return 0, false, nil
+	switch {
+	case err == nil:
+		return false, nil
+	case !errors.Is(err, kv.ErrNotFound):
+		return false, err
 	}
 
-	return first.Record.ProjectID, err == nil, err
-}
+	err = database.status.Primary(kv.Text(gone.IssueID)).Each(database.db, func(entry kv.Entry[statusRecord]) (bool, error) {
+		database.status.DeleteEntry(writer.batch, entry)
+		writer.count(gone.ProjectID).StatusChanges++
+		cursor.records++
 
-// eachOrphan visits the issue IDs collection's keys start with, from the ID
-// from on, seeking from one to the next, so it reads one key per ID however
-// many records it has; gone says no stored issue has it. Inside an update
-// the issue table is as stored.
-func eachOrphan[T any](reader kv.Reader, database *Store, collection *kv.Collection[T], from string,
-	visit func(id string, gone bool) (bool, error),
-) error {
-	query := collection.Primary()
+		return true, nil
+	})
 
-	if from != "" {
-		query = query.From(kv.Text(from))
+	if err != nil {
+		return false, err
 	}
 
-	return query.Groups(reader, issueGroup, func(key kv.Key) (bool, error) {
-		id := kv.Decode(key, 0).Text()
+	left := false
 
-		_, err := database.issues.GetValue(reader, kv.K(kv.Text(id)))
+	err = database.events.Primary(kv.Text(gone.IssueID)).From(kv.U64(*sequence)).Head().Each(database.db, func(entry kv.Entry[eventRecord]) (bool, error) {
+		if cursor.full() {
+			left = true
 
-		switch {
-		case errors.Is(err, kv.ErrNotFound):
-			return visit(id, true)
-		case err != nil:
-			return false, err
+			return false, nil
 		}
 
-		return visit(id, false)
-	})
-}
+		writer.deleteEvent(entry)
 
-// issueGroup is the issue ID a key of the events or status changes starts with.
-func issueGroup(key kv.Key) kv.Key { return kv.K(kv.Text(kv.Decode(key, 0).Text())) }
+		cursor.records++
+		*sequence = entry.Record.Sequence + 1
+
+		return true, nil
+	})
+
+	return left, err
+}

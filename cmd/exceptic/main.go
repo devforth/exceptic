@@ -110,6 +110,11 @@ func run() error {
 		logger.Warn("API_TOKEN is not set, the REST API is closed")
 	}
 
+	if settings.TrustedProxies.Local {
+		logger.Info("TRUSTED_PROXIES is not set: with an https PUBLIC_URL, X-Forwarded-For is believed from a proxy on this machine",
+			"trusted", settings.TrustedProxies.Networks)
+	}
+
 	if len(settings.AllowedIPs) == 0 {
 		logger.Warn("ALLOWED_IPS is not set, the API and UI are reachable from any address")
 	}

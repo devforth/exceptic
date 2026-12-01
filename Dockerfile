@@ -40,7 +40,8 @@ COPY --from=build /out/tmp /tmp
 
 USER 65534:65534
 ENV PORT=8000 \
-    DATA_DIR=/data
+    DATA_DIR=/data \
+    EXCEPTIC_IMAGE=1
 VOLUME /data
 EXPOSE 8000
 

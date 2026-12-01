@@ -2,7 +2,8 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.ts';
-import Consent from './+page.svelte';
+import { session, type Session } from '#lib/session.svelte.ts';
+import Consent from './AuthorizePage.svelte';
 
 const app = vi.hoisted(() => ({ send: vi.fn(), assign: vi.fn() }));
 
@@ -11,7 +12,6 @@ vi.mock('#lib/api/client.ts', async (original) => ({
 	send: app.send
 }));
 
-const session = { app_name: 'Exceptic', can_administer: false };
 const request = {
 	client_name: 'Codex <test>',
 	client_site: 'agent.example',
@@ -22,7 +22,9 @@ const query = 'client_id=x&state=s';
 
 // The page's data: only the fields it reads.
 const show = (data: { request?: typeof request; refused?: string }) =>
-	render(Consent, { data: { session, query, ...data } } as never);
+	render(Consent, { data: { query, request: undefined, refused: undefined, ...data } } as never);
+
+session.set(() => ({ app_name: 'Exceptic', can_administer: false }) as Session);
 
 beforeEach(() => {
 	vi.clearAllMocks();

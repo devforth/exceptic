@@ -1,9 +1,9 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { PageProps } from './$types';
-import Page from './+page.svelte';
+import { session, type Session } from '#lib/session.svelte.ts';
 import type { IssueDetails } from './issue.ts';
+import Page from './IssuePage.svelte';
 
 const api = vi.hoisted(() => ({ get: vi.fn() }));
 
@@ -13,12 +13,14 @@ vi.mock('$app/paths', () => ({
 		route.replace('/(app)', '').replace('[id]', params.id ?? '')
 }));
 vi.mock('$app/state', () => ({
-	page: { url: new URL('http://localhost/issues/aaaaaaaa'), data: { session: {} } }
+	page: { url: new URL('http://localhost/issues/aaaaaaaa'), data: {} }
 }));
 vi.mock('#lib/api/client.ts', async (actual) => ({
 	...(await actual<typeof import('#lib/api/client.ts')>()),
 	get: api.get
 }));
+
+session.set(() => ({ can_administer: false }) as Session);
 
 function eventRow(id: string) {
 	return { event_id: id.padEnd(32, '0'), received_at: '2026-11-25T12:00:00Z' };
@@ -56,11 +58,10 @@ describe('the issue page', () => {
 
 		api.get.mockImplementation(() => new Promise((done) => (answer = done)));
 
-		const data = { details: detailsOf('aaaaaaaa', ['a0000001']) } as PageProps['data'];
-		const page = render(Page, { data } as PageProps);
+		const page = render(Page, { data: { details: detailsOf('aaaaaaaa', ['a0000001']) } });
 
 		await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
-		await page.rerender({ data: { details: detailsOf('bbbbbbbb', ['b0000001']) } } as PageProps);
+		await page.rerender({ data: { details: detailsOf('bbbbbbbb', ['b0000001']) } });
 		answer({ items: [eventRow('a0000002')], next_cursor: '40' });
 
 		await waitFor(() =>

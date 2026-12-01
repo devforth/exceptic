@@ -178,9 +178,9 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 		}, handler.getStorage),
 		Define(Endpoint{
 			Name:        "list_cleanups",
-			Description: "The latest runs of the cleanup by size, newest first, with the steps that deleted something.",
+			Description: "The latest runs of the cleanup by size, newest first, with the time of every step they ran and what each deleted.",
 			ReadOnly:    true,
-			Transports:  TransportUI,
+			Transports:  TransportUI | TransportREST,
 		}, handler.listCleanups),
 		Define(Endpoint{
 			Name:        "get_project_setup",

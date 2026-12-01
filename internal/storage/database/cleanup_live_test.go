@@ -96,18 +96,20 @@ func TestCleanupStartsAtTheStartPercent(t *testing.T) {
 	database := liveStore(t)
 	live, _ := measuredUsage(t, database)
 
-	if run, err := database.Cleanup(ctx, AllProjects, live*100/98); err != nil || run.Status != "" {
-		t.Fatalf("at 98%%: %+v, %v", run, err)
+	below, start := config.CleanupStartPercent-1, config.CleanupStartPercent
+
+	if run, err := database.Cleanup(ctx, AllProjects, live*100/int64(below)); err != nil || run.Status != "" {
+		t.Fatalf("at %d%%: %+v, %v", below, run, err)
 	}
 
-	at := live * 100 / 99
+	at := live * 100 / int64(start)
 	run, err := database.Cleanup(ctx, AllProjects, at)
 
 	if err != nil || run.Status != cleanupDone || run.SizeBefore != live || run.Files != 0 {
-		t.Fatalf("at 99%%: %+v, %v", run, err)
+		t.Fatalf("at %d%%: %+v, %v", start, run, err)
 	}
 
-	if len(run.Steps) == 0 || float64(run.SizeAfter) > 0.82*float64(at) {
+	if len(run.Steps) == 0 || float64(run.SizeAfter) > (float64(config.CleanupStopPercent)+2)/100*float64(at) {
 		t.Errorf("the run deleted %d steps, the database holds %s of %s after it", len(run.Steps), config.FormatSize(run.SizeAfter), config.FormatSize(at))
 	}
 }
@@ -219,6 +221,31 @@ func TestFilesOverTheLimitStartARun(t *testing.T) {
 
 	if history, _ := database.CleanupHistory(context.Background(), 1); len(history) != 1 || history[0].Files != runs[0].Files {
 		t.Errorf("history: %+v", history)
+	}
+}
+
+// Data over the start with the files over CleanupFilesPercent of the limit
+// deletes first: no compaction before the run (under ingest it would go on
+// for as long as data comes), the goal the data's alone, the compaction after.
+func TestDataOverTheStartDeletesFirst(t *testing.T) {
+	database := liveStore(t)
+	live, _ := measuredUsage(t, database)
+	maxBytes := live * 100 / int64(config.CleanupStartPercent+5)
+	envelopesOf(t, database, maxBytes*65/100)
+	live, disk := measuredUsage(t, database)
+
+	if float64(live) < cleanupStart*float64(maxBytes) || disk.files*100 <= maxBytes*config.CleanupFilesPercent {
+		t.Fatalf("held %d, files %d, limit %d", live, disk.files, maxBytes)
+	}
+
+	runs := checkSize(t, database, maxBytes)
+
+	if len(runs) != 1 || runs[0].Status != cleanupDone || len(runs[0].Steps) == 0 {
+		t.Fatalf("runs: %+v", runs)
+	}
+
+	if run := runs[0]; run.CompactedFrom != 0 || run.Files != 0 {
+		t.Errorf("compacted first from %d, files goal %d: want neither", run.CompactedFrom, run.Files)
 	}
 }
 

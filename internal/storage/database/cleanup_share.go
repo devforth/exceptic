@@ -200,7 +200,25 @@ func (database *Store) sizeFrom(lower, upper []byte) (int64, error) {
 func (database *Store) liveSize() (int64, diskUsage, error) {
 	usage, err := database.diskUsage()
 
+	if err == nil {
+		database.lastUsage.Store(&usage)
+	}
+
 	return usage.onDisk(database.logicalSize()) + usage.other, usage, err
+}
+
+// HeldEstimate is liveSize for every envelope: the bytes counted now, on
+// disk at the ratio the last measure found (the size check measures at every
+// pass, at least after every config.CleanupWritten written), with its other
+// records; until a first measure, the bytes counted.
+func (database *Store) HeldEstimate() int64 {
+	usage := database.lastUsage.Load()
+
+	if usage == nil {
+		return database.logicalSize()
+	}
+
+	return usage.onDisk(database.logicalSize()) + usage.other
 }
 
 // staleBytes is what deletes and rewrites (the cleanup's, a project's

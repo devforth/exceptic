@@ -19,7 +19,9 @@ Image tags: `latest` (newest release), `X.Y` (newest patch of a minor version), 
    ```
    <!-- /minimal-env -->
 
-3. Run `docker compose up -d`, open the UI and log in as `admin`. The password is `ADMIN_PASSWORD`. A form opens where you create the first admin with your email and your own password.
+   With an `https://` `PUBLIC_URL` the login works only over HTTPS: set up the proxy first ([HTTPS and a reverse proxy](#https-and-a-reverse-proxy)). To try it on plain http, use `PUBLIC_URL=http://<server>:8000` and publish `"8000:8000"`.
+
+3. Run `docker compose up -d`, open `https://errors.example.com` and log in as `admin`. The password is `ADMIN_PASSWORD`. A form opens where you create the first admin with your email and your own password.
 4. On the **Projects** page add a project and give its DSN to your app: [Connecting apps](sdk.md).
 
 The container runs as an unprivileged user (uid 65534). A bind-mounted data folder must be writable by it: `sudo chown 65534:65534 ./data`. A named volume, as in the example, needs nothing.
@@ -28,32 +30,11 @@ The container runs as an unprivileged user (uid 65534). A bind-mounted data fold
 
 ## HTTPS and a reverse proxy
 
-Use HTTPS whenever the server is reachable from other machines.
+Use HTTPS whenever the server is reachable from other machines. HTTPS is set up in a reverse proxy on the same machine (Caddy, nginx), not in Exceptic, and its certificate needs a domain.
 
-1. In `compose.yml` publish the port only on localhost and give the network a fixed subnet:
-
-   ```yaml
-   services:
-     exceptic:
-       ports:
-         - "127.0.0.1:8000:8000"
-   networks:
-     default:
-       ipam:
-         config:
-           - subnet: 172.30.0.0/24
-   ```
-
-2. In `.env` set:
-
-   ```sh
-   PUBLIC_URL=https://errors.example.com
-   TRUSTED_PROXIES=172.30.0.1   # the first address of that subnet
-   ```
-
-   For a proxy in a container of the same compose file, give it a fixed address on that network (`ipv4_address: 172.30.0.10`) and put that address in `TRUSTED_PROXIES` instead. Never trust a whole range such as `172.16.0.0/12`.
-
-3. Point the proxy at `127.0.0.1:8000` and allow request bodies up to 20 MB.
+- `compose.yml` publishes the port only on `127.0.0.1`, so only the proxy reaches it. Keep it so: never publish `"8000:8000"` behind a proxy.
+- Set `PUBLIC_URL=https://errors.example.com`. Nothing else is needed: the server then takes each person's address from the last `X-Forwarded-For` entry, the one the proxy added, and only from the proxy on this machine (in Docker: the address the published port comes from), so the login limit counts everyone apart and nobody can write an address of their own. If something reaches the server past the proxy, or another address sends the header, it says so in its log.
+- The proxy passes the domain (`Host`), appends the address to `X-Forwarded-For` and sets `X-Forwarded-Proto`, and allows request bodies up to 20 MB. Caddy does all of it by itself.
 
 Caddy (gets the certificate itself):
 
@@ -85,6 +66,12 @@ server {
 }
 ```
 
+### Other setups
+
+- **The proxy is on another machine, in a container of its own, or Exceptic runs with `network_mode: host` or in Kubernetes:** set `TRUSTED_PROXIES` to the proxy's address, e.g. `TRUSTED_PROXIES=10.0.0.5`. It replaces the default. List only proxies, never a whole range such as `172.16.0.0/12`. A proxy in a container needs a fixed address (`ipv4_address` in Compose).
+- **Cloudflare in front:** keep the default and have your proxy send the visitor's address. In Caddy, put Cloudflare's ranges in `trusted_proxies` and add `header_up X-Forwarded-For {client_ip}`. In nginx, use `set_real_ip_from` with Cloudflare's ranges and `real_ip_header CF-Connecting-IP`.
+- **The proxy does not set `X-Forwarded-For`** (a plain TLS tunnel): set `TRUSTED_PROXIES=none`.
+
 ## Securing it
 
 - Apps send errors to `/api/<project id>/envelope/`. It must stay reachable for them (and for browsers, if you monitor a frontend). It accepts only requests with the project's key.
@@ -99,7 +86,7 @@ server {
 |---|---|---|
 | CPU | 1 vCPU | 2 vCPU for many busy projects |
 | Memory | 256 MB | 512 MB |
-| Disk | 1.3 × `MAX_DATABASE_SIZE` | the same, on an SSD |
+| Disk | 1.4 × `MAX_DATABASE_SIZE` | the same, on an SSD |
 
 The server uses about 200 MB of memory whatever the load; more memory does not make it faster.
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/devforth/exceptic/internal/fixtures"
 	"github.com/devforth/exceptic/internal/sentry"
+	"github.com/devforth/exceptic/internal/storage/store"
 )
 
 // The SDK's names: events pause as error (Sentry adds default and security), logs as log_item.
@@ -326,5 +327,45 @@ func TestRateLimiterWindowNeverGoesBack(t *testing.T) {
 
 	if decision := limiter.take(1, itemCounts{categoryLogs: 5}, next); !decision.limited[categoryLogs] {
 		t.Fatal("a refund of the previous minute was taken off the next one")
+	}
+}
+
+// The size limit holds against ingest faster than the cleanup: from
+// config.FullLogsPercent of it logs are refused, from FullEventsPercent events
+// too, each paused like a rate limit and counted as dropped for it; under the
+// limit again, both come back.
+func TestFullDatabaseRefusesLogsThenEvents(t *testing.T) {
+	server, now := limitedServer(t, 0, 0)
+	ctx := context.Background()
+	logs := make([]store.NewLog, 0, 500)
+
+	for index := range 500 {
+		logs = append(logs, store.NewLog{ProjectID: 1, Timestamp: *now, Level: "info", Body: fmt.Sprintf("log %d of the database", index), Fingerprint: fmt.Sprint(index)})
+	}
+
+	if err := server.db.SaveLogs(ctx, logs, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	held := server.db.HeldEstimate()
+	full := func(percent int64) { server.pipeline.MaxDatabaseBytes = held * 100 / percent }
+	logsFull, everythingFull := fmt.Sprintf("%d:log_item:project", fullRetryAfter), fmt.Sprintf("%d:error;default;security:project", fullRetryAfter)
+
+	full(102)
+	expectAnswer(t, server.post("1", fixtures.BackendKey, logEnvelope(3, false)), http.StatusTooManyRequests, logsFull, fmt.Sprint(fullRetryAfter))
+	expectAnswer(t, server.post("1", fixtures.BackendKey, logEnvelope(2, true)), http.StatusOK, logsFull, "")
+
+	full(110)
+	expectAnswer(t, server.post("1", fixtures.BackendKey, eventEnvelope()), http.StatusTooManyRequests, everythingFull, fmt.Sprint(fullRetryAfter))
+
+	if got, want := server.handler.dropped.counts(1, *now), []store.Dropped{{Reason: store.DropFull, Kind: "logs", Count: 5}, {Reason: store.DropFull, Kind: "events", Count: 1}}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("dropped %v, want %v", got, want)
+	}
+
+	full(90)
+	expectAnswer(t, server.post("1", fixtures.BackendKey, logEnvelope(2, true)), http.StatusOK, "", "")
+
+	if events, stored := server.stored(); len(events) != 2 || len(stored) != 502 {
+		t.Fatalf("stored %d events, %d logs; want 2, 502", len(events), len(stored))
 	}
 }

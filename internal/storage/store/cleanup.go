@@ -11,8 +11,8 @@ import (
 // The cleanup by size has CleanupSteps steps (docs/configuration.md); the
 // first CleanupAlwaysSteps run in full, the rest only while needed.
 const (
-	CleanupSteps       = 12
-	CleanupAlwaysSteps = 4
+	CleanupSteps       = 11
+	CleanupAlwaysSteps = 3
 	// CleanupRunsKept is how many of the latest runs the store keeps.
 	CleanupRunsKept = 100
 )
@@ -93,14 +93,27 @@ type CleanupRun struct {
 	// Files: what the files took after compacting, when they started the run
 	// (over CleanupFilesPercent of the limit with the data under its start); 0 otherwise.
 	Files int64 `json:"files,omitempty"`
-	Goal  int64 `json:"goal"` // of the byte counters
+	// CompactedFrom and CompactedTo: the files before and after the compaction
+	// before deleting (a run the files started), CompactedIn its time; 0 without one.
+	CompactedFrom int64         `json:"compacted_from,omitempty"`
+	CompactedTo   int64         `json:"compacted_to,omitempty"`
+	CompactedIn   time.Duration `json:"compacted_in,omitempty"`
+	Goal          int64         `json:"goal"` // of the byte counters
+	// Counted: the bytes counted when deleting started. The run frees Counted
+	// less Goal and stops: data arriving meanwhile is new and no part of it.
+	// 0 in runs stored before it, which free down to Goal whatever arrives.
+	Counted int64 `json:"counted,omitempty"`
 	// Ratio: bytes on disk per byte counted when deleting started; 0 in runs stored before it.
 	Ratio    float64       `json:"ratio,omitempty"`
 	Reached  int           `json:"reached"`            // the step it is at; once done, the last one that ran
 	Order    string        `json:"order,omitempty"`    // the steps it started with; under others a resumed run ends
 	Position []byte        `json:"position,omitempty"` // where that step goes on
 	Steps    []CleanupStep `json:"steps"`
-	Error    string        `json:"error,omitempty"`
+	// Times: the time of every step it ran, those that deleted nothing too,
+	// saved with each batch; none in runs stored before it (their steps have
+	// a Duration).
+	Times []StepTime `json:"times,omitempty"`
+	Error string     `json:"error,omitempty"`
 	// Compaction: of a run that deleted something; nil otherwise and in runs
 	// stored before it, which compacted within the run.
 	Compaction *CleanupCompaction `json:"compaction,omitempty"`
@@ -129,17 +142,111 @@ func (run CleanupRun) Left() (left int64, known bool) {
 		freed += step.Freed
 	}
 
-	return max(run.Compacted-int64(float64(freed)*run.Ratio), 0), run.Ratio > 0
+	// Compacting frees, never adds: more is data that arrived meanwhile.
+	start := run.Compacted
+
+	if run.SizeBefore > 0 {
+		start = min(start, run.SizeBefore)
+	}
+
+	return max(start-int64(float64(freed)*run.Ratio), 0), run.Ratio > 0
 }
 
 // CleanupStep is a step that deleted something: bytes freed (before
-// compression) and what went, per project.
+// compression) and what went, per project. Duration is its time in runs
+// stored before Times, and in thinning (ReduceAging).
 type CleanupStep struct {
 	Number   int                    `json:"number"` // as in docs/configuration.md
 	Name     string                 `json:"name"`
 	Freed    int64                  `json:"freed"`
 	Duration time.Duration          `json:"duration"`
 	Projects map[int]*CleanupCounts `json:"projects"`
+}
+
+// StepTime is the time of a step's batches: Deleting with the write lock
+// held, Waited for the lock (ingest writing meanwhile), Wrote the batches to
+// the files.
+type StepTime struct {
+	Number   int           `json:"number"`
+	Name     string        `json:"name"`
+	Deleting time.Duration `json:"deleting"`
+	Waited   time.Duration `json:"waited"`
+	Wrote    time.Duration `json:"wrote"`
+}
+
+// Took is all of it.
+func (step StepTime) Took() time.Duration { return step.Deleting + step.Waited + step.Wrote }
+
+// AddTime adds time to the step numbered number (its entry made the first time).
+func (run *CleanupRun) AddTime(number int, name string, spent StepTime) {
+	run.Times = slices.Clone(run.Times)
+	index := slices.IndexFunc(run.Times, func(step StepTime) bool { return step.Number == number })
+
+	if index < 0 {
+		run.Times = append(run.Times, StepTime{Number: number, Name: name})
+		index = len(run.Times) - 1
+	}
+
+	step := &run.Times[index]
+	step.Deleting += spent.Deleting
+	step.Waited += spent.Waited
+	step.Wrote += spent.Wrote
+}
+
+// TimeOf is the time of the step numbered number: its Times entry, or for a
+// run stored before Times its Duration.
+func (run CleanupRun) TimeOf(number int) time.Duration {
+	for _, step := range run.Times {
+		if step.Number == number {
+			return step.Took()
+		}
+	}
+
+	for _, step := range run.Steps {
+		if step.Number == number {
+			return step.Duration
+		}
+	}
+
+	return 0
+}
+
+// ToFree is what the run still has to free, in bytes counted, with countedNow
+// the bytes counted now: what it set out to free at its start less what its
+// steps freed, or for a run stored before Counted, down to its Goal.
+func (run CleanupRun) ToFree(countedNow int64) int64 {
+	if run.Counted == 0 {
+		return countedNow - run.Goal
+	}
+
+	var freed int64
+
+	for _, step := range run.Steps {
+		freed += step.Freed
+	}
+
+	return run.Counted - run.Goal - freed
+}
+
+// StepsTook is the time of a run's steps, those that deleted nothing too: what
+// it took working. The rest of its Duration went between its passes (the
+// server stopped, the size check's other jobs, waiting for its next pass).
+func (run CleanupRun) StepsTook() time.Duration {
+	var took time.Duration
+
+	for _, step := range run.Times {
+		took += step.Took()
+	}
+
+	if len(run.Times) > 0 {
+		return took
+	}
+
+	for _, step := range run.Steps {
+		took += step.Duration
+	}
+
+	return took
 }
 
 // OtherProjects stands for the projects a viewer or a connection does not

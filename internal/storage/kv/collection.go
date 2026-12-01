@@ -26,8 +26,9 @@ type Definition[T any] struct {
 	// (such as the record's project), apart from Counter's: groups add up
 	// to no total of the database (DB.Groups).
 	Group func(T) Key
-	// Backfill names what the collection gained after records were stored.
-	Backfill *Backfill
+	// Backfills name what the collection gained after records were stored,
+	// each in turn (backfill.go); a later gain is one more Backfill.
+	Backfills []Backfill
 	// Tally, when set, counts each record once under each of its keys (how
 	// many records of a project have a status, say), kept exact in the same
 	// batch as the record (DB.Tally). A Backfill may add indexes but no
@@ -55,15 +56,15 @@ type Collection[T any] struct {
 	definition Definition[T]
 	indexes    map[string]*index[T]
 	order      []*index[T]
-	// position is where the backfill goes on: records at or after it are not
-	// reached yet; nil once done (backfill.go).
-	position atomic.Pointer[Key]
+	// positions are where each Backfill goes on: records at or after it are
+	// not reached yet by it; nil once done (backfill.go).
+	positions []atomic.Pointer[Key]
 }
 
 type index[T any] struct {
 	Index[T]
-	prefix     Key
-	backfilled bool // added by the collection's Backfill
+	prefix   Key
+	backfill int // the Backfill that added it; -1: none
 }
 
 // Define registers a collection under "<name>/" and its indexes under "<name>.<index>/".
@@ -82,10 +83,13 @@ func Define[T any](schema *Schema, definition Definition[T]) *Collection[T] {
 
 	collection := &Collection[T]{
 		name: definition.Name, prefix: Key(definition.Name + "/"), definition: definition, indexes: map[string]*index[T]{},
+		positions: make([]atomic.Pointer[Key], len(definition.Backfills)),
 	}
 
-	if definition.Tally != nil && definition.Backfill != nil && definition.Backfill.Group {
-		panic(fmt.Sprintf("kv: collection %s cannot have both Tally and a Backfill of its Group", definition.Name))
+	for _, backfill := range definition.Backfills {
+		if backfill.Group && (definition.Tally != nil || len(definition.Backfills) > 1) {
+			panic(fmt.Sprintf("kv: collection %s: a Backfill of its Group must be its only one, without Tally", definition.Name))
+		}
 	}
 
 	schema.register(string(collection.prefix), "collection "+definition.Name)
@@ -95,10 +99,15 @@ func Define[T any](schema *Schema, definition Definition[T]) *Collection[T] {
 		prefix := Key(definition.Name + "." + declared.Name + "/")
 		schema.register(string(prefix), "index "+definition.Name+"."+declared.Name)
 
-		entry := &index[T]{Index: declared, prefix: prefix}
-		entry.backfilled = definition.Backfill != nil && slices.Contains(definition.Backfill.Indexes, declared.Name)
+		entry := &index[T]{Index: declared, prefix: prefix, backfill: -1}
 
-		if entry.backfilled && declared.Unique {
+		for number, backfill := range definition.Backfills {
+			if slices.Contains(backfill.Indexes, declared.Name) {
+				entry.backfill = number
+			}
+		}
+
+		if entry.backfill >= 0 && declared.Unique {
 			panic(fmt.Sprintf("kv: backfilled index %s.%s cannot be unique", definition.Name, declared.Name))
 		}
 
@@ -183,7 +192,7 @@ func (collection *Collection[T]) indexKeys(record T) []indexKey {
 
 	for _, entry := range collection.order {
 		if key := entry.Key(record); key != nil {
-			keys = append(keys, indexKey{key: entry.fullKey(key), index: entry.Name, unique: entry.Unique, backfilled: entry.backfilled})
+			keys = append(keys, indexKey{key: entry.fullKey(key), index: entry.Name, unique: entry.Unique, backfill: entry.backfill})
 		}
 	}
 
@@ -191,10 +200,10 @@ func (collection *Collection[T]) indexKeys(record T) []indexKey {
 }
 
 type indexKey struct {
-	key        []byte
-	index      string
-	unique     bool
-	backfilled bool
+	key      []byte
+	index    string
+	unique   bool
+	backfill int // the Backfill that added the index; -1: none
 }
 
 // ErrConflict means a unique index already holds the key for another record.
@@ -367,7 +376,7 @@ func (collection *Collection[T]) Write(batch *Batch, record T, old *Entry[T]) (E
 				unchanged[string(entry.key)] = true
 
 				// A key not written again leaves nothing stale in the files.
-				if collection.counted() && (!entry.backfilled || collection.reached(key)) {
+				if collection.counted() && collection.holds(entry, key) {
 					batch.addStale(collection.name, -int64(len(entry.key)+len(key)))
 				}
 			} else {
@@ -513,13 +522,7 @@ func (collection *Collection[T]) tally(batch *Batch, record T, primary []byte, v
 		return
 	}
 
-	keys := collection.indexKeys(record)
-	reached := collection.reached(primary)
-
-	if !reached {
-		keys = slices.DeleteFunc(keys, func(entry indexKey) bool { return entry.backfilled })
-	}
-
+	keys := slices.DeleteFunc(collection.indexKeys(record), func(entry indexKey) bool { return !collection.holds(entry, primary) })
 	size := sign * int64(recordSize(len(primary), valueSize, keys))
 
 	if sign < 0 {
@@ -530,7 +533,7 @@ func (collection *Collection[T]) tally(batch *Batch, record T, primary []byte, v
 		batch.Count(collection.definition.Counter(record), size)
 	}
 
-	if group := collection.group(record); group != nil && (reached || !collection.definition.Backfill.Group) {
+	if group := collection.group(record); group != nil && collection.groupCounted(primary) {
 		batch.Group(group, size)
 	}
 }

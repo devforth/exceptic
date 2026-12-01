@@ -175,8 +175,9 @@ type Config struct {
 	// networks. Empty means any address.
 	AllowedIPs []netip.Prefix
 	// TrustedProxies are reverse proxies whose X-Forwarded-For header is used
-	// to find the client address. Empty means the header is ignored.
-	TrustedProxies []netip.Prefix
+	// to find the client address. None means the header is ignored. Not set
+	// with an https PUBLIC_URL, they are a proxy on this machine (Local).
+	TrustedProxies Proxies
 	// AdminEmail and AdminPassword, typed on the login page while there is
 	// no admin, open the form that sets up the first one; later they are not
 	// used. AdminEmail is the login as typed, an email or not. An empty
@@ -380,15 +381,100 @@ func loadFrom(getenv func(string) string) (*Config, error) {
 
 	config.AllowedIPs = allowedIPs
 
-	trustedProxies, err := parseNetworks(getenv("TRUSTED_PROXIES"))
+	trustedText := strings.TrimSpace(getenv("TRUSTED_PROXIES"))
+
+	// none: no proxy is trusted, not even the default one (a proxy that does not set X-Forwarded-For).
+	if strings.EqualFold(trustedText, "none") {
+		return config, nil
+	}
+
+	trustedProxies, err := parseNetworks(trustedText)
 
 	if err != nil {
 		return nil, fmt.Errorf("TRUSTED_PROXIES: %w", err)
 	}
 
-	config.TrustedProxies = trustedProxies
+	config.TrustedProxies = Proxies{Networks: trustedProxies}
+
+	// Behind HTTPS a proxy stands in front: by default the one on this machine.
+	// It reaches the binary from loopback and the image (EXCEPTIC_IMAGE, set by
+	// the Dockerfile) from the container's gateway, where Docker's published
+	// port comes from; no other address, since other containers and the hosts
+	// of a network could write the header themselves.
+	if len(trustedProxies) == 0 && strings.HasPrefix(strings.ToLower(config.Notifications.PublicURL), "https://") {
+		var gateway netip.Addr
+
+		if getenv("EXCEPTIC_IMAGE") == "1" {
+			gateway = DefaultGateway()
+		}
+
+		config.TrustedProxies = Proxies{Networks: LocalNetworks(gateway), Local: true}
+	}
 
 	return config, nil
+}
+
+// Proxies are the reverse proxies whose X-Forwarded-For gives the client's
+// address (server.ClientIP).
+type Proxies struct {
+	Networks []netip.Prefix
+	// Local: TRUSTED_PROXIES not set, a proxy on this machine (LocalNetworks).
+	// Only the entry it appended counts: what is left of it, a client wrote.
+	Local bool
+}
+
+// LocalNetworks are where a reverse proxy on the same machine connects from:
+// loopback, and in the image the container's gateway (when found).
+func LocalNetworks(gateway netip.Addr) []netip.Prefix {
+	networks := []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+
+	if gateway.IsValid() {
+		networks = append(networks, netip.PrefixFrom(gateway, gateway.BitLen()))
+	}
+
+	return networks
+}
+
+// DefaultGateway is the IPv4 gateway of the default route, from
+// /proc/net/route; a variable so tests give their own.
+var DefaultGateway = func() netip.Addr {
+	routes, err := os.ReadFile("/proc/net/route")
+
+	if err != nil {
+		return netip.Addr{}
+	}
+
+	return gatewayOf(string(routes))
+}
+
+// gatewayOf reads the default route of /proc/net/route: destination
+// 00000000 with the gateway flag, its address in little-endian hex.
+func gatewayOf(routes string) netip.Addr {
+	const gatewayFlag = 0x2
+
+	for _, line := range strings.Split(routes, "\n")[1:] {
+		fields := strings.Fields(line)
+
+		if len(fields) < 4 || fields[1] != "00000000" {
+			continue
+		}
+
+		flags, err := strconv.ParseUint(fields[3], 16, 16)
+
+		if err != nil || flags&gatewayFlag == 0 {
+			continue
+		}
+
+		value, err := strconv.ParseUint(fields[2], 16, 32)
+
+		if err != nil || value == 0 {
+			continue
+		}
+
+		return netip.AddrFrom4([4]byte{byte(value), byte(value >> 8), byte(value >> 16), byte(value >> 24)})
+	}
+
+	return netip.Addr{}
 }
 
 // parseNetworks parses "10.0.0.0/8, 203.0.113.7, ::1". A plain address means

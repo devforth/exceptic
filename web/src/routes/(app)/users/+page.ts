@@ -1,10 +1,6 @@
-import { get, pageError } from '#lib/api/client.ts';
-import type { PageLoad } from './$types';
+import { get } from '#lib/api/client.ts';
+import { loads } from '#lib/deferred.ts';
 
 // Admins only: for other roles list_users answers 403, the no-access page. Every user comes in
 // one page.
-export const load: PageLoad = async () => {
-	const users = (await get('list_users').catch(pageError)).items ?? [];
-
-	return { users };
-};
+export const load = loads(() => ({ users: get('list_users') }));

@@ -1,61 +1,62 @@
 import { levels } from '#lib/api/catalog.gen.ts';
-import { get, listAll, pageError } from '#lib/api/client.ts';
+import { get, listAll } from '#lib/api/client.ts';
 import {
 	dayRange,
 	offered,
 	pageWithin,
 	readChoices,
 	readDays,
+	readListed,
 	readPaging,
 	readProjects,
 	readText
 } from '#lib/filters.ts';
-import type { PageLoad } from './$types';
+import type { PageLoadEvent } from './$types';
 import { listPage, stoppedList } from './logs.ts';
 
-export const load: PageLoad = async ({ url }) => {
+// Nothing awaited: the heading and the filters, read from the address, show at once; the
+// filters' choices and the rows come after, the table loading meanwhile.
+export const load = ({ url }: PageLoadEvent) => {
 	const params = url.searchParams;
-	// The filters offer the projects and levels some log has, and whatever the address chose.
-	const [projects, present, withLogs] = await Promise.all([
-		listAll('list_projects'),
-		get('list_log_levels'),
-		get('list_log_projects')
-	]).catch(pageError);
 	const filters = {
-		project: readProjects(params, projects),
+		project: readListed(params, 'project'),
 		level: readChoices(params, 'level', levels.log),
 		query: readText(params, 'query'),
 		traceId: readText(params, 'trace_id'),
 		...readDays(params)
 	};
-	const input = {
-		project: filters.project,
-		level: filters.level,
-		query: filters.query || undefined,
-		trace_id: filters.traceId || undefined,
-		...dayRange(filters.from, filters.to)
-	};
 	const paging = readPaging(params);
-	const count = await get('count_logs', input).catch(pageError);
-	const page = pageWithin(paging, count.count);
-	// The list reads only what the count found: none when it found nothing.
-	const listed = listPage(count, page, paging.perPage);
-	const logs = listed
-		? await get('list_logs', { ...input, ...listed }).catch(pageError)
-		: undefined;
+	const projects = listAll('list_projects');
+	// The filters offer the projects and levels some log has, and whatever the address chose.
+	const choices = Promise.all([projects, get('list_log_levels'), get('list_log_projects')]).then(
+		([projects, present, withLogs]) => ({
+			projectNames: offered(
+				projects.map((project) => project.name),
+				withLogs.projects,
+				readProjects(params, projects)
+			),
+			levelChoices: offered(levels.log, present.levels, filters.level)
+		})
+	);
+	// The count, then the rows it found: a text search can take a while.
+	const results = projects.then(async (projects) => {
+		const input = {
+			project: readProjects(params, projects),
+			level: filters.level,
+			query: filters.query || undefined,
+			trace_id: filters.traceId || undefined,
+			...dayRange(filters.from, filters.to)
+		};
+		const count = await get('count_logs', input);
+		const page = pageWithin(paging, count.count);
+		const listed = listPage(count, page, paging.perPage);
+		const logs = listed ? await get('list_logs', { ...input, ...listed }) : undefined;
 
-	return {
-		filters,
-		projectNames: offered(
-			projects.map((project) => project.name),
-			withLogs.projects,
-			filters.project
-		),
-		levelChoices: offered(levels.log, present.levels, filters.level),
-		count,
-		page,
-		perPage: paging.perPage,
-		logs: logs?.items ?? [],
-		listStopped: stoppedList(logs)
-	};
+		return { count, page, logs: logs?.items ?? [], listStopped: stoppedList(logs) };
+	});
+
+	choices.catch(() => {});
+	results.catch(() => {});
+
+	return { filters, perPage: paging.perPage, choices, results };
 };
