@@ -381,10 +381,26 @@ func looksLikeHash(segment string) bool {
 // loop can be limited to its newest occurrences. Short: it is stored with
 // every log and indexed.
 func LogFingerprint(body string) string {
-	sum := sha256.Sum256([]byte(NormalizeMessage(strings.TrimSpace(body))))
+	body = strings.TrimSpace(body)
+
+	if len(body) > logFingerprintBytes {
+		end := logFingerprintBytes
+
+		for end > 0 && !utf8.RuneStart(body[end]) {
+			end--
+		}
+
+		body = body[:end]
+	}
+
+	sum := sha256.Sum256([]byte(NormalizeMessage(body)))
 
 	return hex.EncodeToString(sum[:8])
 }
+
+// logFingerprintBytes of a log's start make its fingerprint: a message is
+// told apart by its start, and a body may be 16 KB.
+const logFingerprintBytes = 2048
 
 // Culprit is a short "where did it happen" label for the issue list: the
 // transaction (e.g. "GET /api/orders") if set, else the function and file of

@@ -279,6 +279,12 @@ func TestLogFingerprint(t *testing.T) {
 	if same == LogFingerprint("payment failed") {
 		t.Error("different messages must not share a fingerprint")
 	}
+
+	start := strings.Repeat("payload ", logFingerprintBytes/8)
+
+	if LogFingerprint(start+"tail one") != LogFingerprint(start+"tail two") {
+		t.Error("only the start of a long log makes its fingerprint")
+	}
 }
 
 // browserEvent builds a stack as a browser SDK sends it in dev: every frame
