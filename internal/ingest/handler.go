@@ -182,7 +182,7 @@ func (handler *Handler) ingest(w http.ResponseWriter, r *http.Request) (response
 
 	// Any request with the key connects the project: SDKs send a session at
 	// start, long before an error.
-	handler.pipeline.markContact(project.ID, handler.now())
+	handler.pipeline.markContact(project.ID, key, handler.now())
 
 	if body == nil {
 		if body, err = openBody(w, r, handler.reading, projectID); err != nil {

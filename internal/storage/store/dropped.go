@@ -13,6 +13,7 @@ type Dropped struct {
 const (
 	DropRateLimit    = "rate_limit"     // over RATE_LIMIT_EVENTS_PER_MINUTE or RATE_LIMIT_LOGS_PER_MINUTE
 	DropBusy         = "busy"           // the reading budget used up, or the store failing
+	DropQueueShare   = "queue_share"    // the project held its part of the ingest queue
 	DropQueueFull    = "queue_full"     // the inbox over its share of MAX_DATABASE_SIZE (config.InboxPercent): storing is behind
 	DropCompacting   = "compacting"     // a compaction part of the database running, which holds writes for seconds
 	DropTooLarge     = "too_large"      // over 20 MB (413)
@@ -27,6 +28,7 @@ const (
 var DropReasons = map[string]string{
 	DropRateLimit:    "rate limit",
 	DropBusy:         "server busy",
+	DropQueueShare:   "over its part of the queue",
 	DropTooLarge:     "too large",
 	DropInvalid:      "unreadable",
 	DropIncomplete:   "not received whole",
