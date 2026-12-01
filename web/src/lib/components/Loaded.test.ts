@@ -51,25 +51,6 @@ describe('Loaded', () => {
 		expect(await screen.findByText('page 2')).toBeTruthy();
 	});
 
-	it('shows the bar over the page while its data is read again', async () => {
-		const view = render(LoadedHarness, { value: Promise.resolve('page 1') });
-
-		await screen.findByText('page 1');
-		expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull();
-
-		const next = later<string>();
-
-		await view.rerender({ value: next.promise });
-
-		expect(screen.getByRole('status', { name: 'Loading' })).toBeTruthy();
-		expect(screen.getByText('page 1')).toBeTruthy();
-
-		next.resolve('page 2');
-
-		await screen.findByText('page 2');
-		expect(screen.queryByRole('status', { name: 'Loading' })).toBeNull();
-	});
-
 	it('shows a refusal as the error page would', async () => {
 		render(LoadedHarness, { value: Promise.reject(new ApiError(403, 'not in your projects')) });
 

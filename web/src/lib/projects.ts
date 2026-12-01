@@ -121,6 +121,25 @@ export function errorsKept(oldest: Oldest | undefined, now = Date.now()): string
 	return `errors kept ${ageText(days)}`;
 }
 
+type ProjectPart = NonNullable<Out<'get_storage'>['projects']>[number];
+
+/** The projects' parts of the database, the largest first: the storage bar and its legend. */
+export function partsBySize(storage: Out<'get_storage'>): ProjectPart[] {
+	return (storage.projects ?? []).toSorted((first, second) => second.bytes - first.bytes);
+}
+
+/** Projects by the data they hold, the largest first; those without a part last, as given. */
+export function bySize<Project extends { id: number }>(
+	projects: Project[],
+	storage: Out<'get_storage'>
+): Project[] {
+	const bytes = new Map((storage.projects ?? []).map((part) => [part.id, part.bytes]));
+
+	return projects.toSorted(
+		(first, second) => (bytes.get(second.id) ?? -1) - (bytes.get(first.id) ?? -1)
+	);
+}
+
 /**
  * The storage bar's segments: each project's part of the database in its color, then the rest,
  * in percent of the limit (of the size when there is none). None while the sizes are counted.
@@ -134,7 +153,7 @@ export function usageSegments(
 	if (storage.counting || !scale) return [];
 
 	const percent = (bytes: number) => (bytes * 100) / scale;
-	const segments: UsageSegment[] = (storage.projects ?? [])
+	const segments: UsageSegment[] = partsBySize(storage)
 		.filter((project) => project.bytes > 0)
 		.map((project) => ({
 			label: `${project.name}: ${project.size}`,
@@ -160,6 +179,23 @@ export function droppedSummary(dropped: Dropped | null | undefined): string | un
 	for (const { kind, count } of dropped) totals.set(kind, (totals.get(kind) ?? 0) + count);
 
 	return `Dropped in 24 h: ${[...totals].map(([kind, count]) => countOf(count, kind)).join(', ')}`;
+}
+
+/** What every project dropped in the last day, by kind and reason, largest first. */
+export function droppedTotals(storage: Out<'get_storage'>): Dropped {
+	const totals = new Map<string, Dropped[number]>();
+
+	for (const part of storage.projects ?? []) {
+		for (const row of part.dropped ?? []) {
+			const key = `${row.kind}/${row.reason}`;
+			const total = totals.get(key);
+
+			if (total) total.count += row.count;
+			else totals.set(key, { ...row });
+		}
+	}
+
+	return [...totals.values()].sort((a, b) => b.count - a.count);
 }
 
 /** The name of a palette color, or undefined for any other color. */

@@ -2,10 +2,12 @@
 	import { invalidateAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { help } from '#lib/api/catalog.gen.ts';
-	import { post, type Item } from '#lib/api/client.ts';
+	import { errorMessage, post, type Item } from '#lib/api/client.ts';
 	import Badge from '#lib/components/Badge.svelte';
 	import Button from '#lib/components/Button.svelte';
 	import Card from '#lib/components/Card.svelte';
+	import Skeleton from '#lib/components/Skeleton.svelte';
+	import Notice from '#lib/components/Notice.svelte';
 	import Dialog from '#lib/components/Dialog.svelte';
 	import FormDialog from '#lib/components/FormDialog.svelte';
 	import Hint from '#lib/components/Hint.svelte';
@@ -23,8 +25,11 @@
 		deleteConfirmation,
 		deleteProject,
 		droppedSummary,
+		droppedTotals,
 		errorsKept,
 		pauseConfirmation,
+		bySize,
+		partsBySize,
 		usageSegments
 	} from '#lib/projects.ts';
 	import { FormState } from '#lib/form.svelte.ts';
@@ -33,6 +38,7 @@
 	import ColorField from '#lib/components/ColorField.svelte';
 	import ProjectNameField from './ProjectNameField.svelte';
 	import { session } from '#lib/session.svelte.ts';
+	import { Pending } from '#lib/pending.svelte.ts';
 	import type { PageData } from './$types';
 
 	let { data }: { data: Awaited<PageData['loaded']> } = $props();
@@ -53,10 +59,13 @@
 	];
 
 	const canAdminister = $derived(session.current.can_administer);
-	const storage = $derived(data.storage);
-	const usage = $derived(new Map((storage.projects ?? []).map((part) => [part.id, part])));
+	// The sizes come after the list: the storage card and the sizes show their loading meanwhile.
+	const sizes = new Pending(() => data.storage);
+	const storage = $derived(sizes.value);
+	const usage = $derived(new Map((storage?.projects ?? []).map((part) => [part.id, part])));
 	const colors = $derived(session.current.project_colors ?? {});
-	const segments = $derived(usageSegments(storage, (name) => colors[name]));
+	const segments = $derived(storage ? usageSegments(storage, (name) => colors[name]) : []);
+	const droppedAll = $derived(storage ? droppedTotals(storage) : []);
 
 	// Paused: what the project's apps send is answered but not stored.
 	async function setActive(project: Project, active: boolean) {
@@ -174,55 +183,85 @@
 </PageHeading>
 
 <Card title="Storage">
-	<p>
-		Database: <b>{storage.used}</b>{#if storage.limit}{` of ${storage.limit}`}
-			<span class="text-muted">
-				({sharePercent(storage.used_bytes, storage.limit_bytes ?? 0)})
-			</span>{/if}
-	</p>
-	{#if segments.length}
-		<UsageBar
-			{segments}
-			label={`${segments.map((segment) => segment.label).join(', ')}${storage.limit ? ` of ${storage.limit}` : ''}`}
-		/>
-		<p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-			{#each storage.projects ?? [] as part (part.id)}
-				{#if part.bytes > 0}
-					<span class="flex items-center gap-1">
-						<Badge
-							tone="project"
-							label={part.name}
-							href={withQuery(resolve('/(app)/issues'), { project: part.name })}
-							title="Issues of {part.name}"
-						/>{[part.size, errorsKept(part.oldest)].filter(Boolean).join(' · ')}
-					</span>
-				{/if}
-			{/each}
-			<span class="text-muted">other {storage.other}</span>
+	{#if sizes.failure}
+		<Notice tone="error">{errorMessage(sizes.failure, 'The sizes could not load.')}</Notice>
+	{:else if !storage}
+		<div class="flex flex-col gap-3" role="status" aria-label="Loading the sizes">
+			<Skeleton class="h-5 w-48" />
+			<Skeleton class="h-3 w-full max-w-md" />
+			<Skeleton lines={2} />
+		</div>
+	{:else}
+		<p>
+			Database: <b>{storage.used}</b>{#if storage.limit}{` of ${storage.limit}`}
+				<span class="text-muted">
+					({sharePercent(storage.used_bytes, storage.limit_bytes ?? 0)})
+				</span>{/if}
 		</p>
-	{:else if storage.limit}
-		<UsageBar percent={storage.percent ?? 0} label="Database size against MAX_DATABASE_SIZE" />
+		{#if segments.length}
+			<UsageBar
+				{segments}
+				label={`${segments.map((segment) => segment.label).join(', ')}${storage.limit ? ` of ${storage.limit}` : ''}`}
+			/>
+			<p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+				{#each partsBySize(storage) as part (part.id)}
+					{#if part.bytes > 0}
+						<span class="flex items-center gap-1">
+							<Badge
+								tone="project"
+								label={part.name}
+								href={withQuery(resolve('/(app)/issues'), { project: part.name })}
+								title="Issues of {part.name}"
+							/>{[part.size, errorsKept(part.oldest)].filter(Boolean).join(' · ')}
+						</span>
+					{/if}
+				{/each}
+				<span class="text-muted">other {storage.other}</span>
+			</p>
+		{:else if storage.limit}
+			<UsageBar percent={storage.percent ?? 0} label="Database size against MAX_DATABASE_SIZE" />
+		{/if}
+		<p class="text-xs text-muted">
+			Files on disk: {storage.files}, with deleted data until it is compacted and envelopes waiting
+			to be stored.
+		</p>
+		<p class="text-xs text-muted">
+			{#if storage.counting}
+				Counting what each project holds…
+			{/if}
+			{#if storage.limit}
+				At {storage.cleanup_start_percent}% of the limit the least useful data is deleted until the
+				database holds {storage.cleanup_stop_percent}%: old logs first, errors last.
+			{:else}
+				Nothing is deleted: the limit is off.
+			{/if}
+			<code>MAX_DATABASE_SIZE</code>
+			<Hint text={help.settings.MAX_DATABASE_SIZE} />
+		</p>
+		{#if droppedAll.length}
+			<p class="text-xs">
+				<Button
+					variant="link"
+					popup="dialog"
+					onclick={() => {
+						droppedOf = { name: 'all projects', rows: droppedAll };
+						droppedOpen = true;
+					}}
+				>
+					{droppedSummary(droppedAll)} in all projects
+				</Button>
+			</p>
+		{/if}
 	{/if}
-	<p class="text-xs text-muted">
-		Files on disk: {storage.files}, with deleted data until it is compacted and envelopes waiting to
-		be stored.
-	</p>
-	<p class="text-xs text-muted">
-		{#if storage.counting}
-			Counting what each project holds…
-		{/if}
-		{#if storage.limit}
-			At {storage.cleanup_start_percent}% of the limit the least useful data is deleted until the
-			database holds {storage.cleanup_stop_percent}%: old logs first, errors last.
-		{:else}
-			Nothing is deleted: the limit is off.
-		{/if}
-		<code>MAX_DATABASE_SIZE</code>
-		<Hint text={help.settings.MAX_DATABASE_SIZE} />
-	</p>
 </Card>
 
-<Table {columns} rows={data.projects} rowKey={(project: Project) => project.id} label="Projects">
+<Table
+	{columns}
+	rows={storage ? bySize(data.projects, storage) : data.projects}
+	rowKey={(project: Project) => project.id}
+	label="Projects"
+	busy={sizes.loading}
+>
 	{#snippet cell(project: Project, column: ProjectColumn)}
 		{@const part = usage.get(project.id)}
 		{@const dropped = droppedSummary(part?.dropped)}
@@ -255,13 +294,17 @@
 		{:else if column.key === 'logs'}
 			<span class="text-xs"><LevelSummary kind="log" chosen={project.log_levels ?? []} /></span>
 		{:else if column.key === 'size'}
-			{#if storage.counting}
+			{#if !storage}
+				<span class="text-muted">…</span>
+			{:else if storage.counting}
 				<span class="text-xs text-muted">counting…</span>
 			{:else}
 				{part?.size ?? '—'}
 			{/if}
 		{:else if column.key === 'received'}
-			{#if part?.last_received}
+			{#if !storage}
+				<span class="text-muted">…</span>
+			{:else if part?.last_received}
 				<Time at={part.last_received} />
 			{:else}
 				<span class="text-xs text-muted">nothing yet</span>

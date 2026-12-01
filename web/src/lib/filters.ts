@@ -70,11 +70,19 @@ export function readList(params: URLSearchParams, name: string): string[] {
 }
 
 /** The projects of a list parameter, given by name or id, as names in the projects' order. */
+/** The values of a list parameter as the address gives them, repeated or comma-separated. */
+export function readListed(params: URLSearchParams, name: string): string[] {
+	return params
+		.getAll(name)
+		.flatMap((value) => value.split(','))
+		.filter(Boolean);
+}
+
 export function readProjects(
 	params: URLSearchParams,
 	projects: readonly { id: number; name: string }[]
 ): string[] {
-	const given = params.getAll('project').flatMap((value) => value.split(','));
+	const given = readListed(params, 'project');
 
 	return projects
 		.filter((project) => given.includes(project.name) || given.includes(String(project.id)))

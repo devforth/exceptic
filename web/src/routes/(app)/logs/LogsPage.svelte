@@ -32,9 +32,11 @@
 	import type { PageData } from './$types';
 	import { deleteConfirmation, deleteLogs, selectionProblem, stoppedSearch } from './logs.ts';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: PageData } = $props();
 
 	const results = new Pending(() => data.results);
+	// The filters' choices: until they come, a picker offers what the address chose.
+	const choices = new Pending(() => data.choices);
 	const logs = $derived(results.value?.logs ?? []);
 
 	type Log = Item<'list_logs'>;
@@ -81,13 +83,13 @@
 <FilterBar label="Log filters">
 	<FilterPicker
 		kind="project"
-		options={data.projectNames}
+		options={choices.value?.projectNames ?? data.filters.project}
 		selected={shown('project', data.filters.project)}
 		onchange={(project: string[]) => showChanged(url, { project })}
 	/>
 	<FilterPicker
 		kind="level"
-		options={data.levelChoices}
+		options={choices.value?.levelChoices ?? data.filters.level}
 		selected={shown('level', data.filters.level)}
 		onchange={(level: string[]) => showChanged(url, { level })}
 	/>

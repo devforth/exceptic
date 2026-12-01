@@ -1,8 +1,8 @@
 <!--
 @component
 A page's data from a deferred load (`#lib/deferred.ts`): Loading until it comes, then the
-page. While the page loads again (a filter, another record), what it showed stays under
-the LoadingBar. A refused
+page. While the page loads again (a filter, another record), what it showed stays until
+the new data comes. A refused
 request shows as the error page would (404, 403 with the reason, or the message), a redirect
 is followed.
 -->
@@ -13,7 +13,6 @@ is followed.
 	import { ApiError } from '#lib/api/client.ts';
 	import { Pending } from '#lib/pending.svelte.ts';
 	import Loading from './Loading.svelte';
-	import LoadingBar from './LoadingBar.svelte';
 	import Notice from './Notice.svelte';
 	import PageTitle from './PageTitle.svelte';
 	import StatusPage from './StatusPage.svelte';
@@ -50,10 +49,6 @@ is followed.
 		<Notice tone="error">{refusal.message}</Notice>
 	{/if}
 {:else if loaded.value !== undefined}
-	{#if loaded.loading}
-		<!-- Read again: the bar over what is shown until the new data comes. -->
-		<div class="sticky top-0 z-20 -mb-0.5" role="status" aria-label="Loading"><LoadingBar /></div>
-	{/if}
 	{@render children?.(loaded.value)}
 {:else}
 	<Loading />

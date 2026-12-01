@@ -72,6 +72,7 @@ Every component with its variants, on sample data. Served only by the dev server
 	import PulseDot from '#lib/components/PulseDot.svelte';
 	import Loading from '#lib/components/Loading.svelte';
 	import LoadingBar from '#lib/components/LoadingBar.svelte';
+	import Skeleton from '#lib/components/Skeleton.svelte';
 	import Select from '#lib/components/Select.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import type { StatusTone } from '#lib/components/status.ts';
@@ -1257,10 +1258,19 @@ Every component with its variants, on sample data. Served only by the dev server
 	</Section>
 
 	<Section title="Loading" id="loading">
-		<Row caption="LoadingBar: the running bar of a busy Table and of a page loading" wide>
+		<Row caption="LoadingBar: the running bar of a busy Table" wide>
 			<LoadingBar />
 		</Row>
-		<Row caption="Loading: a page whose data has not come yet" wide>
+		<Row
+			caption="Skeleton: a block standing in for text or a bar still loading; lines stacks text lines"
+			wide
+		>
+			<div class="flex flex-col gap-3">
+				<Skeleton class="h-5 w-48" />
+				<Skeleton lines={3} />
+			</div>
+		</Row>
+		<Row caption="Loading: a page whose data has not come yet (Skeleton blocks)" wide>
 			<Loading />
 		</Row>
 	</Section>
