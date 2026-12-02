@@ -82,9 +82,10 @@ func run() error {
 		return err
 	}
 
-	config.LimitMemory()
+	memoryLimit, memorySource := config.LimitMemory()
 
 	logger := logging.New(os.Stderr, settings.LogFormat, settings.LogLevel)
+	logger.Info("memory limit", "mib", memoryLimit>>20, "from", memorySource)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 

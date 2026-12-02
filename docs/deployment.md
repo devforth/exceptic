@@ -88,7 +88,7 @@ server {
 | Memory | 256 MB | 512 MB |
 | Disk | 1.4 × `MAX_DATABASE_SIZE` | the same, on an SSD |
 
-The server uses about 200 MB of memory whatever the load; more memory does not make it faster.
+Without `GOMEMLIMIT` the server stays under 75% of the container's memory limit, or about 200 MB without one. More memory makes it store more under a flood: on 2 CPUs, a 330 MiB limit instead of 200 MiB stored 15% more.
 
 How much the server can take at most, by CPU: the most errors it stored while 10 projects sent them without pause through the official Node.js SDK. Each error was about 16 KB (a stack trace, 10 breadcrumbs, user, tags). Normal use is far below this.
 

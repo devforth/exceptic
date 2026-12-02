@@ -13,7 +13,7 @@ For local development copy [.env.example](../.env.example) to `.env.local`.
 | `DATA_DIR` | `./data` (`/data` in the image) | Where the data is kept. Put it on a volume. |
 | `PUBLIC_URL` | | The address users and apps reach the server at, e.g. `https://errors.example.com`. Used in DSNs, links in notifications and the MCP address. With `https://` the login works only over HTTPS. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. `debug` logs every request and why an envelope was rejected. |
-| `GOMEMLIMIT` | `200MiB` | Memory the server tries to stay under. |
+| `GOMEMLIMIT` | 75% of the container's memory limit, else `200MiB` | Memory the server tries to stay under. The start logs the value and where it came from. |
 | `LOG_FORMAT` | `auto` | `auto` (colored in a terminal, logfmt elsewhere), `pretty`, `text` or `json`. |
 
 ## Projects
