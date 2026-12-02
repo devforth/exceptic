@@ -800,6 +800,7 @@ export interface Endpoints {
 				compaction?: {
 					first?: boolean;
 					status: string;
+					running?: boolean;
 					attempts?: number;
 					files_before?: string;
 					files_after?: string;

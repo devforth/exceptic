@@ -80,7 +80,9 @@ type cleanupCompaction struct {
 	// First: the compaction before deleting, of a run the files started.
 	First bool `json:"first,omitempty"`
 	// Status is pending (retried with Error after a failure), done, skipped (nothing left to compact, or a project's deletes under the stale share) or failed.
-	Status      string `json:"status"`
+	Status string `json:"status"`
+	// Running: pending and compacting now; pending without it waits for ingest to settle.
+	Running     bool   `json:"running,omitempty"`
 	Attempts    int    `json:"attempts,omitempty"`
 	FilesBefore string `json:"files_before,omitempty"`
 	FilesAfter  string `json:"files_after,omitempty"`
@@ -170,7 +172,7 @@ func cleanups(runs []services.ShownRun, projectName func(id int) string, now tim
 		}
 
 		if compaction := run.Compaction; compaction != nil {
-			view.Compaction = &cleanupCompaction{Status: compaction.Status, Attempts: compaction.Attempts, Error: compaction.Error}
+			view.Compaction = &cleanupCompaction{Status: compaction.Status, Running: compaction.Running, Attempts: compaction.Attempts, Error: compaction.Error}
 
 			if !compaction.StartedAt.IsZero() || compaction.FilesBefore > 0 {
 				view.Compaction.FilesBefore, view.Compaction.FilesAfter = config.FormatSize(compaction.FilesBefore), config.FormatSize(compaction.FilesAfter)
