@@ -502,7 +502,7 @@ func TestCompactInboxWhenQuiet(t *testing.T) {
 	defer func() { _ = database.Close() }()
 
 	raw := []byte(`{"request":{"headers":{"Cookie":"sid=7f3a9c2e5b8d1046e9a2c7b4f0d3851a"}}}`)
-	entry, err := database.Append(1, time.Now(), raw)
+	entry, err := database.appendOnDisk(1, time.Now(), raw)
 
 	if err != nil {
 		t.Fatal(err)
@@ -906,54 +906,6 @@ func TestCleanupFreesWhatItStartedWith(t *testing.T) {
 	if run.ToFree(database.logicalSize()) > 0 {
 		t.Fatalf("still %d to free", run.ToFree(database.logicalSize()))
 	}
-}
-
-// With HoldsIngest a run's steps hold ingest's writes: they wait until the
-// steps end, while envelopes still go into the inbox.
-func TestCleanupHoldsIngest(t *testing.T) {
-	database := openTest(t)
-	database.HoldsIngest = true
-	clockAt(database, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
-
-	// Steps that never end until the test lets them: the hold is the run's.
-	database.cleanupHold.Lock()
-
-	written := make(chan error, 1)
-
-	go func() {
-		_, err := database.Write([]Envelope{{Logs: []store.NewLog{{ProjectID: 1, Timestamp: database.now(), Level: "info", Body: "held"}}}})
-
-		written <- err
-	}()
-
-	if _, err := database.Append(1, database.now(), []byte(`{"envelope":1}`)); err != nil {
-		t.Fatalf("the inbox refused while a run held ingest: %v", err)
-	}
-
-	select {
-	case err := <-written:
-		t.Fatalf("ingest wrote while a run held it (%v)", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-
-	database.cleanupHold.Unlock()
-
-	if err := <-written; err != nil {
-		t.Fatal(err)
-	}
-
-	// And a run takes the hold itself.
-	run := CleanupRun{Status: cleanupRunning, Reached: 1, Goal: database.logicalSize()}
-
-	if err := database.advance(context.Background(), &run); err != nil {
-		t.Fatal(err)
-	}
-
-	if !database.cleanupHold.TryLock() {
-		t.Fatal("the run kept the hold after its steps")
-	}
-
-	database.cleanupHold.Unlock()
 }
 
 // A run stopped by a restart goes on from its step and position.

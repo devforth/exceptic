@@ -17,7 +17,7 @@ func TestDocsIngestValues(t *testing.T) {
 		docValue{Phrase: "and, for the last {} hours, why", Value: dropHours},
 	)
 	fixtures.DocValues(t, "docs/ui.md",
-		docValue{Phrase: "shows what was sent in the last {} hours and not stored", Value: dropHours},
+		docValue{Phrase: "What was sent in the last {} hours and not stored, by reason", Value: dropHours},
 		docValue{Phrase: "(first time in {} hours)", Value: dropHours},
 		docValue{Phrase: "until none is dropped for {} days", Value: int(store.DroppedQuiet / (24 * time.Hour))},
 	)

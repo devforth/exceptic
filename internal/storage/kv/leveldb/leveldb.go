@@ -25,10 +25,18 @@ import (
 // Name names the store; its data lives in DATA_DIR/<Name>.
 const Name = "leveldb"
 
+const (
+	blockCache  = 32 << 20
+	writeBuffer = 16 << 20
+)
+
+// MemoryBytes is what the store holds in memory at most: its block cache and two write buffers (one being flushed).
+const MemoryBytes = blockCache + 2*writeBuffer
+
 func options() *opt.Options {
 	return &opt.Options{
-		BlockCacheCapacity:  32 << 20,
-		WriteBuffer:         16 << 20,
+		BlockCacheCapacity:  blockCache,
+		WriteBuffer:         writeBuffer,
 		CompactionTableSize: 8 << 20,
 		// Most unique-key lookups miss.
 		Filter:      filter.NewBloomFilter(10),

@@ -496,10 +496,12 @@ func TestInbox(t *testing.T) {
 		t.Errorf("inbox bytes %d", database.InboxBytes())
 	}
 
-	pending, err := database.Pending(0, 10, func(sequence uint64) bool { return sequence == first.Sequence })
+	if taken := database.TakeInbox(10); len(taken) != 2 || taken[0] != first || taken[1] != second {
+		t.Fatalf("taken %+v, want both in arrival order", taken)
+	}
 
-	if err != nil || len(pending) != 1 || pending[0].Sequence != second.Sequence || pending[0].ProjectID != 2 || pending[0].Size != second.Size {
-		t.Fatalf("pending %+v %v", pending, err)
+	if again := database.TakeInbox(10); len(again) != 0 {
+		t.Fatalf("taken again %+v", again)
 	}
 
 	if body, found, err := database.InboxBody(second.Sequence); err != nil || !found || string(body) != "two" {
@@ -533,12 +535,12 @@ func TestSharesHoldFromSharedFrom(t *testing.T) {
 	limit := InboxLimit{Total: math.MaxInt64, Own: size, SharedFrom: 3 * size}
 
 	for count := range 3 {
-		if _, err := database.AppendWithin(context.Background(), 1, time.Now(), body, limit); err != nil {
+		if _, err := database.AppendWithin(1, time.Now(), body, limit); err != nil {
 			t.Fatalf("envelope %d below SharedFrom: %v", count+1, err)
 		}
 	}
 
-	if _, err := database.AppendWithin(context.Background(), 1, time.Now(), body, limit); !errors.Is(err, ErrOverShare) {
+	if _, err := database.AppendWithin(1, time.Now(), body, limit); !errors.Is(err, ErrOverShare) {
 		t.Errorf("from SharedFrom: %v, want ErrOverShare", err)
 	}
 }
@@ -560,7 +562,7 @@ func TestAppendWithinHoldsTheShare(t *testing.T) {
 		go func() {
 			defer group.Done()
 
-			_, err := database.AppendWithin(context.Background(), 1, time.Now(), body, limit)
+			_, err := database.AppendWithin(1, time.Now(), body, limit)
 
 			switch {
 			case err == nil:
@@ -577,23 +579,23 @@ func TestAppendWithinHoldsTheShare(t *testing.T) {
 		t.Errorf("accepted %d, %d bytes; want 5, %d", accepted.Load(), database.InboxBytesOf(1), 5*size)
 	}
 
-	if _, err := database.AppendWithin(context.Background(), 2, time.Now(), body, InboxLimit{Total: 5 * size, Own: math.MaxInt64}); err != nil {
+	if _, err := database.AppendWithin(2, time.Now(), body, InboxLimit{Total: 5 * size, Own: math.MaxInt64}); err != nil {
 		t.Errorf("another project at the limit: %v", err)
 	}
 
-	if _, err := database.AppendWithin(context.Background(), 3, time.Now(), body, InboxLimit{Total: 5 * size, Own: math.MaxInt64}); !errors.Is(err, ErrInboxFull) || database.InboxBytesOf(3) != 0 {
+	if _, err := database.AppendWithin(3, time.Now(), body, InboxLimit{Total: 5 * size, Own: math.MaxInt64}); !errors.Is(err, ErrInboxFull) || database.InboxBytesOf(3) != 0 {
 		t.Errorf("over the inbox: %v, %d bytes counted", err, database.InboxBytesOf(3))
 	}
 }
 
-// Entries left in the inbox at a restart count for their projects again.
+// Entries a server before the inbox in memory left on disk count at a restart, apart from the memory inbox's bounds.
 func TestInboxBytesPerProjectAfterARestart(t *testing.T) {
 	dir := t.TempDir()
 	database := openOnDisk(t, dir)
 	received := time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC)
-	first, _ := database.Append(1, received, []byte("one"))
-	second, _ := database.Append(2, received, []byte("second"))
-	third, err := database.Append(2, received, []byte("third"))
+	first, _ := database.appendOnDisk(1, received, []byte("one"))
+	second, _ := database.appendOnDisk(2, received, []byte("second"))
+	third, err := database.appendOnDisk(2, received, []byte("third"))
 
 	if err != nil {
 		t.Fatal(err)
@@ -605,8 +607,8 @@ func TestInboxBytesPerProjectAfterARestart(t *testing.T) {
 
 	database = openOnDisk(t, dir)
 
-	if database.InboxBytesOf(1) != int64(first.Size) || database.InboxBytesOf(2) != int64(second.Size+third.Size) {
-		t.Errorf("inbox bytes per project %d, %d", database.InboxBytesOf(1), database.InboxBytesOf(2))
+	if database.InboxBytes() != int64(first.Size+second.Size+third.Size) || database.MemoryInboxBytes() != 0 {
+		t.Errorf("inbox bytes %d, in memory %d", database.InboxBytes(), database.MemoryInboxBytes())
 	}
 }
 

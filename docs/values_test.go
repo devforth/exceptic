@@ -35,7 +35,7 @@ func TestDropReasonsAreDescribed(t *testing.T) {
 
 func TestDocsValues(t *testing.T) {
 	notifyLevels := strings.Join(config.NotifyLevels, "` and `")
-	diskFactor := fmt.Sprintf("%g", 1+float64(config.StalePercent+config.InboxPercent)/100)
+	diskFactor := fmt.Sprintf("%g", float64(config.CleanupFilesPercent)/100)
 
 	fixtures.DocValues(t, "docs/configuration.md",
 		value{Phrase: "| `APP_NAME` | `{}` |", Value: config.DefaultAppName},
@@ -52,7 +52,8 @@ func TestDocsValues(t *testing.T) {
 		value{Phrase: "REST API](api.md), at least {} characters", Value: config.MinAPITokenLength},
 		value{Phrase: "| `RATE_LIMIT_EVENTS_PER_MINUTE` | `{}` |", Value: config.DefaultRateLimitEventsPerMinute},
 		value{Phrase: "| `RATE_LIMIT_LOGS_PER_MINUTE` | `{}` |", Value: config.DefaultRateLimitLogsPerMinute},
-		value{Phrase: "until it is stored, up to {}% of `MAX_DATABASE_SIZE`", Value: config.InboxPercent},
+		value{Phrase: "until it is stored, up to {}% of the memory limit", Value: config.InboxMemoryPercent},
+		value{Phrase: "A normal stop first stores it, for up to {} s", Value: int(config.DrainTime / time.Second)},
 		value{Phrase: "Keep it at least `{}`, the most logs", Value: config.SDKLogBatch},
 		value{Phrase: "Log levels to store: {}, or `all`/`none`", Value: "`" + strings.Join(config.HighestFirst(config.LogLevels), "`, `") + "`"},
 		value{Phrase: "**Logs:** the body {} KB;", Value: config.MaxLogBodyBytes >> 10},
@@ -65,10 +66,8 @@ func TestDocsValues(t *testing.T) {
 		value{Phrase: "keeps at least {}% of the queue", Value: config.MinInboxSharePercent},
 		value{Phrase: "Once the queue is {}% full", Value: config.InboxSharesFromPercent},
 		value{Phrase: "multiplied by {}:", Value: config.InboxShareFactor},
-		value{Phrase: "of the queue, and at least {} MB", Value: ingest.MaxBodyBytes >> 20},
-		value{Phrase: "a request waits for it, at most {} s", Value: int(config.CompactionWait / time.Second)},
-		value{Phrase: "while at most {} requests wait", Value: config.CompactionWaiters},
-		value{Phrase: "holding at most {} MB", Value: config.CompactionWaitBytes >> 20},
+		value{Phrase: "of the queue, and at least {} MB", Value: ingest.MinInboxShare >> 20},
+		value{Phrase: "and at most {} MB, what the server stores", Value: int64(config.DrainTime/time.Second) * config.DrainBytesPerSecond >> 20},
 		value{Phrase: "| `MAX_DATABASE_SIZE` | `{}` |", Value: size(config.DefaultMaxDatabaseBytes)},
 		value{Phrase: "reaches {}% of it, the least useful", Value: config.CleanupStartPercent},
 		value{Phrase: "an email, up to {} characters", Value: config.MaxEmail},

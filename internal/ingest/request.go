@@ -45,7 +45,8 @@ type requestBody struct {
 	stream  io.Reader
 	read    []byte // what header read of the stream
 	closers []func()
-	held    int64 // reserved by hold
+	// declared is the Content-Length of a body read as sent (no encoding); 0: unknown.
+	declared int
 }
 
 func openBody(w http.ResponseWriter, r *http.Request, budget *readBudget, projectID int) (*requestBody, error) {
@@ -59,6 +60,7 @@ func openBody(w http.ResponseWriter, r *http.Request, budget *readBudget, projec
 
 	switch encoding := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))); encoding {
 	case "", "identity":
+		body.declared = int(min(max(r.ContentLength, 0), MaxBodyBytes))
 	case "gzip", "x-gzip":
 		var decompressor *gzip.Reader
 
@@ -168,9 +170,19 @@ func (body *requestBody) header(budget *readBudget, projectID int) ([]byte, erro
 	return buffer, nil // a header without items
 }
 
-// readAll reads the whole body, at most MaxBodyBytes after decompression.
+// preallocated bounds the buffer a body's Content-Length gets at once; a larger one grows as it arrives.
+const preallocated = 2 << 20
+
+// readAll reads the whole body, at most MaxBodyBytes after decompression. A
+// body sent as is gets its Content-Length at once (one byte more shows the end), so the queue keeps it without a copy.
 func (body *requestBody) readAll(budget *readBudget, projectID int) ([]byte, error) {
-	buffer := append(make([]byte, 0, max(32<<10, 2*len(body.read))), body.read...)
+	size := max(32<<10, 2*len(body.read))
+
+	if body.declared > 0 && body.declared <= preallocated {
+		size = max(body.declared+1, len(body.read))
+	}
+
+	buffer := append(make([]byte, 0, size), body.read...)
 	buffer, err := body.fill(buffer, MaxBodyBytes, budget, projectID, nil)
 
 	if err != nil {
@@ -229,19 +241,15 @@ func (body *requestBody) hold(budget *readBudget, projectID, size int) bool {
 	}
 
 	body.closers = append(body.closers, func() { budget.release(projectID, int64(size)) })
-	body.held += int64(size)
 
 	return true
 }
 
-// errCompacting: the envelope could not wait out a compaction part.
-var errCompacting = &requestError{status: http.StatusTooManyRequests, message: "server is compacting its database", retryAfter: "5", dropAs: dropCompacting}
-
-// errHungUp: the client hung up while its envelope waited for a compaction part.
-var errHungUp = &requestError{status: http.StatusBadRequest, message: "client hung up while waiting", incomplete: true}
-
 // errBusy asks the SDK to retry in a second.
 var errBusy = &requestError{status: http.StatusTooManyRequests, message: "server is busy reading other envelopes", retryAfter: "1"}
+
+// errStopping: the queue was stored for a shutdown; the SDK keeps the envelope and sends it again.
+var errStopping = &requestError{status: http.StatusServiceUnavailable, message: "server is stopping", retryAfter: "10", dropAs: dropBusy}
 
 // readBudget counts the bytes of bodies being read, so a burst of large or
 // compressed envelopes gets 429 instead of exhausting memory, and one

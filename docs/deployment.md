@@ -86,7 +86,7 @@ server {
 |---|---|---|
 | CPU | 1 vCPU | 2 vCPU for many busy projects |
 | Memory | 256 MB | 512 MB |
-| Disk | 1.4 × `MAX_DATABASE_SIZE` | the same, on an SSD |
+| Disk | 1.25 × `MAX_DATABASE_SIZE` | the same, on an SSD |
 
 Without `GOMEMLIMIT` the server stays under 75% of the container's memory limit, or about 200 MB without one. More memory makes it store more under a flood: on 2 CPUs, a 330 MiB limit instead of 200 MiB stored 15% more.
 

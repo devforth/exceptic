@@ -826,13 +826,6 @@ func (database *Store) advance(ctx context.Context, run *CleanupRun) error {
 	scope := database.scope(run.Project)
 	steps := database.cleanupSteps(run.Project)
 
-	// Ingest waits only for a run over the database its data started (at
-	// cleanupStart of the limit): not a project's share, nor the files alone.
-	if database.HoldsIngest && run.Project == AllProjects && float64(run.Compacted) >= cleanupStart*float64(run.Limit) {
-		database.cleanupHold.Lock()
-		defer database.cleanupHold.Unlock()
-	}
-
 	for ctx.Err() == nil {
 		if run.Reached > len(steps) {
 			run.Reached = len(steps)

@@ -3,7 +3,9 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"net/netip"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -178,13 +180,34 @@ func TestProjectsLookup(t *testing.T) {
 	}
 }
 
-// The ingest queue gets a fifth of the size limit, of the default one when the limit is off.
+// The ingest queue, in memory, gets InboxMemoryPercent of the Go memory limit,
+// at most what DrainTime stores and what the fixed users leave, at least least.
 func TestMaxInboxBytes(t *testing.T) {
-	if got := MaxInboxBytes(1000); got != 1000*InboxPercent/100 {
-		t.Errorf("of 1000: %d", got)
+	previous := debug.SetMemoryLimit(200 << 20)
+
+	defer debug.SetMemoryLimit(previous)
+
+	if got := MaxInboxBytes(0, 0); got != (200<<20)*InboxMemoryPercent/100 {
+		t.Errorf("of 200 MiB: %d", got)
 	}
 
-	if got := MaxInboxBytes(0); got != DefaultMaxDatabaseBytes*InboxPercent/100 {
+	if got := MaxInboxBytes(190<<20, 1<<20); got != 10<<20 {
+		t.Errorf("what 190 MiB of fixed users leave: %d", got)
+	}
+
+	if got := MaxInboxBytes(199<<20, 5<<20); got != 5<<20 {
+		t.Errorf("at least: %d", got)
+	}
+
+	debug.SetMemoryLimit(4 << 30)
+
+	if got := MaxInboxBytes(0, 0); got != int64(DrainTime/time.Second)*DrainBytesPerSecond {
+		t.Errorf("of 4 GiB, what DrainTime stores: %d", got)
+	}
+
+	debug.SetMemoryLimit(math.MaxInt64)
+
+	if got := MaxInboxBytes(0, 0); got != DefaultMemoryLimit*InboxMemoryPercent/100 {
 		t.Errorf("with no limit: %d", got)
 	}
 }

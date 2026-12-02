@@ -349,7 +349,7 @@
 </FormDialog>
 
 <Dialog title="Dropped by {droppedOf?.name ?? ''} in the last 24 hours" bind:open={droppedOpen}>
-	<p class="mb-3 text-sm text-muted">{help.fields.Projects.Dropped}</p>
+	<p class="mb-3 text-sm text-muted">{help.fields.Projects['Dropped by reason']}</p>
 	<Table
 		columns={droppedColumns}
 		rows={droppedOf?.rows ?? []}

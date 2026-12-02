@@ -447,12 +447,6 @@ func TestDiskShareFloodCutBack(t *testing.T) {
 func testFloodCutBack(t *testing.T, percent, floodEvents, floodLogs int, times float64) {
 	database := scenarioFlood(t, t.TempDir(), percent, floodEvents, floodLogs)
 
-	for index := range 5 {
-		if _, err := database.Append(1, scenarioNow, []byte(fmt.Sprintf(`{"envelope":%d}`, index))); err != nil {
-			t.Fatal(err)
-		}
-	}
-
 	quiet := scenarioSnapshot(t, database, 1)
 	flood := measured(t, database, 2)
 	maxBytes := limitFor(flood, percent, times)
@@ -498,10 +492,6 @@ func testFloodCutBack(t *testing.T, percent, floodEvents, floodLogs int, times f
 
 	if shown := usage(t, database).OnDisk[2]; shown != after || run.SizeAfter < after*99/100 || run.SizeAfter > after*101/100 {
 		t.Errorf("the Projects page shows %d, the run recorded %d, the cleanup measures %d", shown, run.SizeAfter, after)
-	}
-
-	if pending, err := database.Pending(0, 100, nil); err != nil || len(pending) != 5 {
-		t.Errorf("the ingest queue holds %d envelopes, want 5 (%v)", len(pending), err)
 	}
 
 	compactCleanups(t, database)

@@ -34,32 +34,22 @@ type Pipeline struct {
 	// MaxDatabaseBytes: the size limit (0: off), which full holds.
 	MaxDatabaseBytes int64
 	wasFull          atomic.Bool
-	// BatchSize, BatchBytes and BatchWait bound one write.
-	BatchSize  int
-	BatchBytes int
-	BatchWait  time.Duration
+	// BatchSize, BatchBytes and BatchWait bound one write; with a backlog
+	// (over a tenth of the queue) a batch gathers for BacklogWait.
+	BatchSize   int
+	BatchBytes  int
+	BatchWait   time.Duration
+	BacklogWait time.Duration
 	// ParseBytes bounds the inbox bytes of the envelopes being parsed or waiting for the writer.
 	ParseBytes int64
 	// LogsPerMessage caps the copies of a repeated log message (0: none).
 	LogsPerMessage int
 	// EventsPerIssue caps the events an issue stores a minute (0: none).
 	EventsPerIssue int
-	// Rescan is how often the inbox is read again for entries missed.
-	Rescan time.Duration
-
-	// fresh takes entries (without bodies) straight from requests; when full, missed asks for a rescan.
-	fresh  chan database.InboxEntry
-	missed atomic.Bool
-	wake   chan struct{}
-	// running ends when Run's context does: envelopes waiting for a compaction part stop.
-	running     context.Context
-	stopRunning context.CancelFunc
 
 	stored atomic.Int64 // envelopes stored since start
 	// withData are the projects with an issue or a log, read every shareRefresh (inboxShare).
 	withData atomic.Pointer[map[int]bool]
-	// inFlight holds entries handed out and not stored yet.
-	inFlight sync.Map
 
 	// progress is closed and replaced when the writer ends a batch; writing is set during one.
 	progressMutex sync.Mutex
@@ -74,24 +64,24 @@ type processed struct {
 	events  []*sentry.Event
 }
 
+// parseBytes is ParseBytes by default.
+const parseBytes = 32 << 20
+
+// MinInboxShare is the least part of the queue a project may hold by default (the 5% of a queue of 40 MB).
+const MinInboxShare = 2 << 20
+
 // NewPipeline builds the ingest handler, which writes to the inbox of db, and
 // the pipeline that stores what it accepts while Run runs; sink maps and reports.
 func NewPipeline(logger *slog.Logger, settings *config.Config, projects config.ProjectList, db *database.Store, sink StoreSink) *Pipeline {
 	handler := newHandler(logger, settings, projects)
 	pipeline := &Pipeline{
 		handler: handler, store: db, sink: sink, logger: logger,
-		MaxInboxBytes: config.MaxInboxBytes(config.DefaultMaxDatabaseBytes), MinInboxShare: MaxBodyBytes, LogsPerMessage: config.LogsPerMessage, EventsPerIssue: config.EventsPerIssuePerMinute, BatchSize: 512, BatchBytes: 4 << 20, BatchWait: 5 * time.Millisecond, ParseBytes: 32 << 20, Rescan: 10 * time.Second,
-		fresh: make(chan database.InboxEntry, 4*runtime.GOMAXPROCS(0)), wake: make(chan struct{}, 1), progress: make(chan struct{}),
+		MaxInboxBytes: config.MaxInboxBytes(MaxReadingBytes+parseBytes+database.EngineMemoryBytes, MaxBodyBytes), MinInboxShare: MinInboxShare, LogsPerMessage: config.LogsPerMessage, EventsPerIssue: config.EventsPerIssuePerMinute, BatchSize: 512, BatchBytes: 4 << 20, BatchWait: 5 * time.Millisecond, BacklogWait: 50 * time.Millisecond, ParseBytes: parseBytes,
+		progress: make(chan struct{}),
 	}
-	pipeline.running, pipeline.stopRunning = context.WithCancel(context.Background())
 	handler.pipeline = pipeline
 
 	return pipeline
-}
-
-// EndWaits refuses the envelopes waiting for a compaction part; shutdown calls it first.
-func (pipeline *Pipeline) EndWaits() {
-	pipeline.stopRunning()
 }
 
 // Handler serves POST /api/{projectID}/envelope/.
@@ -137,41 +127,23 @@ func (pipeline *Pipeline) setWriting(writing bool) {
 // inboxFullRetry is the Retry-After, in seconds, of an envelope refused while the inbox is full.
 const inboxFullRetry = "10"
 
-// accept appends body to the inbox, waiting out a compaction part; held: the request's reading buffers.
-func (pipeline *Pipeline) accept(ctx context.Context, project config.Project, envelope *sentry.Envelope, body []byte, held int64) (map[string]string, error) {
-	waitCtx, cancel := context.WithCancel(ctx)
-
-	defer cancel()
-	defer context.AfterFunc(pipeline.running, cancel)()
-
+// accept keeps body in the inbox, within the queue's bounds.
+func (pipeline *Pipeline) accept(project config.Project, envelope *sentry.Envelope, body []byte) (map[string]string, error) {
 	limit := database.InboxLimit{Total: pipeline.MaxInboxBytes, Own: pipeline.inboxShare(project),
-		SharedFrom: pipeline.MaxInboxBytes * config.InboxSharesFromPercent / 100, Holds: held}
-	entry, err := pipeline.store.AppendWithin(waitCtx, project.ID, pipeline.handler.now(), body, limit)
+		SharedFrom: pipeline.MaxInboxBytes * config.InboxSharesFromPercent / 100}
+	_, err := pipeline.store.AppendWithin(project.ID, pipeline.handler.now(), body, limit)
 
 	switch {
-	case errors.Is(err, context.Canceled) && ctx.Err() != nil:
-		return nil, errHungUp
-	case errors.Is(err, database.ErrCompacting), errors.Is(err, context.Canceled):
-		return nil, errCompacting
 	case errors.Is(err, database.ErrInboxFull):
 		return nil, errInboxFull
 	case errors.Is(err, database.ErrOverShare):
 		return nil, errOverShare
+	case errors.Is(err, database.ErrInboxClosed):
+		return nil, errStopping
 	}
 
 	if err != nil {
 		return nil, err
-	}
-
-	select {
-	case pipeline.fresh <- entry:
-	default:
-		pipeline.missed.Store(true)
-
-		select {
-		case pipeline.wake <- struct{}{}:
-		default:
-		}
 	}
 
 	response := map[string]string{}
@@ -192,13 +164,11 @@ func (pipeline *Pipeline) markContact(projectID int, key string, at time.Time) {
 }
 
 func (pipeline *Pipeline) Run(ctx context.Context) {
-	context.AfterFunc(ctx, pipeline.stopRunning)
-
 	workers := runtime.GOMAXPROCS(0)
 
-	// Small queues: envelopes wait in the inbox on disk, not in memory.
+	// Envelopes wait in the inbox; results may gather a whole batch while one is written, ParseBytes bounding their bytes.
 	entries := make(chan database.InboxEntry, workers*2)
-	results := make(chan processed, workers*4)
+	results := make(chan processed, pipeline.BatchSize)
 
 	budget := semaphore.NewWeighted(pipeline.ParseBytes)
 
@@ -222,13 +192,17 @@ func (pipeline *Pipeline) Run(ctx context.Context) {
 		pipeline.refreshShares(ctx)
 	}()
 
+	// The writer retries a failed batch until the queue is stored or the drain gave up.
+	writing, stopWriting := context.WithCancel(context.Background())
+
 	go func() {
 		defer close(writerDone)
 
-		pipeline.write(ctx, results, budget)
+		pipeline.write(writing, results, budget)
 	}()
 
 	pipeline.dispatch(ctx, entries)
+	pipeline.drain(entries, stopWriting)
 	close(entries)
 	processors.Wait()
 	close(results)
@@ -236,42 +210,51 @@ func (pipeline *Pipeline) Run(ctx context.Context) {
 	<-sharesDone
 }
 
-// dispatch hands fresh entries, and the inbox's at start, after a full queue and every Rescan.
+// dispatch hands what an older server left in the inbox collection, then
+// the memory inbox's entries as they come, until ctx ends.
 func (pipeline *Pipeline) dispatch(ctx context.Context, entries chan<- database.InboxEntry) {
-	rescan := time.NewTicker(pipeline.Rescan)
+	if !pipeline.handDisk(ctx, entries) {
+		return
+	}
 
-	defer rescan.Stop()
-
-	scan := true
-
-	for ctx.Err() == nil {
-		if scan || pipeline.missed.Swap(false) {
-			scan = false
-
-			if !pipeline.handInbox(ctx, entries) {
-				return
-			}
+	for {
+		if !pipeline.handMemory(ctx, entries) {
+			return
 		}
 
 		select {
 		case <-ctx.Done():
 			return
-		case entry := <-pipeline.fresh:
-			if !pipeline.hand(ctx, entries, entry) {
-				return
-			}
-		case <-pipeline.wake:
-		case <-rescan.C:
-			scan = true
+		case <-pipeline.store.InboxReady():
 		}
 	}
 }
 
-func (pipeline *Pipeline) hand(ctx context.Context, entries chan<- database.InboxEntry, entry database.InboxEntry) bool {
-	if _, busy := pipeline.inFlight.LoadOrStore(entry.Sequence, true); busy {
-		return true
+// drain stops taking envelopes, hands what the memory inbox still holds and
+// waits until it is stored, at most config.DrainTime; then stopWriting.
+func (pipeline *Pipeline) drain(entries chan<- database.InboxEntry, stopWriting context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.Background(), config.DrainTime)
+
+	defer cancel()
+	defer stopWriting()
+
+	pipeline.store.CloseInbox()
+	// A compaction cannot be cut short; the queue's last batches go past it.
+	pipeline.store.EndHolds()
+
+	for pipeline.handMemory(ctx, entries) && pipeline.store.MemoryInboxBytes() > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 
+	if left := pipeline.store.MemoryInboxBytes(); left > 0 {
+		pipeline.logger.Warn("queue not stored before shutdown, lost", "bytes", left, "within", config.DrainTime)
+	}
+}
+
+func (pipeline *Pipeline) hand(ctx context.Context, entries chan<- database.InboxEntry, entry database.InboxEntry) bool {
 	select {
 	case entries <- entry:
 		return true
@@ -280,15 +263,29 @@ func (pipeline *Pipeline) hand(ctx context.Context, entries chan<- database.Inbo
 	}
 }
 
-func (pipeline *Pipeline) handInbox(ctx context.Context, entries chan<- database.InboxEntry) bool {
-	inFlight := func(sequence uint64) bool {
-		_, busy := pipeline.inFlight.Load(sequence)
+// handMemory hands every entry the memory inbox holds now; false once ctx ended.
+func (pipeline *Pipeline) handMemory(ctx context.Context, entries chan<- database.InboxEntry) bool {
+	for ctx.Err() == nil {
+		taken := pipeline.store.TakeInbox(pipeline.BatchSize)
 
-		return busy
+		if len(taken) == 0 {
+			return true
+		}
+
+		for _, entry := range taken {
+			if !pipeline.hand(ctx, entries, entry) {
+				return false
+			}
+		}
 	}
 
+	return false
+}
+
+// handDisk hands the inbox collection's entries, once at start.
+func (pipeline *Pipeline) handDisk(ctx context.Context, entries chan<- database.InboxEntry) bool {
 	for after := uint64(0); ctx.Err() == nil; {
-		pending, err := pipeline.store.Pending(after, pipeline.BatchSize, inFlight)
+		pending, err := pipeline.store.Pending(after, pipeline.BatchSize)
 
 		if err != nil {
 			pipeline.logger.Error("read inbox", "err", err)
@@ -322,7 +319,6 @@ func (pipeline *Pipeline) processEntries(entries <-chan database.InboxEntry, res
 			results <- result
 		} else {
 			budget.Release(weight)
-			pipeline.inFlight.Delete(entry.Sequence)
 		}
 	}
 }
@@ -352,7 +348,7 @@ func inboxEnvelope(entry database.InboxEntry) database.Envelope {
 }
 
 // process reads an entry's body and parses it; a malformed one only leaves the inbox.
-// An entry already stored (handed again from fresh after a scan) gives nothing.
+// An entry already stored gives nothing.
 func (pipeline *Pipeline) process(entry database.InboxEntry) (processed, bool) {
 	body, found, err := pipeline.store.InboxBody(entry.Sequence)
 
@@ -410,7 +406,14 @@ func (pipeline *Pipeline) write(ctx context.Context, results <-chan processed, b
 	for first := range results {
 		batch := []processed{first}
 		size := first.InboxSize
-		timer := time.NewTimer(pipeline.BatchWait)
+		wait := pipeline.BatchWait
+
+		// With a backlog fuller batches rewrite each issue and its indexes once for more events.
+		if pipeline.store.MemoryInboxBytes() > pipeline.MaxInboxBytes/10 {
+			wait = pipeline.BacklogWait
+		}
+
+		timer := time.NewTimer(wait)
 
 	collect:
 		for len(batch) < pipeline.BatchSize && size < pipeline.BatchBytes {
@@ -439,7 +442,6 @@ func (pipeline *Pipeline) commit(ctx context.Context, batch []processed, budget 
 	saved, stored := pipeline.storeBatch(ctx, batch)
 
 	for _, envelope := range batch {
-		pipeline.inFlight.Delete(envelope.Sequence)
 		budget.Release(pipeline.weight(envelope.InboxSize))
 	}
 
@@ -467,7 +469,7 @@ func (pipeline *Pipeline) report(envelope processed, position int, result store.
 	pipeline.sink.report(envelope.project, envelope.events[position], result, envelope.Events[position].ReceivedAt)
 }
 
-// storeBatch retries every second; on shutdown the batch stays in the inbox.
+// storeBatch retries every second until ctx ends, then the batch is lost (the queue is in memory).
 // An envelope with a record that cannot be encoded would fail every retry,
 // so the batch is then written one envelope at a time and that one is dropped.
 func (pipeline *Pipeline) storeBatch(ctx context.Context, batch []processed) ([][]store.SaveResult, bool) {
@@ -496,7 +498,7 @@ func (pipeline *Pipeline) storeBatch(ctx context.Context, batch []processed) ([]
 
 		select {
 		case <-ctx.Done():
-			pipeline.logger.Warn("batch left in the inbox for the next start", "envelopes", len(batch))
+			pipeline.logger.Warn("batch not stored before shutdown, lost", "envelopes", len(batch))
 
 			return nil, false
 		case <-time.After(time.Second):

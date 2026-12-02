@@ -1681,12 +1681,11 @@ export const roleSummaries = {
 export const help = {
 	fields: {
 		'Dropped': {
-			'database compacting': 'A compaction held writes longer than a request may wait (Ingest).',
 			'database full, the cleanup catching up': 'The data reached MAX_DATABASE_SIZE before the cleanup freed room; logs stop first, errors a little later.',
 			'held back by the SDK during a rate limit': 'The SDK reported it dropped these while the server told it to pause.',
 			'not received whole': 'The body arrived too slowly, or the app hung up.',
 			'over its part of the queue': 'The queue was half full and the project held its part of it (Ingest), so one flooding project does not hold back the others.',
-			'queue full, storing behind': 'The whole queue was full: the server receives faster than it stores.',
+			'queue full, storing behind': 'The whole queue was full: the server receives faster than it stores (Ingest).',
 			'rate limit': 'Over RATE_LIMIT_EVENTS_PER_MINUTE or RATE_LIMIT_LOGS_PER_MINUTE; the SDK pauses until the minute ends.',
 			'server busy': 'Too many requests being read at once, or the database failing.',
 			'the SDK\'s queue was full': 'The SDK reported it dropped these because its own send queue was full.',
@@ -1711,7 +1710,8 @@ export const help = {
 			'Color': 'The color of the project\'s badge in lists and emails.',
 			'DSN': 'The address the app\'s Sentry SDK sends to. Safe to put in browser code: it only allows sending to this project. Reset DSN on the Installation page gives a new one and stops the old one; the project shows as connected again once an app sends with the new one.',
 			'Disk share': 'The part of MAX_DATABASE_SIZE the project may take. When it reaches 90% of it, the project\'s own oldest data is deleted down to 70% of its share, so a flood in one project does not push out the others. 100% means no limit of its own.',
-			'Dropped': 'The logs and events sent and not stored since the first of them, kept across restarts until none is dropped for 7 days. Its link shows what was sent in the last 24 hours and not stored, by reason (below); that part resets on restart. A project that only had whole requests refused (too large, unreadable, not received whole) shows just that 24-hour part. Under the storage bar, the same for all projects you see together, since the earliest of them.',
+			'Dropped': 'The logs and events sent and not stored since the first of them, kept across restarts until none is dropped for 7 days. A project that only had whole requests refused (too large, unreadable, not received whole) shows only the last 24 hours. Under the storage bar, the same for all projects you see together, since the earliest of them.',
+			'Dropped by reason': 'What was sent in the last 24 hours and not stored, by reason (below). Resets on restart.',
 			'History kept': 'The oldest record of each kind still stored. When the database is full, the least useful data goes first (Retention).',
 			'Logs': 'Log levels to store; others are dropped. Errors of every level are always stored.',
 			'Paused': 'While paused, nothing the project\'s apps send is stored or notified.',
@@ -1723,6 +1723,6 @@ export const help = {
 		},
 	},
 	settings: {
-		MAX_DATABASE_SIZE: 'When the data reaches 90% of it, the least useful data is deleted until it is at 70%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Give the disk 1.4 times this: the most it can take, under a flood the data at the limit, new data waiting in the queue and deleted data not yet compacted. At least 500MB; 0 turns the limit off.',
+		MAX_DATABASE_SIZE: 'When the data reaches 90% of it, the least useful data is deleted until it is at 70%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Give the disk 1.25 times this: under a flood the files may reach that much (the data at the limit and deleted data not yet compacted) before the cleanup brings them back. At least 500MB; 0 turns the limit off.',
 	}
 } as const;

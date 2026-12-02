@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"math"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -13,13 +14,9 @@ import (
 // first when it nears it.
 type Retention struct {
 	MaxDatabaseBytes int64 // 0: no limit
-	// CleanupHoldsIngest (CLEANUP_HOLDS_INGEST, an experiment): while a
-	// cleanup run deletes, ingest stores nothing; envelopes wait in the inbox.
-	CleanupHoldsIngest bool
-	// CompactionHoldsIngest (COMPACTION_HOLDS_INGEST, on unless "0"): each
-	// part of a compaction holds ingest back (429 to new envelopes); without,
-	// under ingest a part goes on for as long as data comes and holds the
-	// database lane, the size check included.
+	// CompactionHoldsIngest (COMPACTION_HOLDS_INGEST, on unless "0"): a
+	// compaction holds ingest's writes through its parts (envelopes wait in the
+	// queue); without, under ingest a part goes on for as long as data comes and holds the lane.
 	CompactionHoldsIngest bool
 }
 
@@ -60,9 +57,15 @@ const DefaultMaxDatabaseBytes = 2 << 30 // 2 GB
 // runs nearly all the time.
 const MinDatabaseBytes = 500 << 20 // 500 MB
 
-// InboxPercent of MAX_DATABASE_SIZE (or of its default when it is off) may
-// wait in the ingest queue; beyond it new envelopes get 429.
-const InboxPercent = 30
+// InboxMemoryPercent of the Go memory limit may wait in the ingest queue,
+// which is in memory; beyond it new envelopes get 429.
+const InboxMemoryPercent = 25
+
+// DrainTime bounds storing the queue at shutdown; compose.yml's stop_grace_period leaves room for it.
+const DrainTime = 15 * time.Second
+
+// DrainBytesPerSecond is the least the server stores a second (measured 6-7 MB/s on 2 CPUs), so the queue fits DrainTime.
+const DrainBytesPerSecond = 5 << 20
 
 // MinInboxSharePercent of the inbox is the least part any active project may
 // hold, however many projects share it (ingest's inboxShare).
@@ -75,18 +78,23 @@ const (
 	InboxShareFactor       = 1.5
 )
 
-// MaxInboxBytes is the ingest queue's share of maxDatabaseBytes, or of the
-// default when the limit is off (0).
-func MaxInboxBytes(maxDatabaseBytes int64) int64 {
-	if maxDatabaseBytes <= 0 {
-		maxDatabaseBytes = DefaultMaxDatabaseBytes
+// MaxInboxBytes is the ingest queue: its share of the Go memory limit set now
+// (LimitMemory; DefaultMemoryLimit when none is), at most what DrainTime
+// stores and what the fixed users of memory leave, at least least.
+func MaxInboxBytes(fixed, least int64) int64 {
+	limit := debug.SetMemoryLimit(-1)
+
+	if limit >= 1<<50 {
+		limit = DefaultMemoryLimit
 	}
 
-	return maxDatabaseBytes * InboxPercent / 100
+	queue := min(limit*InboxMemoryPercent/100, int64(DrainTime/time.Second)*DrainBytesPerSecond, limit-fixed)
+
+	return max(queue, least)
 }
 
 func parseRetention(getenv func(string) string) (Retention, error) {
-	retention := Retention{MaxDatabaseBytes: DefaultMaxDatabaseBytes, CleanupHoldsIngest: getenv("CLEANUP_HOLDS_INGEST") == "1",
+	retention := Retention{MaxDatabaseBytes: DefaultMaxDatabaseBytes,
 		CompactionHoldsIngest: getenv("COMPACTION_HOLDS_INGEST") != "0",
 	}
 
@@ -132,7 +140,7 @@ func parseSize(value string) (int64, error) {
 			amount, err := strconv.ParseFloat(number, 64)
 			size := amount * float64(unit.bytes)
 
-			// The cap refuses Inf and keeps MaxInboxBytes from overflowing.
+			// The cap refuses Inf and keeps percents of the size from overflowing.
 			if err != nil || math.IsNaN(size) || size < 1 || size > math.MaxInt64/100 {
 				break
 			}

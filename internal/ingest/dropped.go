@@ -29,7 +29,7 @@ const (
 var dropKindNames = [dropKindCount]string{"events", "logs", "envelopes"}
 
 // dropReasons are store.DropReasons by index.
-var dropReasons = []string{store.DropRateLimit, store.DropBusy, store.DropQueueShare, store.DropTooLarge, store.DropInvalid, store.DropIncomplete, store.DropSDKRateLimit, store.DropSDKOverflow, store.DropFull, store.DropQueueFull, store.DropCompacting}
+var dropReasons = []string{store.DropRateLimit, store.DropBusy, store.DropQueueShare, store.DropTooLarge, store.DropInvalid, store.DropIncomplete, store.DropSDKRateLimit, store.DropSDKOverflow, store.DropFull, store.DropQueueFull}
 
 type dropReason int
 
@@ -44,7 +44,6 @@ const (
 	dropSDKOverflow
 	dropFull
 	dropQueueFull
-	dropCompacting
 	dropReasonCount
 )
 

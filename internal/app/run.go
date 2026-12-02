@@ -33,7 +33,7 @@ func (app *App) Run(ctx context.Context, listener net.Listener) error {
 	// After the pipeline, which may still drop what it holds.
 	defer app.saveDropped()
 
-	// It stores what it holds before it stops, after the HTTP server.
+	// After the HTTP server: it stores the queue in memory before it stops (config.DrainTime).
 	defer app.runPipeline()()
 
 	if controlServer := listenControl(settings.DataDir, db, logger); controlServer != nil {
@@ -56,8 +56,6 @@ func (app *App) Run(ctx context.Context, listener net.Listener) error {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 
 		defer cancel()
-
-		app.pipeline.EndWaits()
 
 		if err := httpServer.Shutdown(shutdownCtx); err != nil {
 			return fmt.Errorf("shutdown: %w", err)

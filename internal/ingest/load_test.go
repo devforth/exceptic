@@ -299,8 +299,8 @@ func TestCleanupUnderIngestLoad(t *testing.T) {
 		t.Error("no cleanup deleted anything and ended under the limit")
 	}
 
-	if pending, err := db.Pending(0, 10, nil); err != nil || len(pending) > 0 {
-		t.Errorf("inbox not empty: %d entries, %v", len(pending), err)
+	if left := db.InboxBytes(); left > 0 {
+		t.Errorf("inbox not empty: %d bytes", left)
 	}
 
 	if problems, err := db.Verify(); err != nil || len(problems) > 0 {

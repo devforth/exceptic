@@ -38,19 +38,15 @@ func (database *Store) Write(envelopes []Envelope) ([][]store.SaveResult, error)
 		}
 	}
 
-	// A cleanup run holding ingest (HoldsIngest) holds the batch until its steps end.
-	database.cleanupHold.RLock()
-
-	defer database.cleanupHold.RUnlock()
-
-	// A compaction part running holds the batch until it ends.
-	database.ingestWrites.RLock()
+	// A compaction holds the batch until it ends (waitForWrites).
+	defer database.waitForWrites()()
 	// Storing is ingest too: a compaction waits until the backlog is stored.
 	database.lastAppend.Store(time.Now().UnixNano())
 
-	defer database.ingestWrites.RUnlock()
+	onDisk := database.onDisk(envelopes)
 
-	err := database.update(func(writer *batchWriter) error {
+	// Without a sync per batch: a crash loses the queue in memory anyway; one a second (syncDue).
+	err := database.updateSynced(database.syncDue(), func(writer *batchWriter) error {
 		for index, envelope := range envelopes {
 			// Of a project deleted while it was on its way: only its inbox entry goes.
 			if database.goneProjects[envelope.projectID()] {
@@ -81,7 +77,7 @@ func (database *Store) Write(envelopes []Envelope) ([][]store.SaveResult, error)
 				}
 			}
 
-			if envelope.Sequence != 0 {
+			if onDisk[index] {
 				if err := database.inbox.Delete(writer.batch, inboxRecord{InboxEntry: InboxEntry{Sequence: envelope.Sequence}}); err != nil {
 					return err
 				}
@@ -95,11 +91,20 @@ func (database *Store) Write(envelopes []Envelope) ([][]store.SaveResult, error)
 		return nil, err
 	}
 
-	for _, envelope := range envelopes {
-		if envelope.Sequence != 0 {
+	sequences := make([]uint64, 0, len(envelopes))
+
+	for index, envelope := range envelopes {
+		switch {
+		case envelope.Sequence == 0:
+		case onDisk[index]:
+			database.diskInbox.Add(-int64(envelope.InboxSize))
+		default:
+			sequences = append(sequences, envelope.Sequence)
 			database.addInbox(envelope.InboxProject, -int64(envelope.InboxSize))
 		}
 	}
+
+	database.stored(sequences)
 
 	return results, nil
 }

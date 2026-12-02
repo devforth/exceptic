@@ -28,9 +28,7 @@ var (
 // a half), the project itself always counted. Active: not paused, and
 // connected (FirstContact, which a DSN reset clears) or holding data.
 // The floor is config.MinInboxSharePercent of the inbox, and at least
-// MinInboxShare (one largest envelope, MaxBodyBytes), so a project of a small
-// share among many still queues enough, unless the whole inbox is smaller;
-// the floors may add up to more than the inbox, whose own limit still holds.
+// MinInboxShare; a project with nothing queued gets one envelope of any size in.
 func (pipeline *Pipeline) inboxShare(project config.Project) int64 {
 	active := pipeline.withData.Load()
 	own := shareWeight(project)

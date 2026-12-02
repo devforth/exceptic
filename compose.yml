@@ -4,7 +4,7 @@ services:
   exceptic:
     image: devforth/exceptic:latest # in production pin X.Y (docs/deployment.md)
     restart: unless-stopped
-    # Time to finish requests and write queued notifications before Docker kills it (default 10 s).
+    # Time to finish requests, store the queue held in memory and send queued notifications before Docker kills it (default 10 s).
     stop_grace_period: 30s
     ports:
       # Only on this machine, for its reverse proxy. A try over plain http from elsewhere: "8000:8000" with an http PUBLIC_URL.

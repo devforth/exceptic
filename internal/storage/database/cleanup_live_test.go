@@ -283,7 +283,7 @@ func TestFilesOverTheLimitCompactTheInboxUnderIngest(t *testing.T) {
 func storedEnvelopes(t *testing.T, database *Store) {
 	t.Helper()
 
-	entries, err := database.Pending(0, math.MaxInt, nil)
+	entries, err := database.Pending(0, math.MaxInt)
 
 	if err != nil {
 		t.Fatal(err)
@@ -296,7 +296,7 @@ func storedEnvelopes(t *testing.T, database *Store) {
 			t.Fatal(err)
 		}
 
-		database.addInbox(entry.ProjectID, -int64(entry.Size))
+		database.diskInbox.Add(-int64(entry.Size))
 	}
 
 	if err := database.db.Write(batch, false); err != nil {
