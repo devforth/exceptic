@@ -145,6 +145,8 @@ type Store interface {
 	// ProjectUsage reads the last received and oldest kept of the projects
 	// given (nil: every project, empty: none); the sizes always of all.
 	ProjectUsage(ctx context.Context, projects []int) (ProjectUsage, error)
+	// DroppedTotals are the stored totals of dropped data by project, as written (DroppedTotal.At reads them).
+	DroppedTotals(ctx context.Context) (map[int]DroppedTotal, error)
 	// CleanupHistory returns the latest runs of the cleanup by size, newest first.
 	CleanupHistory(ctx context.Context, limit int) ([]CleanupRun, error)
 	Ping(ctx context.Context) error

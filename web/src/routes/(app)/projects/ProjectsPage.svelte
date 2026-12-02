@@ -24,6 +24,9 @@
 	import {
 		deleteConfirmation,
 		deleteProject,
+		droppedAcross,
+		droppedLine,
+		droppedSince,
 		droppedSummary,
 		droppedTotals,
 		errorsKept,
@@ -66,6 +69,9 @@
 	const colors = $derived(session.current.project_colors ?? {});
 	const segments = $derived(storage ? usageSegments(storage, (name) => colors[name]) : []);
 	const droppedAll = $derived(storage ? droppedTotals(storage) : []);
+	const droppedAllLine = $derived(
+		droppedSince(droppedAcross(data.projects)) ?? droppedSummary(droppedAll)
+	);
 
 	// Paused: what the project's apps send is answered but not stored.
 	async function setActive(project: Project, active: boolean) {
@@ -243,18 +249,22 @@
 				<Hint text={help.settings.MAX_DATABASE_SIZE} />
 			</p>
 		</div>
-		{#if droppedAll.length}
+		{#if droppedAllLine}
 			<p class="text-xs">
-				<Button
-					variant="link"
-					popup="dialog"
-					onclick={() => {
-						droppedOf = { name: 'all projects', rows: droppedAll };
-						droppedOpen = true;
-					}}
-				>
-					{droppedSummary(droppedAll)} in all projects
-				</Button>
+				{#if droppedAll.length}
+					<Button
+						variant="link"
+						popup="dialog"
+						onclick={() => {
+							droppedOf = { name: 'all projects', rows: droppedAll };
+							droppedOpen = true;
+						}}
+					>
+						{droppedAllLine} in all projects
+					</Button>
+				{:else}
+					<span class="text-muted">{droppedAllLine} in all projects</span>
+				{/if}
 			</p>
 		{/if}
 	{/if}
@@ -269,7 +279,7 @@
 >
 	{#snippet cell(project: Project, column: ProjectColumn)}
 		{@const part = usage.get(project.id)}
-		{@const dropped = droppedSummary(part?.dropped)}
+		{@const dropped = droppedLine(project.dropped, part?.dropped)}
 		{#if column.key === 'project'}
 			<Badge
 				tone="project"
@@ -280,16 +290,20 @@
 			<div class="text-xs text-muted">#{project.id}</div>
 			{#if dropped}
 				<div class="text-xs">
-					<Button
-						variant="link"
-						popup="dialog"
-						onclick={() => {
-							droppedOf = { name: project.name, rows: part?.dropped ?? [] };
-							droppedOpen = true;
-						}}
-					>
-						{dropped}
-					</Button>
+					{#if part?.dropped?.length}
+						<Button
+							variant="link"
+							popup="dialog"
+							onclick={() => {
+								droppedOf = { name: project.name, rows: part?.dropped ?? [] };
+								droppedOpen = true;
+							}}
+						>
+							{dropped}
+						</Button>
+					{:else}
+						<span class="text-muted">{dropped}</span>
+					{/if}
 				</div>
 			{/if}
 		{:else if column.key === 'unresolved'}

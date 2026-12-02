@@ -24,11 +24,14 @@ func (app *App) Run(ctx context.Context, listener net.Listener) error {
 
 	defer app.closeNotifier()
 
-	jobs := lanes(db, app.notifier, settings.Retention.MaxDatabaseBytes, logger)
+	jobs := lanes(db, app.notifier, app.pipeline.Dropped(), settings.Retention.MaxDatabaseBytes, logger)
 
 	logger.Info("background jobs", append([]any{logging.Block}, background.Describe(jobs...)...)...)
 
 	defer background.Start(ctx, logger, jobs...)()
+
+	// After the pipeline, which may still drop what it holds.
+	defer app.saveDropped()
 
 	// It stores what it holds before it stops, after the HTTP server.
 	defer app.runPipeline()()
@@ -91,7 +94,19 @@ func (app *App) Start() (stop func()) {
 
 	return func() {
 		stopPipeline()
+		app.saveDropped()
 		app.closeNotifier()
+	}
+}
+
+// saveDropped adds the dropped data not saved yet to the stored totals.
+func (app *App) saveDropped() {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+
+	defer cancel()
+
+	if err := app.pipeline.Dropped().SaveTotals(ctx, app.options.Store.AddDropped); err != nil {
+		app.options.Logger.Warn("dropped totals not saved before shutdown", "err", err)
 	}
 }
 

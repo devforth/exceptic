@@ -72,7 +72,8 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 		Define(Endpoint{
 			Transports: AllTransports,
 			Name:       "list_projects",
-			Description: "List the monitored projects with their unresolved issue counts and DSNs (what a Sentry SDK is configured with to report to the project). " +
+			Description: "List the monitored projects with their unresolved issue counts, DSNs (what a Sentry SDK is configured with to report to the project) " +
+				fmt.Sprintf("and the logs and events the server did not store since the first of them (dropped; missing when none was dropped for %d days). ", int(store.DroppedQuiet.Hours()/24)) +
 				"Not needed before list_issues: issue rows name their project.",
 			ReadOnly: true,
 		}, handler.listProjects),

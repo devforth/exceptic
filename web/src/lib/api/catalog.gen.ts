@@ -1023,6 +1023,12 @@ export interface Endpoints {
 				log_levels: string[] | null;
 				paused?: boolean;
 				unresolved_issues: number;
+				dropped?: {
+					logs: number;
+					events: number;
+					since: IsoTime;
+					last: IsoTime;
+				} | null;
 			})[] | null;
 			next_cursor?: string;
 		};
@@ -1705,7 +1711,7 @@ export const help = {
 			'Color': 'The color of the project\'s badge in lists and emails.',
 			'DSN': 'The address the app\'s Sentry SDK sends to. Safe to put in browser code: it only allows sending to this project. Reset DSN on the Installation page gives a new one and stops the old one; the project shows as connected again once an app sends with the new one.',
 			'Disk share': 'The part of MAX_DATABASE_SIZE the project may take. When it reaches 90% of it, the project\'s own oldest data is deleted down to 70% of its share, so a flood in one project does not push out the others. 100% means no limit of its own.',
-			'Dropped': 'What was sent in the last 24 hours and not stored, by reason (below). Resets on restart.',
+			'Dropped': 'The logs and events sent and not stored since the first of them, kept across restarts until none is dropped for 7 days. Its link shows what was sent in the last 24 hours and not stored, by reason (below); that part resets on restart. A project that only had whole requests refused (too large, unreadable, not received whole) shows just that 24-hour part. Under the storage bar, the same for all projects you see together, since the earliest of them.',
 			'History kept': 'The oldest record of each kind still stored. When the database is full, the least useful data goes first (Retention).',
 			'Logs': 'Log levels to store; others are dropped. Errors of every level are always stored.',
 			'Paused': 'While paused, nothing the project\'s apps send is stored or notified.',

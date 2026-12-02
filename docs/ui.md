@@ -15,7 +15,7 @@ A project is one service (backend, frontend, worker) with its own DSN. Deleting 
 | Disk share | The part of MAX_DATABASE_SIZE the project may take. When it reaches 90% of it, the project's own oldest data is deleted down to 70% of its share, so a flood in one project does not push out the others. 100% means no limit of its own. |
 | Allowed domains | Sites whose browsers may send to the project, e.g. `https://app.example.com` or `https://*.example.com`. Empty: any site. Backend apps are not checked. |
 | History kept | The oldest record of each kind still stored. When the database is full, the least useful data goes first ([Retention](configuration.md#retention)). |
-| Dropped | What was sent in the last 24 hours and not stored, by reason (below). Resets on restart. |
+| Dropped | The logs and events sent and not stored since the first of them, kept across restarts until none is dropped for 7 days. Its link shows what was sent in the last 24 hours and not stored, by reason (below); that part resets on restart. A project that only had whole requests refused (too large, unreadable, not received whole) shows just that 24-hour part. Under the storage bar, the same for all projects you see together, since the earliest of them. |
 
 ## Dropped
 

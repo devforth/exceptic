@@ -1170,6 +1170,60 @@ func TestDropNotices(t *testing.T) {
 	}
 }
 
+// Dropped totals add up across saves and a reopen, start again after a quiet
+// week, skip an unknown project and go with a deleted one.
+func TestDroppedTotals(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	database := openOnDisk(t, dir)
+	start := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
+
+	for _, project := range []store.Project{{ID: 1, Name: "backend", PublicKey: "0123456789abcdef"}, {ID: 2, Name: "frontend", PublicKey: "abcdef0123456789"}} {
+		if err := database.AddProjects(ctx, time.Now(), project); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	add := func(db *Store, projectID int, logs, events int64, at time.Time) {
+		t.Helper()
+
+		if err := db.AddDropped(ctx, []store.DroppedTotal{{ProjectID: projectID, Logs: logs, Events: events, Since: at, Last: at}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	add(database, 1, 100, 0, start)
+	add(database, 2, 5, 5, start)
+	add(database, 3, 1, 1, start)
+
+	if err := database.DeleteProject(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = database.Close()
+	reopened := openOnDisk(t, dir)
+	later := start.Add(6 * 24 * time.Hour)
+	add(reopened, 1, 20, 3, later)
+
+	totals, err := reopened.DroppedTotals(ctx)
+	want := store.DroppedTotal{ProjectID: 1, Logs: 120, Events: 3, Since: start, Last: later}
+
+	if err != nil || len(totals) != 1 || totals[1] != want {
+		t.Fatalf("totals %+v, %v: want only %+v", totals, err, want)
+	}
+
+	if read := totals[1].At(later.Add(store.DroppedQuiet)); !read.Last.IsZero() {
+		t.Fatalf("a week after the last drop it reads %+v, want nothing", read)
+	}
+
+	restart := later.Add(store.DroppedQuiet + time.Hour)
+	add(reopened, 1, 0, 7, restart)
+
+	if totals, err := reopened.DroppedTotals(ctx); err != nil || totals[1] != (store.DroppedTotal{ProjectID: 1, Events: 7, Since: restart, Last: restart}) {
+		t.Fatalf("after a quiet week %+v, %v: want 7 events since %s", totals[1], err, restart)
+	}
+}
+
 // A batch that spans minutes caps each minute apart: what an issue stored
 // in one minute does not count against the next.
 func TestEventsPerIssueCapPerMinuteInABatch(t *testing.T) {

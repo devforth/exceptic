@@ -84,7 +84,7 @@ Each project may send up to `RATE_LIMIT_EVENTS_PER_MINUTE` errors and `RATE_LIMI
 
 An error repeating in a loop does not need the limit: its issue stores 10 events a minute and only counts the rest.
 
-The **Projects** page shows what each project sent in the last 24 hours that was not stored, and why.
+The **Projects** page shows what each project sent that was not stored, since the first of it and, for the last 24 hours, why ([Dropped](ui.md#projects)).
 
 ## Grouping
 

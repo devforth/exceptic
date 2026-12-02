@@ -223,6 +223,32 @@ func (service *Projects) UnresolvedCounts(ctx context.Context, access store.Acce
 	return counts, err
 }
 
+// DroppedTotals are what ingest dropped of the projects within access in
+// their current streaks, those not saved yet included; none for a project without one.
+func (service *Projects) DroppedTotals(ctx context.Context, access store.Access) (map[int]store.DroppedTotal, error) {
+	stored, err := service.store.DroppedTotals(ctx)
+
+	if err != nil {
+		return nil, err
+	}
+
+	if service.dropped != nil {
+		for projectID, unsaved := range service.dropped.Unsaved() {
+			total := stored[projectID]
+			total.ProjectID = projectID
+			stored[projectID] = total.Plus(unsaved)
+		}
+	}
+
+	now := time.Now()
+
+	maps.DeleteFunc(stored, func(projectID int, total store.DroppedTotal) bool {
+		return !access.Sees(projectID) || total.At(now).Last.IsZero()
+	})
+
+	return stored, nil
+}
+
 // Storage is how much the database holds and how the cleanup keeps it under the limit.
 type Storage struct {
 	// UsedBytes is the data the database holds, as the cleanup measures it

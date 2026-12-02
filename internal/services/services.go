@@ -24,10 +24,11 @@ type Dependencies struct {
 	Dropped  DropCounter      // what ingest dropped; nil counts nothing
 }
 
-// DropCounter tells what ingest dropped of a project in the last 24 hours
-// (ingest.DropCounter, in memory).
+// DropCounter tells what ingest dropped of a project in the last 24 hours,
+// and the totals not saved yet (ingest.DropCounter, in memory).
 type DropCounter interface {
 	Dropped(projectID int) []store.Dropped
+	Unsaved() map[int]store.DroppedTotal
 }
 
 // All are the services the request catalog (package api) and the login

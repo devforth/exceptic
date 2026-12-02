@@ -1,5 +1,10 @@
 package store
 
+import (
+	"math"
+	"time"
+)
+
 // Dropped is what ingest did not store of a project, or its SDK reported
 // not sending, in the last 24 hours, by reason and kind; counted in memory
 // (a restart starts again from zero), never stored.
@@ -37,4 +42,46 @@ var DropReasons = map[string]string{
 	DropFull:         "database full, the cleanup catching up",
 	DropQueueFull:    "queue full, storing behind",
 	DropCompacting:   "database compacting",
+}
+
+// DroppedTotal is the logs and events ingest dropped of a project since its
+// streak began, stored; a streak ends after DroppedQuiet without a drop.
+type DroppedTotal struct {
+	ProjectID int       `json:"project_id"`
+	Logs      int64     `json:"logs"`
+	Events    int64     `json:"events"`
+	Since     time.Time `json:"since"`
+	Last      time.Time `json:"last"`
+}
+
+// DroppedQuiet ends a streak of DroppedTotal.
+const DroppedQuiet = 7 * 24 * time.Hour
+
+// At is the total as it reads at now: none once its streak ended.
+func (total DroppedTotal) At(now time.Time) DroppedTotal {
+	if total.Last.IsZero() || now.Sub(total.Last) >= DroppedQuiet {
+		return DroppedTotal{ProjectID: total.ProjectID}
+	}
+
+	return total
+}
+
+// Plus adds newer drops; when they come after the streak ended, they start a new one.
+func (total DroppedTotal) Plus(newer DroppedTotal) DroppedTotal {
+	if newer.Last.IsZero() {
+		return total
+	}
+
+	if total.At(newer.Since).Last.IsZero() {
+		return newer
+	}
+
+	total.Logs = min(total.Logs, math.MaxInt64-newer.Logs) + newer.Logs
+	total.Events = min(total.Events, math.MaxInt64-newer.Events) + newer.Events
+
+	if newer.Last.After(total.Last) {
+		total.Last = newer.Last
+	}
+
+	return total
 }

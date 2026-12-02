@@ -1,6 +1,8 @@
 package ingest
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -194,5 +196,48 @@ func TestDroppedNotifiesOncePerDay(t *testing.T) {
 	case extra := <-notices:
 		t.Errorf("one more notice: %s", extra)
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// The logs and events dropped wait in memory until saved, all projects at
+// once; what a failed save took is kept and added to what came meanwhile.
+func TestDroppedTotalsSaved(t *testing.T) {
+	counter := newDropCounter(slog.New(slog.DiscardHandler))
+	backend, frontend := config.Project{ID: 1, Name: "backend"}, config.Project{ID: 2, Name: "frontend"}
+	start := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
+	later := start.Add(time.Minute)
+
+	counter.add(backend, dropRateLimit, dropLogs, 10, start)
+	counter.add(backend, dropFull, dropEvents, 2, start)
+	counter.add(frontend, dropInvalid, dropEnvelopes, 1, start)
+
+	failed := errors.New("disk full")
+
+	if err := counter.SaveTotals(context.Background(), func(context.Context, []store.DroppedTotal) error { return failed }); !errors.Is(err, failed) {
+		t.Fatalf("save gave %v", err)
+	}
+
+	counter.add(backend, dropSDKOverflow, dropLogs, 5, later)
+
+	var saved []store.DroppedTotal
+
+	save := func(_ context.Context, totals []store.DroppedTotal) error {
+		saved = append(saved, totals...)
+
+		return nil
+	}
+
+	if err := counter.SaveTotals(context.Background(), save); err != nil {
+		t.Fatal(err)
+	}
+
+	want := []store.DroppedTotal{{ProjectID: 1, Logs: 15, Events: 2, Since: start, Last: later}}
+
+	if fmt.Sprint(saved) != fmt.Sprint(want) {
+		t.Fatalf("saved %+v, want %+v", saved, want)
+	}
+
+	if unsaved := counter.Unsaved(); len(unsaved) != 0 {
+		t.Fatalf("left unsaved %+v", unsaved)
 	}
 }

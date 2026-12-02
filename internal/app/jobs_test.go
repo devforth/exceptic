@@ -19,8 +19,12 @@ func TestJobsStartApart(t *testing.T) {
 
 	starts := map[time.Duration]string{}
 
-	for _, lane := range lanes(storetest.Open(t), notifier, 0, logger) {
+	for _, lane := range lanes(storetest.Open(t), notifier, nil, 0, logger) {
 		for _, job := range lane.Jobs {
+			if job.Name == droppedTotalsJob {
+				continue
+			}
+
 			for at := job.First; at < 24*time.Hour; at += job.Every {
 				minute := at.Truncate(time.Minute)
 

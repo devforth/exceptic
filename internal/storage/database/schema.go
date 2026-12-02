@@ -41,6 +41,7 @@ type collections struct {
 	purges       *kv.Collection[projectPurge]
 	contacts     *kv.Collection[projectContact]
 	dropNotices  *kv.Collection[dropNotice]
+	dropped      *kv.Collection[store.DroppedTotal]
 	goneIssues   *kv.Collection[goneIssue]
 	destinations *kv.Collection[destinationRecord]
 	connections  *kv.Collection[connectionRecord]
@@ -295,6 +296,11 @@ func defineCollections(schema *kv.Schema) collections {
 		dropNotices: kv.Define(schema, kv.Definition[dropNotice]{
 			Name: "drop_notice",
 			Key:  func(notice dropNotice) kv.Key { return projectKey(notice.ProjectID) },
+		}),
+		// dropped/<id>: what ingest dropped of a project in its current streak.
+		dropped: kv.Define(schema, kv.Definition[store.DroppedTotal]{
+			Name: "dropped",
+			Key:  func(total store.DroppedTotal) kv.Key { return projectKey(total.ProjectID) },
 		}),
 		// gone_issue/<id>: an issue deleted since the cleanup's orphan step last ran (orphans.go).
 		goneIssues: kv.Define(schema, kv.Definition[goneIssue]{

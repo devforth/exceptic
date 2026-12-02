@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"cmp"
+	"context"
 	"log/slog"
 	"maps"
 	"math"
@@ -53,11 +54,13 @@ const dropHours = 24
 // DropCounter counts per project what ingest refused or the project's SDK
 // reported not sending, in hourly buckets of the last day, in memory only;
 // a project takes a fixed few KB. The first drop of a project in an hour is
-// logged as a warning, the rest only counted.
+// logged as a warning, the rest only counted. The logs and events dropped
+// also go to the stored totals (store.DroppedTotal) by SaveTotals.
 type DropCounter struct {
 	logger   *slog.Logger
 	mutex    sync.Mutex
 	projects map[int]*projectDrops
+	unsaved  map[int]store.DroppedTotal
 
 	// noticed is when each project's drops were last notified, notice tells
 	// the first drop of a project in dropHours (OnFirstDrop).
@@ -76,7 +79,7 @@ type dropHour struct {
 }
 
 func newDropCounter(logger *slog.Logger) *DropCounter {
-	return &DropCounter{logger: logger, projects: map[int]*projectDrops{}, noticed: map[int]time.Time{}}
+	return &DropCounter{logger: logger, projects: map[int]*projectDrops{}, unsaved: map[int]store.DroppedTotal{}, noticed: map[int]time.Time{}}
 }
 
 // OnFirstDrop calls notice, in its own goroutine, at the first drop of a
@@ -117,6 +120,19 @@ func (counter *DropCounter) add(project config.Project, reason dropReason, kind 
 
 	total := &bucket.counts[reason][kind]
 	*total = min(*total, math.MaxInt64-count) + count
+
+	if kind != dropEnvelopes {
+		more := store.DroppedTotal{ProjectID: project.ID, Since: now.UTC(), Last: now.UTC()}
+
+		if kind == dropLogs {
+			more.Logs = count
+		} else {
+			more.Events = count
+		}
+
+		counter.unsaved[project.ID] = counter.unsaved[project.ID].Plus(more)
+	}
+
 	warn := !drops.warned.Equal(hour)
 	drops.warned = hour
 	first := counter.notice != nil && !now.Before(counter.noticed[project.ID].Add(dropHours*time.Hour))
@@ -192,6 +208,41 @@ func (counter *DropCounter) counts(projectID int, now time.Time) []store.Dropped
 	slices.SortStableFunc(dropped, func(first, second store.Dropped) int { return cmp.Compare(second.Count, first.Count) })
 
 	return dropped
+}
+
+// Unsaved is what was dropped of each project and not saved yet.
+func (counter *DropCounter) Unsaved() map[int]store.DroppedTotal {
+	counter.mutex.Lock()
+	defer counter.mutex.Unlock()
+
+	return maps.Clone(counter.unsaved)
+}
+
+// SaveTotals adds what was not saved yet to the stored totals by save, all
+// projects at once; what save fails to store is kept for the next call.
+func (counter *DropCounter) SaveTotals(ctx context.Context, save func(context.Context, []store.DroppedTotal) error) error {
+	counter.mutex.Lock()
+	taken := counter.unsaved
+	counter.unsaved = map[int]store.DroppedTotal{}
+	counter.mutex.Unlock()
+
+	if len(taken) == 0 {
+		return nil
+	}
+
+	err := save(ctx, slices.Collect(maps.Values(taken)))
+
+	if err != nil {
+		counter.mutex.Lock()
+
+		for projectID, total := range taken {
+			counter.unsaved[projectID] = total.Plus(counter.unsaved[projectID])
+		}
+
+		counter.mutex.Unlock()
+	}
+
+	return err
 }
 
 // addItems counts the events and logs of an envelope dropped whole.
