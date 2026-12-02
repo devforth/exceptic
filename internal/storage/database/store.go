@@ -22,6 +22,10 @@ type Store struct {
 	schema  *kv.Schema
 	collections
 	formatKey kv.Key
+	// olderKey holds how far older_event is filled (fillOlderEvents); olderReady once it is.
+	olderKey      kv.Key
+	olderReady    atomic.Bool
+	issueStaleKey kv.Key
 
 	inboxBytes atomic.Int64
 	// inboxProjects is inboxBytes per project (InboxBytesOf).
@@ -150,7 +154,7 @@ const storeFormat = "2"
 func open(engine kv.Engine) (*Store, error) {
 	schema := kv.NewSchema()
 	formatKey := schema.Reserve(formatName)
-	database := &Store{schema: schema, collections: defineCollections(schema), formatKey: formatKey, now: time.Now, messageStart: map[string]uint64{},
+	database := &Store{schema: schema, collections: defineCollections(schema), formatKey: formatKey, olderKey: schema.Reserve("older_events"), issueStaleKey: schema.Reserve(issueStaleName), now: time.Now, messageStart: map[string]uint64{},
 		goneProjects: map[int]bool{}, contacted: map[int]time.Time{}, inboxProjects: map[int]int64{}, cleanupWake: make(chan struct{}, 1),
 		compactionWake: make(chan struct{}, 1), AppendWait: config.CompactionWait, AppendWaitBytes: config.CompactionWaitBytes,
 		AppendWaiters: config.CompactionWaiters, waitingBy: map[int]int64{}}
@@ -169,7 +173,7 @@ func open(engine kv.Engine) (*Store, error) {
 	}
 
 	if err == nil {
-		err = errors.Join(database.loadInboxSize(), database.loadMarks(), database.loadPurges(), database.loadContacts())
+		err = errors.Join(database.loadInboxSize(), database.loadMarks(), database.loadPurges(), database.loadContacts(), database.loadOlder(), database.loadIssueStale())
 	}
 
 	if err != nil {

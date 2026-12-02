@@ -18,14 +18,16 @@ import (
 // The records and collections of the store: the one place where keys are declared.
 
 type collections struct {
-	inbox     *kv.Collection[inboxRecord]
-	issues    *kv.Collection[issueRecord]
-	status    *kv.Collection[statusRecord]
-	events    *kv.Collection[eventRecord]
-	logs      *kv.Collection[logRecord]
-	timeMarks *kv.Collection[timeMark]
-	thin      *kv.Collection[thinProgress]
-	cleanups  *kv.Collection[CleanupRun]
+	inbox  *kv.Collection[inboxRecord]
+	issues *kv.Collection[issueRecord]
+	status *kv.Collection[statusRecord]
+	events *kv.Collection[eventRecord]
+	// olderEvents are the events the steps keeping each issue's newest may delete.
+	olderEvents *kv.Collection[olderEvent]
+	logs        *kv.Collection[logRecord]
+	timeMarks   *kv.Collection[timeMark]
+	thin        *kv.Collection[thinProgress]
+	cleanups    *kv.Collection[CleanupRun]
 
 	users        *kv.Collection[userRecord]
 	sessions     *kv.Collection[sessionRecord]
@@ -98,8 +100,10 @@ func defineCollections(schema *kv.Schema) collections {
 				{Name: "several", Key: func(issue issueRecord) kv.Key { return kv.KIf(issue.Stored > 1, kv.Text(issue.ID)) }},
 			},
 			Backfills: []kv.Backfill{{Name: "trim", Indexes: []string{"trim"}}, {Name: "several", Indexes: []string{"several"}}},
-			Counter:   func(issueRecord) kv.Key { return sizeCounter(kindIssue, 0, 0) },
-			Group:     func(issue issueRecord) kv.Key { return projectCounter(issue.ProjectID) },
+			// Rewritten with every event: only a deleted issue counts as stale.
+			StaleDeletesOnly: true,
+			Counter:          func(issueRecord) kv.Key { return sizeCounter(kindIssue, 0, 0) },
+			Group:            func(issue issueRecord) kv.Key { return projectCounter(issue.ProjectID) },
 			Tally: func(issue issueRecord) []kv.Key {
 				return []kv.Key{issueTally(issue.ProjectID, issue.Status, issue.Level)}
 			},
@@ -145,6 +149,20 @@ func defineCollections(schema *kv.Schema) collections {
 				return sizeCounter(kindEvent, levelRank(event.Level), dayOf(event.ReceivedAt))
 			},
 			Group: func(event eventRecord) kv.Key { return projectCounter(event.ProjectID) },
+		}),
+		// older_event/<level>/<seq>: an event that is not its issue's newest
+		// stored one, the only ones deleteOldestEvents deletes (olderevents.go).
+		olderEvents: kv.Define(schema, kv.Definition[olderEvent]{
+			Name: "older_event",
+			Key:  func(older olderEvent) kv.Key { return kv.K(kv.U8(older.Rank), kv.U64(older.Sequence)) },
+			Indexes: []kv.Index[olderEvent]{
+				{Name: "project", Key: func(older olderEvent) kv.Key {
+					return kv.K(kv.U32(uint32(older.ProjectID)), kv.U8(older.Rank), kv.U64(older.Sequence))
+				}},
+			},
+			// Counted with the events it marks, so deleting one frees both at once.
+			Counter: func(older olderEvent) kv.Key { return sizeCounter(kindEvent, older.Rank, older.Day) },
+			Group:   func(older olderEvent) kv.Key { return projectCounter(older.ProjectID) },
 		}),
 		// log/<level>/<seq>: logs by level, then arrival.
 		logs: kv.Define(schema, kv.Definition[logRecord]{

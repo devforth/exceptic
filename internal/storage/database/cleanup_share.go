@@ -122,7 +122,7 @@ func (database *Store) diskUsage() (diskUsage, error) {
 	}
 
 	// The other records are the key ranges between the inbox and the counted collections.
-	collections := [][2][]byte{keyRange(database.events), keyRange(database.inbox), keyRange(database.issues), keyRange(database.logs)}
+	collections := [][2][]byte{keyRange(database.events), keyRange(database.inbox), keyRange(database.issues), keyRange(database.logs), keyRange(database.olderEvents)}
 	slices.SortFunc(collections, func(first, second [2][]byte) int { return bytes.Compare(first[0], second[0]) })
 
 	from := []byte{}
@@ -221,13 +221,10 @@ func (database *Store) HeldEstimate() int64 {
 	return usage.onDisk(database.logicalSize()) + usage.other
 }
 
-// staleBytes is what deletes and rewrites (the cleanup's, a project's
-// purge, deleted issues, thinned events, repeated log messages) left in the
-// logs and events, in bytes counted. Issues are left out: rewritten with
-// every event, theirs is mostly freed by goleveldb's own compactions of
-// their few files, which do not lower it.
+// staleBytes is what deletes and rewrites left in the logs, events and their
+// older marks, and what deleted issues left (their rewrites are not counted).
 func (database *Store) staleBytes() int64 {
-	return database.logs.Stale(database.db) + database.events.Stale(database.db)
+	return database.logs.Stale(database.db) + database.events.Stale(database.db) + database.olderEvents.Stale(database.db) + database.issues.Stale(database.db)
 }
 
 // compactStale compacts the logs and events once their stale records take

@@ -95,7 +95,16 @@ func (database *Store) Lane(maxBytes int64, logger *slog.Logger) background.Lane
 		{Name: "project purge", AtStart: true, First: config.ProjectPurgeAt, Every: config.ProjectPurgeInterval, Timeout: config.ProjectPurgeTimeout,
 			Note: "the data of deleted projects", Run: database.PurgeProjects},
 		{Name: "project sizes", AtStart: true, First: config.BackfillAt, Every: config.CleanupInterval, Timeout: config.BackfillTimeout,
-			Note: "counts data stored before them, once", Run: database.Backfill},
+			Note: "counts data stored before them, once", Run: func(ctx context.Context) error {
+				filled := database.olderReady.Load()
+				err := database.Backfill(ctx)
+
+				if !filled && database.olderReady.Load() {
+					logger.Info("older events marked: the event steps of the cleanup walk them now")
+				}
+
+				return err
+			}},
 		{Name: "orphan sweep", First: config.OrphanSweepAt, Every: config.OrphanSweepInterval, Timeout: config.OrphanSweepTimeout,
 			Note: "what deleted issues left, which only a bug leaves", Run: func(ctx context.Context) error { return database.SweepOrphans(ctx, logger) }},
 	}}
@@ -512,6 +521,19 @@ func (database *Store) CleanupHistory(_ context.Context, limit int) ([]CleanupRu
 	slices.Reverse(runs)
 
 	return runs[:min(limit, len(runs))], err
+}
+
+// kindSize is the bytes counted of the logs, events or issues (kindLog, kindEvent, kindIssue).
+func (database *Store) kindSize(kind byte) int64 {
+	var total int64
+
+	for counter, size := range database.db.Counters() {
+		if counter != "" && counter[0] == kind {
+			total += size
+		}
+	}
+
+	return total
 }
 
 func (database *Store) logicalSize() int64 {
@@ -1197,6 +1219,10 @@ func (scope cleanupScope) deleteOldestEvents(cutoff time.Time, ranks []byte) cle
 	database := scope.database
 
 	return func(writer *batchWriter, cursor *cleanupCursor) (bool, error) {
+		if database.olderReady.Load() {
+			return scope.deleteOlderEvents(writer, cursor, cutoff, ranks)
+		}
+
 		from := cursor.number(0)
 		several := func(key kv.Key) bool { return writer.storesSeveral(kv.Decode(key, 0).Text()) }
 		queries := make([]kv.Query[eventRecord], 0, len(ranks))
@@ -1262,6 +1288,75 @@ func (scope cleanupScope) deleteOldestEvents(cutoff time.Time, ranks []byte) cle
 
 		return !full, err
 	}
+}
+
+// deleteOlderEvents is deleteOldestEvents through older_event, which holds
+// only the events an issue has newer ones of: no event is passed over.
+func (scope cleanupScope) deleteOlderEvents(writer *batchWriter, cursor *cleanupCursor, cutoff time.Time, ranks []byte) (bool, error) {
+	database := scope.database
+	from := cursor.number(0)
+	queries := make([]kv.Query[olderEvent], 0, len(ranks))
+
+	for _, rank := range ranks {
+		queries = append(queries, scope.older(rank).From(kv.U64(from)))
+	}
+
+	var (
+		stopAt  uint64
+		full    bool
+		readErr error
+	)
+
+	if !cutoff.IsZero() {
+		stopAt = database.sequenceFrom(cutoff)
+	}
+
+	err := oldestFirst(database.db, queries, func(entry kv.Entry[olderEvent]) bool {
+		older := entry.Record
+
+		if stopAt > 0 && older.Sequence >= stopAt {
+			return false
+		}
+
+		if full = cursor.full(); full {
+			return false
+		}
+
+		event, err := database.events.Primary(kv.Text(older.IssueID), kv.U64(older.Sequence)).Head().First(writer.batch)
+
+		switch {
+		case errors.Is(err, kv.ErrNotFound):
+			readErr = fmt.Errorf("older event %d of issue %s is not stored", older.Sequence, older.IssueID)
+
+			return false
+		case err != nil:
+			readErr = err
+
+			return false
+		case !cutoff.IsZero() && !event.Record.ReceivedAt.Before(cutoff):
+			return false
+		}
+
+		from = older.Sequence + 1
+		cursor.records++
+
+		writer.deleteEvent(event)
+
+		return true
+	})
+
+	cursor.position = kv.K(kv.U64(from))
+
+	return !full, errors.Join(err, readErr)
+}
+
+// older walks older_event of a level, of the scope's project or all.
+func (scope cleanupScope) older(rank byte) kv.Query[olderEvent] {
+	if scope.all() {
+		return scope.database.olderEvents.Primary(kv.U8(rank))
+	}
+
+	return scope.database.olderEvents.By("project", kv.U32(uint32(scope.project)), kv.U8(rank))
 }
 
 // newestEvent is the sequence of an issue's newest stored event, 0 without one.

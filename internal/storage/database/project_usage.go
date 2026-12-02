@@ -18,7 +18,7 @@ const backfillChunk = 2000
 // up to date in steps, until done or ctx ends; the next pass goes on where
 // it stopped. Once done it does nothing.
 func (database *Store) Backfill(ctx context.Context) error {
-	for _, step := range []func(*kv.DB, int) (bool, error){database.issues.BackfillStep} {
+	for _, step := range []func(*kv.DB, int) (bool, error){database.issues.BackfillStep, database.fillOlderEvents} {
 		for done := false; !done; {
 			if err := ctx.Err(); err != nil {
 				return err

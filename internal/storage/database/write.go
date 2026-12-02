@@ -45,6 +45,8 @@ func (database *Store) Write(envelopes []Envelope) ([][]store.SaveResult, error)
 
 	// A compaction part running holds the batch until it ends.
 	database.ingestWrites.RLock()
+	// Storing is ingest too: a compaction waits until the backlog is stored.
+	database.lastAppend.Store(time.Now().UnixNano())
 
 	defer database.ingestWrites.RUnlock()
 
@@ -389,6 +391,7 @@ type batchWriter struct {
 	issues   map[string]*issueRecord // changed by this batch
 	stored   map[string]*issueRecord // their versions as stored, for Write
 	deleted  map[string]*issueRecord
+	newest   map[string]olderEvent   // each issue's newest event stored by this batch
 	created  map[string]*issueRecord // new, by fingerprint key
 	messages map[string]*messageGroup
 	// removed are events this batch deletes; reads still see them until it is written.
@@ -453,7 +456,7 @@ func (database *Store) updateSynced(sync bool, change func(writer *batchWriter) 
 		database: database, issues: map[string]*issueRecord{}, stored: map[string]*issueRecord{}, deleted: map[string]*issueRecord{},
 		created:  map[string]*issueRecord{},
 		messages: map[string]*messageGroup{}, removed: map[string]bool{},
-		messageStart: map[string]uint64{}, capped: map[string]int{},
+		messageStart: map[string]uint64{}, capped: map[string]int{}, newest: map[string]olderEvent{},
 	}
 
 	err := database.db.Update(sync, func(batch *kv.Batch) error {
@@ -825,6 +828,12 @@ func (writer *batchWriter) event(event store.NewEvent, limit int) (store.SaveRes
 		return result, nil
 	}
 
+	if issue.Stored > 0 {
+		if err := writer.markOlder(issue.ID); err != nil {
+			return result, err
+		}
+	}
+
 	issue.addEvent(received)
 
 	sequence, err := writer.database.db.Next()
@@ -846,6 +855,8 @@ func (writer *batchWriter) event(event store.NewEvent, limit int) (store.SaveRes
 		return result, err
 	}
 
+	writer.newest[issue.ID] = olderOf(record.eventMeta)
+
 	return result, nil
 }
 
@@ -857,6 +868,11 @@ func (writer *batchWriter) deleteEvent(entry kv.Entry[eventRecord]) {
 
 	writer.removed[string(entry.Key)] = true
 	writer.database.events.DeleteEntry(writer.batch, entry)
+
+	if err := writer.unmarkOlder(entry.Record.eventMeta); err != nil {
+		writer.failed = errors.Join(writer.failed, err)
+	}
+
 	writer.count(entry.Record.ProjectID).Events++
 
 	if issue, ok := writer.issue(entry.Record.IssueID); ok {

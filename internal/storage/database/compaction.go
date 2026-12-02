@@ -43,7 +43,7 @@ type compactable interface {
 }
 
 func (database *Store) compactables() []compactable {
-	return []compactable{database.inbox, database.issues, database.status, database.events, database.logs}
+	return []compactable{database.inbox, database.issues, database.status, database.events, database.olderEvents, database.logs}
 }
 
 // compact compacts collections in parts, then takes off what they held of
@@ -65,18 +65,31 @@ func (database *Store) compact(forced bool, collections ...compactable) (bool, e
 
 	parts, err := database.compactParts(collections, database.db.Peek(), nil)
 
-	for _, part := range parts {
-		switch {
-		case err != nil:
-			return false, err
-		case !forced && !database.quiet():
-			return false, nil
-		// A backup's snapshot keeps the deleted records: nothing is freed to take off.
-		case database.backupSince(backups):
+	if err != nil {
+		return false, err
+	}
+
+	if len(parts) > 0 {
+		if !forced && !database.quiet() {
 			return false, nil
 		}
 
-		err = database.compactRange(part)
+		release := database.holdForCompaction()
+
+		for _, part := range parts {
+			// A backup's snapshot keeps the deleted records: nothing is freed to take off.
+			if database.backupSince(backups) {
+				release()
+
+				return false, nil
+			}
+
+			if err = database.compactRange(part); err != nil {
+				break
+			}
+		}
+
+		release()
 	}
 
 	if err == nil && database.backupSince(backups) {
@@ -92,13 +105,17 @@ func (database *Store) compact(forced bool, collections ...compactable) (bool, e
 	return err == nil, err
 }
 
-// compactRange compacts a part with ingest's writes held (CompactionHoldsIngest):
-// under writes goleveldb repeats a range compaction for minutes.
-func (database *Store) compactRange(part compactRange) error {
-	if database.CompactionHoldsIngest {
-		defer database.holdIngest()()
+// holdForCompaction holds ingest's writes through all parts of a compaction
+// (CompactionHoldsIngest): what came between parts would rewrite all of level 1.
+func (database *Store) holdForCompaction() (release func()) {
+	if !database.CompactionHoldsIngest {
+		return func() {}
 	}
 
+	return database.holdIngest()
+}
+
+func (database *Store) compactRange(part compactRange) error {
 	if database.whileCompacting != nil {
 		database.whileCompacting()
 	}
@@ -166,7 +183,7 @@ func (database *Store) compactParts(collections []compactable, below uint64, fro
 // are left there), compacted whole. The inbox, without a lead, is one part.
 func (database *Store) arrivalParts(prefix, end []byte, lead int, below uint64) ([]compactRange, error) {
 	if lead == 0 {
-		return []compactRange{{prefix, append(bytes.Clone(prefix), kv.K(kv.U64(below))...)}}, nil
+		return database.processedPart(prefix, append(bytes.Clone(prefix), kv.K(kv.U64(below))...))
 	}
 
 	var parts []compactRange
@@ -206,6 +223,22 @@ func (database *Store) arrivalParts(prefix, end []byte, lead int, below uint64) 
 	return parts, gap(lower, end)
 }
 
+// processedPart is the inbox up to its first entry not stored yet: the
+// entries waiting would be rewritten for nothing, as storing deletes them.
+func (database *Store) processedPart(prefix, upper []byte) ([]compactRange, error) {
+	iterator := database.db.Iterate(prefix, upper)
+
+	if iterator.First() {
+		upper = bytes.Clone(iterator.Key())
+	}
+
+	if err := iterator.Close(); err != nil || bytes.Equal(upper, prefix) {
+		return nil, err
+	}
+
+	return []compactRange{{prefix, upper}}, nil
+}
+
 // spreadParts cover the keys from prefix to end, cut after the first byte
 // of a key once a part takes compactPart bytes of the files.
 func (database *Store) spreadParts(prefix, end []byte) ([]compactRange, error) {
@@ -239,6 +272,35 @@ func (database *Store) spreadParts(prefix, end []byte) ([]compactRange, error) {
 	return parts, iterator.Close()
 }
 
+// staleShare is the logs and events whose deleted records are over
+// config.StalePercent of their bytes: compacting less rewrites far more than it frees.
+func (database *Store) staleShare() []compactable {
+	var stale []compactable
+
+	for _, collection := range []struct {
+		data compactable
+		kind byte
+		size int64
+	}{{database.logs, kindLog, database.logs.Stale(database.db)}, {database.events, kindEvent, database.events.Stale(database.db)}} {
+		if collection.size > 0 && collection.size*100 > config.StalePercent*database.kindSize(collection.kind) {
+			stale = append(stale, collection.data)
+		}
+	}
+
+	return database.withOlder(stale)
+}
+
+// withOlder adds older_event to a compaction of the events: their marks go with them.
+func (database *Store) withOlder(collections []compactable) []compactable {
+	for _, collection := range collections {
+		if collection == compactable(database.events) && database.olderEvents.Stale(database.db) > 0 {
+			return append(collections, database.olderEvents)
+		}
+	}
+
+	return collections
+}
+
 // staleData is the logs and events, of those that hold deleted or replaced records.
 func (database *Store) staleData() []compactable {
 	var stale []compactable
@@ -251,7 +313,11 @@ func (database *Store) staleData() []compactable {
 		stale = append(stale, database.events)
 	}
 
-	return stale
+	if database.issues.Stale(database.db) > 0 {
+		stale = append(stale, database.issues)
+	}
+
+	return database.withOlder(stale)
 }
 
 // compactAfter is what the compaction after a run compacts: over all
@@ -270,7 +336,7 @@ func (scope cleanupScope) compactAfter(run CleanupRun) []compactable {
 		return database.staleData()
 	}
 
-	collections := database.staleData()
+	collections := database.staleShare()
 
 	if issuesDeleted(run) {
 		collections = append(collections, database.issues, database.status)
@@ -361,7 +427,8 @@ func (database *Store) compactAfterRun(ctx context.Context, run CleanupRun, logg
 
 	progress := previous.Progress
 
-	if progress == nil {
+	// Not started yet: its marks and bounds are taken now, not when the run ended.
+	if progress == nil || progress.Reached == nil {
 		var err error
 
 		if progress, err = database.startCompaction(scope, run); err != nil || progress == nil {
@@ -429,11 +496,8 @@ func (database *Store) startCompaction(scope cleanupScope, run CleanupRun) (*sto
 	return progress, nil
 }
 
-// compactParted compacts the parts of the run's compaction left, saving the
-// progress after each, and says whether it finished. Each part waits for
-// ingest to be quiet (it refuses ingest while it runs, compactRange); between
-// them it stops at ctx's end or a backup, or yields to a job of the lane that
-// is due (background.ErrYielded).
+// compactParted compacts the parts left, saving the progress after each, and
+// says whether it finished; it stops between parts at ctx, a backup or a due job.
 func (database *Store) compactParted(ctx context.Context, run *CleanupRun) (bool, error) {
 	progress := run.Compaction.Progress
 	started := time.Now()
@@ -454,15 +518,17 @@ func (database *Store) compactParted(ctx context.Context, run *CleanupRun) (bool
 
 	parts, err := database.compactParts(collections, progress.Below, progress.Reached)
 
-	for index, part := range parts {
-		if err != nil {
-			return false, err
-		}
+	// It holds ingest through its parts, so it starts only when ingest is quiet.
+	if err != nil || len(parts) > 0 && !database.quiet() {
+		return false, err
+	}
 
+	release := database.holdForCompaction()
+
+	defer release()
+
+	for index, part := range parts {
 		switch {
-		// Each part refuses ingest while it runs, so it waits for ingest to be quiet.
-		case !database.quiet():
-			return false, nil
 		case index == 0:
 		case ctx.Err() != nil || database.backups.Load() > 0:
 			return false, nil

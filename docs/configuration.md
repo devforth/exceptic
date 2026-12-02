@@ -43,7 +43,7 @@ Projects are added on the Projects page (or by a coding agent with `create_proje
 
 What the server accepted waits in a queue until it is stored, up to 30% of `MAX_DATABASE_SIZE`. Once the queue is 50% full, each active project (connected or holding data, not paused) may fill only its part of it: the queue split by disk share and multiplied by 1.5: 2 projects at 100% may take 75% each, 4 take 37.5%, a project at 50% half as much as one at 100%. Every active project keeps at least 5% of the queue, and at least 20 MB. A project over its part is told to wait a few seconds (429) while the others are still accepted.
 
-While a part of a compaction runs (seconds), the database takes nothing new: a request waits for it, at most 10 s, while at most 200 requests wait holding at most 32 MB, one project at most half of it unless it is the only one waiting; beyond that it is told to wait a few seconds (429).
+While a compaction runs (it starts only once nothing came and everything is stored for a few seconds), the database takes nothing new: a request waits for it, at most 10 s, while at most 200 requests wait holding at most 32 MB, one project at most half of it unless it is the only one waiting; beyond that it is told to wait a few seconds (429).
 
 ### Size limits
 
@@ -78,7 +78,7 @@ Nothing is deleted by age. Data stays until the database nears its size limit.
 |---|---|---|
 | `MAX_DATABASE_SIZE` | `2GB` | When the data reaches 90% of it, the least useful data is deleted until it is at 70%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Give the disk 1.4 times this: the most it can take, under a flood the data at the limit, new data waiting in the queue and deleted data not yet compacted. At least `500MB`; `0` turns the limit off. |
 | `CLEANUP_HOLDS_INGEST` | | An experiment: `1` makes the cleanup's steps hold new data back while they delete; it waits in the queue and is stored after them. |
-| `COMPACTION_HOLDS_INGEST` | `1` | `0` lets new data in while each part of a compaction runs; under a steady flow the compaction then goes on for as long as data comes, and the cleanup waits for it. |
+| `COMPACTION_HOLDS_INGEST` | `1` | `0` lets new data in while a compaction runs; under a steady flow the compaction then goes on for as long as data comes, and the cleanup waits for it. |
 
 The cleanup deletes in this order:
 

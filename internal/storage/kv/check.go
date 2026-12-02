@@ -64,7 +64,7 @@ func (collection *Collection[T]) Counted(reader Reader) (counters, groups map[st
 
 	err = collection.Primary().Each(reader, func(entry Entry[T]) (bool, error) {
 		batch := &Batch{counts: counters, groups: groups}
-		collection.tally(batch, entry.Record, collection.primaryKey(entry.Key), entry.Size, 1)
+		collection.tally(batch, entry.Record, collection.primaryKey(entry.Key), entry.Size, 1, false)
 
 		return true, nil
 	})

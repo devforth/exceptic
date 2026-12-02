@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/devforth/exceptic/internal/platform/background"
+	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/storage/kv"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
@@ -597,9 +598,9 @@ func TestCompactionPartHoldsIngest(t *testing.T) {
 	}
 }
 
-// An envelope that waited for a part goes in before the next part, which
-// would otherwise take the lock first and hold it again.
-func TestWaitingEnvelopeGoesInBetweenParts(t *testing.T) {
+// A compaction holds ingest through all its parts: an envelope that came
+// during the first goes in once the last ended, never between them.
+func TestCompactionHoldsIngestThroughItsParts(t *testing.T) {
 	database := liveStore(t)
 	database.CompactionHoldsIngest = true
 	appended := make(chan error, 1)
@@ -620,8 +621,8 @@ func TestWaitingEnvelopeGoesInBetweenParts(t *testing.T) {
 			return
 		}
 
-		if parts == 2 && database.InboxBytes() == 0 {
-			t.Error("the second part started before the envelope waiting for the first went in")
+		if database.InboxBytes() != 0 {
+			t.Errorf("part %d started after the envelope went in", parts)
 		}
 	}
 
@@ -633,8 +634,8 @@ func TestWaitingEnvelopeGoesInBetweenParts(t *testing.T) {
 		t.Fatalf("%d parts, want at least 2", parts)
 	}
 
-	if err := <-appended; err != nil {
-		t.Fatal(err)
+	if err := <-appended; err != nil || database.InboxBytes() == 0 {
+		t.Fatalf("the envelope after the compaction: %v, inbox %d bytes", err, database.InboxBytes())
 	}
 }
 
@@ -827,43 +828,119 @@ func TestCleanupDoneIsTold(t *testing.T) {
 	}
 }
 
-// With CompactionHoldsIngest an envelope waiting during a part counts as
-// ingest: the parts after it wait for ingest to be quiet again, the
-// compaction stays pending.
-func TestWaitingEnvelopeStopsTheNextPart(t *testing.T) {
-	database, engine := openRecording(t, t.TempDir())
-	database.CompactionHoldsIngest = true
-	liveData(t, database)
-	run := pendingRun(t, database)
-
-	quietFor = time.Hour
-
-	t.Cleanup(func() { quietFor = 0 })
-	engine.taken()
-
-	database.whileCompacting = func() {
-		database.whileCompacting = nil
-
-		go func() {
-			if _, err := database.Append(1, scenarioNow, []byte(`{}`)); err != nil {
-				t.Errorf("an envelope during a part: %v", err)
-			}
-		}()
-
-		waitUntil(t, func() bool { return database.waitingBytes() > 0 })
-	}
-
-	compactCleanups(t, database)
-
-	if compaction := storedRun(t, database, run.Sequence).Compaction; compaction.Status != store.CompactionPending || len(engine.taken()) != 1 {
-		t.Fatalf("after an envelope refused during the first part: %+v", compaction)
-	}
-}
-
 // waiters are the envelopes waiting for a part.
 func (database *Store) waiters() int {
 	database.heldMutex.Lock()
 	defer database.heldMutex.Unlock()
 
 	return database.waiting
+}
+
+// The inbox is compacted up to its first entry not stored yet: the entries
+// waiting would only be rewritten.
+func TestInboxCompactionLeavesWaitingEntries(t *testing.T) {
+	database := openTest(t)
+
+	var entries []InboxEntry
+
+	for range 3 {
+		entry, err := database.Append(1, scenarioNow, []byte(`{}`))
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		entries = append(entries, entry)
+	}
+
+	err := database.db.Update(false, func(batch *kv.Batch) error {
+		for _, entry := range entries[:2] {
+			if _, err := database.inbox.DeleteKey(batch, sequenceKey(entry.Sequence)); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prefix := []byte(database.inbox.Name() + "/")
+	parts, err := database.arrivalParts(prefix, kv.PrefixEnd(prefix), 0, database.db.Peek())
+	waiting := append(bytes.Clone(prefix), sequenceKey(entries[2].Sequence)...)
+
+	if err != nil || len(parts) != 1 || !bytes.Equal(parts[0].upper, waiting) {
+		t.Fatalf("parts %v, %v; want one up to the waiting entry", parts, err)
+	}
+}
+
+// After a run over all projects the logs and events are compacted only when
+// their deleted records are over config.StalePercent of their bytes.
+func TestCompactionAfterARunNeedsAStaleShare(t *testing.T) {
+	database := liveData(t, openTest(t))
+
+	if got := database.staleShare(); len(got) != 0 {
+		t.Fatalf("nothing deleted: %d collections", len(got))
+	}
+
+	logs, err := database.logs.Primary().All(database.db)
+
+	if err != nil || len(logs) < 10 {
+		t.Fatal(len(logs), err)
+	}
+
+	deleteLogs := func(count int) {
+		t.Helper()
+
+		err := database.db.Update(false, func(batch *kv.Batch) error {
+			for _, record := range logs[:count] {
+				if err := database.logs.Delete(batch, record); err != nil {
+					return err
+				}
+			}
+
+			return nil
+		})
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		logs = logs[count:]
+	}
+
+	deleteLogs(1)
+
+	if got := database.staleShare(); len(got) != 0 && float64(1)/float64(len(logs)+1) <= float64(config.StalePercent)/100 {
+		t.Errorf("one log of %d deleted: %d collections", len(logs)+1, len(got))
+	}
+
+	deleteLogs(len(logs) / 2)
+
+	if got := database.staleShare(); len(got) != 1 {
+		t.Errorf("half the logs deleted: %d collections, want the logs", len(got))
+	}
+}
+
+// Storing what ingest queued is ingest too: a compaction waits for it.
+func TestStoringIsNotQuiet(t *testing.T) {
+	database := openTest(t)
+
+	quietFor = time.Hour
+
+	t.Cleanup(func() { quietFor = 0 })
+
+	if !database.quiet() {
+		t.Fatal("quiet before anything came")
+	}
+
+	if err := database.SaveLogs(context.Background(), []store.NewLog{{ProjectID: 1, Timestamp: scenarioNow, Level: "info", Body: "stored"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if database.quiet() {
+		t.Error("quiet right after a write")
+	}
 }
