@@ -81,7 +81,4 @@ type ProjectUsage struct {
 	FirstContact map[int]time.Time
 	// Oldest is what each project still keeps, by the kinds the cleanup deletes.
 	Oldest map[int]OldestKept
-	// Counting: data stored before the per-project counters is still being
-	// counted (once, in the background), so Bytes fall short until it is done.
-	Counting bool
 }
