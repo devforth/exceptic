@@ -22,8 +22,8 @@ afterEach(() => {
 	mocks.assign.mockReset();
 });
 
-function renderLogin(disabled?: string) {
-	render(LoginPage, { data: { state: { app_name: 'Exceptic', disabled } } } as never);
+function renderLogin() {
+	render(LoginPage, { data: { state: { app_name: 'Exceptic' } } } as never);
 }
 
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
@@ -99,12 +99,5 @@ describe('the login page', () => {
 			confirm_password: 'owner password 1'
 		});
 		await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith('/'));
-	});
-
-	it('says why nobody can log in without an admin', () => {
-		renderLogin('The web UI is disabled: set ADMIN_PASSWORD to enable it.');
-
-		expect(screen.getByText(/The web UI is disabled/)).toBeTruthy();
-		expect(screen.queryByRole('button', { name: 'Log in' })).toBeNull();
 	});
 });

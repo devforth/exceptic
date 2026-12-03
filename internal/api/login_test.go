@@ -360,7 +360,7 @@ func TestUILoginRedirectStaysOnSite(t *testing.T) {
 	var state api.LoginState
 
 	if err := json.Unmarshal(server.browser().call(http.MethodGet, "login_state?next=/logs", nil).Body.Bytes(), &state); err != nil ||
-		state.Redirect != "" || state.Disabled != "" || state.AppName != server.app.Services.AppName {
+		state.Redirect != "" || state.AppName != server.app.Services.AppName {
 		t.Errorf("login_state without a session: %+v", state)
 	}
 }
@@ -536,22 +536,6 @@ func TestUISecureCookiesFromPublicURL(t *testing.T) {
 		if cookie := client.cookies[name]; cookie == nil || !cookie.Secure {
 			t.Errorf("%s: %+v, want Secure", name, cookie)
 		}
-	}
-}
-
-// Without an admin nobody can log in; the login page says why.
-func TestUIDisabledWithoutPassword(t *testing.T) {
-	server := startLoginServer(t, storetest.Open(t), "admin", "")
-	client := server.browser()
-
-	var state api.LoginState
-
-	if err := json.Unmarshal(client.call(http.MethodGet, "login_state", nil).Body.Bytes(), &state); err != nil || !strings.Contains(state.Disabled, "ADMIN_PASSWORD") {
-		t.Fatalf("login_state: %+v %v", state, err)
-	}
-
-	if response := client.login("admin", ""); response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), "ADMIN_PASSWORD") {
-		t.Fatalf("login: %d %s", response.Code, response.Body)
 	}
 }
 

@@ -34,15 +34,13 @@ func NewUsers(logger *slog.Logger, database store.Store) *Users {
 }
 
 // LogSetup says at start, while there is no admin, how to set one up.
-func (users *Users) LogSetup(ctx context.Context, adminPassword string) error {
+func (users *Users) LogSetup(ctx context.Context) error {
 	admins, err := users.store.Admins(ctx)
 
 	switch {
 	case err != nil:
 		return err
 	case len(admins) > 0:
-	case adminPassword == "":
-		users.logger.Warn("no admin yet: set ADMIN_PASSWORD (and ADMIN_EMAIL), the UI is closed until then")
 	default:
 		users.logger.Info("no admin yet: log in with ADMIN_EMAIL and ADMIN_PASSWORD to set one up")
 	}

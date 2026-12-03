@@ -14,14 +14,14 @@ Image tags: `latest` (newest release), `X.Y` (newest patch of a minor version), 
    <!-- minimal-env -->
    ```sh
    PUBLIC_URL=https://errors.example.com
-   ADMIN_PASSWORD=<at least 12 characters>
+   ADMIN_PASSWORD=<your password>
    SECRET_KEY=<openssl rand -hex 32>   # encrypts chat tokens; generated into /data when not set
    ```
    <!-- /minimal-env -->
 
    With an `https://` `PUBLIC_URL` the login works only over HTTPS: set up the proxy first ([HTTPS and a reverse proxy](#https-and-a-reverse-proxy)). To try it on plain http, use `PUBLIC_URL=http://<server>:8000` and publish `"8000:8000"`.
 
-3. Run `docker compose up -d`, open `https://errors.example.com` and log in as `admin`. The password is `ADMIN_PASSWORD`. A form opens where you create the first admin with your email and your own password.
+3. Run `docker compose up -d`, open `https://errors.example.com` and log in as `exceptic`. The password is `ADMIN_PASSWORD`. A form opens where you create the first admin with your email and your own password.
 4. On the **Projects** page add a project and give its DSN to your app: [Connecting apps](sdk.md).
 
 The container runs as an unprivileged user (uid 65534). A bind-mounted data folder must be writable by it: `sudo chown 65534:65534 ./data`. A named volume, as in the example, needs nothing.
@@ -90,13 +90,14 @@ server {
 
 Give the container 512 MB: `compose.yml` sets `mem_limit: 512m`, with `docker run` add `--memory 512m`. The server sizes its memory and its queue by that limit, and needs no more; without a limit it keeps to a smaller default whatever the machine has ([`GOMEMLIMIT`](configuration.md#server), [Ingest](configuration.md#ingest)).
 
-How much the server can take at most, by CPU, in a 512 MB container: the most errors it stored while 10 processes of the official Node.js SDK sent them without pause. Each error was about 16 KB (a stack trace, 10 breadcrumbs, user, tags). Normal use is far below this.
+How much the server can store at most, by CPU, in a 512 MB container: the most errors a minute it kept storing for 10 minutes without falling behind. Each error was about 16 KB (a stack trace with source, 10 breadcrumbs, user, tags, request). This is close to the worst case: 3 in 4 errors were new. Repeated errors cost less: an issue stores up to 10 of its errors a minute and only counts the rest.
 
-| CPU | 2 | 4 |
+| CPU | 1 | 2 |
 |---|---|---|
-| Errors a minute, all projects together | 35,600 | 54,100 |
-| Data a minute | 555 MB | 845 MB |
-| A full database, the cleanup deleting meanwhile | 19,900 errors, 310 MB | 31,500 errors, 490 MB |
+| Errors a minute, all projects together | 20,000 | 40,000 |
+| Data a minute | 315 MB | 630 MB |
+
+Memory does not change these numbers: with 1 CPU, 256 MB stored as much as 512 MB. It matters once the database is full and the cleanup compacts it: writes wait meanwhile and envelopes are held in memory, so a smaller container refuses sooner ([Ingest](configuration.md#ingest)).
 
 Logs sent along take their share: with 5 logs per error, about a quarter fewer errors.
 

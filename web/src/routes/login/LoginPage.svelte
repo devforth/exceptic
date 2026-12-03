@@ -70,9 +70,7 @@ to go after it (a local path only); a full load opens that page with a fresh ses
 <main class="mx-auto flex min-h-dvh w-full max-w-[340px] flex-col justify-center px-4 py-16">
 	<Card>
 		<h1 class={titleClasses}>{data.state.app_name}</h1>
-		{#if data.state.disabled}
-			<Notice tone="info">{data.state.disabled}</Notice>
-		{:else if setup}
+		{#if setup}
 			<SetupAdminForm />
 		{:else}
 			<form bind:this={element} onsubmit={submit} class={formClasses}>
