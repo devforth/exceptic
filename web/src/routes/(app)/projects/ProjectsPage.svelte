@@ -230,9 +230,6 @@
 				waiting to be stored.
 			</p>
 			<p class="text-xs text-muted">
-				{#if storage.counting}
-					Counting what each project holds…
-				{/if}
 				At {storage.cleanup_start_percent}% of the limit the least useful data is deleted until the
 				database holds {storage.cleanup_stop_percent}%: old logs first, errors last.
 				<code>MAX_DATABASE_SIZE</code>
@@ -297,8 +294,6 @@
 		{:else if column.key === 'size'}
 			{#if !storage}
 				<span class="text-muted">…</span>
-			{:else if storage.counting}
-				<span class="text-xs text-muted">counting…</span>
 			{:else}
 				{part?.size ?? '—'}
 			{/if}

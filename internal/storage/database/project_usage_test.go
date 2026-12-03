@@ -48,7 +48,7 @@ func TestProjectUsage(t *testing.T) {
 		}
 	}
 
-	if got := usage(t, database); len(got.Bytes) != 0 || len(got.LastReceived) != 0 || got.Counting {
+	if got := usage(t, database); len(got.Bytes) != 0 || len(got.LastReceived) != 0 {
 		t.Fatalf("empty database: %+v", got)
 	}
 

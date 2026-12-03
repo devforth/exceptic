@@ -267,12 +267,9 @@ type Storage struct {
 	// Projects are the parts of UsedBytes of the current projects the
 	// viewer sees, in list order; Other is the rest (the projects not seen,
 	// users, sessions, settings, history, data of deleted projects).
-	// Without parts while Counting.
 	Projects   []ProjectStorage
 	OtherBytes int64
 	Other      string
-	// Counting: data stored before the project sizes is still being counted.
-	Counting bool
 }
 
 // ProjectStorage is a project's part of the database on disk, as the
@@ -305,7 +302,7 @@ func (service *Projects) Storage(ctx context.Context, access store.Access, only 
 	used := usage.Live
 	storage := Storage{
 		UsedBytes: used, Used: config.FormatSize(used), FilesBytes: usage.Files, Files: config.FormatSize(usage.Files),
-		CleanupStartPercent: config.CleanupStartPercent, CleanupStopPercent: config.CleanupStopPercent, Counting: usage.Counting,
+		CleanupStartPercent: config.CleanupStartPercent, CleanupStopPercent: config.CleanupStopPercent,
 	}
 
 	if limit := service.retention.MaxDatabaseBytes; limit > 0 {
@@ -332,11 +329,9 @@ func (service *Projects) Storage(ctx context.Context, access store.Access, only 
 			part.LastReceived = &last
 		}
 
-		if !usage.Counting {
-			part.Bytes = min(storage.OtherBytes, usage.OnDisk[project.ID])
-			part.Size = config.FormatSize(part.Bytes)
-			storage.OtherBytes -= part.Bytes
-		}
+		part.Bytes = min(storage.OtherBytes, usage.OnDisk[project.ID])
+		part.Size = config.FormatSize(part.Bytes)
+		storage.OtherBytes -= part.Bytes
 
 		storage.Projects = append(storage.Projects, part)
 	}

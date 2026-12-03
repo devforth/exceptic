@@ -314,7 +314,6 @@ func TestUIStorageByProject(t *testing.T) {
 	var storage struct {
 		UsedBytes  int64 `json:"used_bytes"`
 		OtherBytes int64 `json:"other_bytes"`
-		Counting   bool  `json:"counting"`
 		Projects   []struct {
 			ID           int        `json:"id"`
 			Bytes        int64      `json:"bytes"`
@@ -325,7 +324,7 @@ func TestUIStorageByProject(t *testing.T) {
 
 	server.webUser(store.RoleUser, false).request(http.MethodGet, "get_storage", "", &storage)
 
-	if storage.Counting || len(storage.Projects) != len(fixtures.Projects()) {
+	if len(storage.Projects) != len(fixtures.Projects()) {
 		t.Fatalf("%+v", storage)
 	}
 
