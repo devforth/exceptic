@@ -6,7 +6,7 @@ import (
 )
 
 func TestMaxDatabaseSize(t *testing.T) {
-	for value, want := range map[string]int64{"": 2 << 30, "1.5gb": 3 << 29, "0": 0, "500MB": MinDatabaseBytes} {
+	for value, want := range map[string]int64{"": 2 << 30, "1.5gb": 3 << 29, "500MB": MinDatabaseBytes} {
 		config, err := loadFrom(env(map[string]string{"MAX_DATABASE_SIZE": value}))
 
 		if err != nil || config.Retention.MaxDatabaseBytes != want {
@@ -14,8 +14,8 @@ func TestMaxDatabaseSize(t *testing.T) {
 		}
 	}
 
-	// Values that would become 0 or overflow would turn the limit off.
-	for _, value := range []string{"2 gigs", "infGB", "NaNGB", "1e30GB", "9000000TB", "0.5B", "499MB", "1KB"} {
+	// No limit is not offered: it was never measured.
+	for _, value := range []string{"0", "2 gigs", "infGB", "NaNGB", "1e30GB", "9000000TB", "0.5B", "499MB", "1KB"} {
 		if _, err := loadFrom(env(map[string]string{"MAX_DATABASE_SIZE": value})); err == nil || !strings.Contains(err.Error(), "MAX_DATABASE_SIZE") {
 			t.Errorf("%s: %v", value, err)
 		}

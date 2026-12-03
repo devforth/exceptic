@@ -12,9 +12,9 @@ The token sees every project. Status changes made with it show as "API token" in
 
 - Each endpoint is `/api/v1/<name>`. Reads are `GET` with query parameters (`?project=backend&limit=50`); changes are `POST` with a JSON body.
 - Lists return `{"items": [...], "next_cursor": "..."}`. Pass `cursor=<next_cursor>` for the next page. `limit` is 1–100, 20 by default.
-- `project` takes ids (`1`) or names (`backend`), several at once too.
+- `project` takes ids (`48213907`, the number at the end of the DSN) or names (`backend`), several at once too.
 - Times are in UTC: `2026-11-11T10:00:00Z`.
-- Errors are `{"error": "message"}` with a status: 400 wrong input, 401 wrong token, 403 address not allowed, 404 not found.
+- Errors are `{"error": "message"}` with a status: 400 wrong input, 401 wrong or missing token (or no `API_TOKEN` set), 403 address not allowed, 404 not found, 405 wrong method, 413 a body over 64 KiB, 500 internal error.
 
 ## Endpoints
 

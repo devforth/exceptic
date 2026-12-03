@@ -1,9 +1,11 @@
 package database
 
 import (
+	"bytes"
 	"context"
 	"math"
 	"math/rand/v2"
+	"os"
 	"testing"
 	"time"
 
@@ -320,5 +322,99 @@ func TestRunFreedOnDiskMatchesTheDataHeld(t *testing.T) {
 
 	if off := percentOff(left, run.SizeAfter); !known || math.Abs(off) > 5 {
 		t.Errorf("left %d from the start, measured %d after (%.1f%% off)", left, run.SizeAfter, off)
+	}
+}
+
+// takeAllStale takes off every collection's stale bytes, as a compaction that
+// just ended would: the truth once nothing deleted is left in the files.
+func takeAllStale(t *testing.T, database *Store) {
+	t.Helper()
+
+	for _, collection := range database.compactables() {
+		if _, err := collection.TakeStale(database.db, collection.StaleMark(database.db)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// goleveldb frees deleted records in its own compactions without taking them
+// off Stale: the data held is still measured at the reference ratio.
+func TestLiveSizeFollowsTheEnginesOwnCompactions(t *testing.T) {
+	database := liveStore(t)
+	pendingRun(t, database)
+
+	if err := database.db.CompactRange(nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	stale := database.staleBytes()
+	silent, silentUsage := measuredUsage(t, database)
+
+	takeAllStale(t, database)
+
+	truth, truthUsage := measuredUsage(t, database)
+
+	t.Logf("after the engine's compaction %s (ratio %.3f, stale still counted %s); with stale taken off %s (ratio %.3f)",
+		config.FormatSize(silent), silentUsage.ratio, config.FormatSize(stale), config.FormatSize(truth), truthUsage.ratio)
+
+	if off := percentOff(silent, truth); stale == 0 || math.Abs(off) > 5 {
+		t.Errorf("liveSize reads %.1f%% off what the database holds after the engine compacted on its own (stale %d)", off, stale)
+	}
+}
+
+// The same under a flood of new logs, goleveldb compacting on its own:
+// LIVE_SIZE_FLOOD=1 (writes about 200 MB).
+func TestLiveSizeUnderAFloodOfLogs(t *testing.T) {
+	if os.Getenv("LIVE_SIZE_FLOOD") == "" {
+		t.Skip("set LIVE_SIZE_FLOOD=1")
+	}
+
+	database := openOnDisk(t, t.TempDir())
+	seedShares(t, database, 100)
+	clockAt(database, scenarioNow)
+
+	random := rand.New(rand.NewPCG(9, 9))
+
+	for range 20 {
+		scenarioLogs(t, database, random, 1, 5000, "info")
+	}
+
+	intoTables(t, database)
+
+	live, _ := measuredUsage(t, database)
+
+	if _, err := database.Cleanup(context.Background(), AllProjects, live/4); err != nil {
+		t.Fatal(err)
+	}
+
+	// The logs left by the run: level info, below the first sequence of the flood.
+	base := append([]byte("log/"), levelRank("info"))
+	baseEnd := append(bytes.Clone(base), kv.K(kv.U64(database.db.Peek()))...)
+	baseBefore, _ := database.db.SizeOf(base, baseEnd)
+
+	for range 80 {
+		scenarioLogs(t, database, random, 1, 5000, "info")
+	}
+
+	time.Sleep(5 * time.Second) // goleveldb's own compactions settle
+
+	baseAfter, _ := database.db.SizeOf(base, baseEnd)
+	stale := database.staleBytes()
+	silent, silentUsage := measuredUsage(t, database)
+
+	if _, err := database.compact(true, database.compactables()...); err != nil {
+		t.Fatal(err)
+	}
+
+	takeAllStale(t, database)
+
+	truth, truthUsage := measuredUsage(t, database)
+
+	t.Logf("the run's logs in the files %s after it, %s after the flood; after the flood %s held (ratio %.3f, stale counted %s); compacted %s (ratio %.3f)",
+		config.FormatSize(baseBefore), config.FormatSize(baseAfter), config.FormatSize(silent), silentUsage.ratio, config.FormatSize(stale),
+		config.FormatSize(truth), truthUsage.ratio)
+
+	if off := percentOff(silent, truth); math.Abs(off) > 5 {
+		t.Errorf("liveSize reads %.1f%% off after goleveldb's own compactions", off)
 	}
 }

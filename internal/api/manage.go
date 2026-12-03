@@ -359,9 +359,9 @@ type projectDefaults struct {
 	DiskShare  int      `json:"disk_share"`
 	// AllowedOrigins: empty, any site.
 	AllowedOrigins []string `json:"allowed_origins"`
-	// The disk budget a share is of: MAX_DATABASE_SIZE (none when off) and what the database holds.
-	LimitBytes int64  `json:"limit_bytes,omitempty"`
-	Limit      string `json:"limit,omitempty"`
+	// The disk budget a share is of: MAX_DATABASE_SIZE and what the database holds.
+	LimitBytes int64  `json:"limit_bytes"`
+	Limit      string `json:"limit"`
 	Used       string `json:"used"`
 }
 

@@ -101,7 +101,13 @@ func limitChanged(maxBytes int64) string {
 type diskUsage struct {
 	files, inbox, other int64
 	ratio               float64
+	// reference is the ratio last measured with stale records under referenceStalePercent of the bytes counted.
+	reference float64
 }
+
+// referenceStalePercent is the stale records' share of the bytes counted
+// under which a measured ratio is taken as the reference.
+const referenceStalePercent = 2
 
 // onDisk is the size on disk of counted bytes of issues, events and logs.
 func (usage diskUsage) onDisk(counted int64) int64 { return int64(float64(counted) * usage.ratio) }
@@ -139,14 +145,29 @@ func (database *Store) diskUsage() (diskUsage, error) {
 	}
 
 	usage.files = files
-	counted := database.logicalSize() + database.staleBytes()
+	live, stale := database.logicalSize(), database.staleBytes()
 
 	// Nothing counted: the files without the inbox are the other records, the journal included.
-	if counted == 0 {
+	if live+stale == 0 {
 		usage.other = max(files-usage.inbox, 0)
 	}
 
-	usage.ratio = float64(max(files-usage.inbox-usage.other, 0)) / float64(max(counted, 1))
+	held := float64(max(files-usage.inbox-usage.other, 0))
+
+	if previous := database.lastUsage.Load(); previous != nil {
+		usage.reference = previous.reference
+	}
+
+	// goleveldb's own compactions free deleted records without telling Stale:
+	// only what the files hold beyond the live bytes at the reference is still there.
+	if live > 0 && stale*100 < referenceStalePercent*live {
+		usage.reference = held / float64(live+stale)
+	} else if usage.reference > 0 {
+		stale = min(stale, max(int64(held/usage.reference)-live, 0))
+	}
+
+	usage.ratio = held / float64(max(live+stale, 1))
+	database.lastUsage.Store(&usage)
 
 	return usage, nil
 }
@@ -200,10 +221,6 @@ func (database *Store) sizeFrom(lower, upper []byte) (int64, error) {
 func (database *Store) liveSize() (int64, diskUsage, error) {
 	usage, err := database.diskUsage()
 
-	if err == nil {
-		database.lastUsage.Store(&usage)
-	}
-
 	return usage.onDisk(database.logicalSize()) + usage.other, usage, err
 }
 
@@ -227,7 +244,7 @@ func (database *Store) staleBytes() int64 {
 	return database.logs.Stale(database.db) + database.events.Stale(database.db) + database.olderEvents.Stale(database.db) + database.issues.Stale(database.db)
 }
 
-// compactStale compacts the logs and events once their stale records take
+// compactStale compacts the logs, events, issues and older_event once their stale records take
 // more than config.StalePercent of the bytes counted: goleveldb frees some
 // of them on its own without telling, and each project is then measured
 // low by up to that part.

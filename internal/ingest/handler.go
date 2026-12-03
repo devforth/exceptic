@@ -45,7 +45,7 @@ func newHandler(logger *slog.Logger, settings *config.Config, projects config.Pr
 type requestError struct {
 	status     int
 	message    string
-	retryAfter string // seconds, only for 429
+	retryAfter string // seconds: Retry-After of a 429 or a 503
 	rateLimits string // X-Sentry-Rate-Limits of a 429; empty: every category
 	incomplete bool   // the body did not arrive whole, or the client hung up
 	// dropAs: the reason it counts as dropped (DropCounter), when it is no
@@ -94,9 +94,13 @@ func (handler *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &rejection) {
 			handler.logger.Debug("envelope rejected", "path", r.URL.Path, "status", rejection.status, "reason", rejection.message)
 
-			if rejection.retryAfter != "" {
+			if rejection.status == http.StatusTooManyRequests && rejection.retryAfter != "" {
 				writeRateLimited(w, rejection)
 				return
+			}
+
+			if rejection.retryAfter != "" {
+				w.Header().Set("Retry-After", rejection.retryAfter)
 			}
 
 			writeError(w, rejection.status, rejection.message)

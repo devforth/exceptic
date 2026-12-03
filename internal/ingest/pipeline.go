@@ -27,19 +27,20 @@ type Pipeline struct {
 	sink    StoreSink // maps parsed events and logs to records and reports them
 	logger  *slog.Logger
 
-	// MaxInboxBytes: beyond it new envelopes get 429.
-	MaxInboxBytes int64
-	// MinInboxShare is the least of the inbox a project may hold (inboxShare).
-	MinInboxShare int64
+	// MaxInboxBytes is the queue in memory; what does not fit goes to disk up
+	// to MaxDiskInboxBytes (0: never), and beyond both new envelopes get 429.
+	MaxInboxBytes     int64
+	MaxDiskInboxBytes int64
 	// MaxDatabaseBytes: the size limit (0: off), which full holds.
 	MaxDatabaseBytes int64
 	wasFull          atomic.Bool
-	// BatchSize, BatchBytes and BatchWait bound one write; with a backlog
-	// (over a tenth of the queue) a batch gathers for BacklogWait.
-	BatchSize   int
-	BatchBytes  int
-	BatchWait   time.Duration
-	BacklogWait time.Duration
+	// BatchSize, BatchBytes and BatchWait bound one write, BacklogWait over a tenth of the
+	// memory bound; while a cleanup deletes, CleaningBatch envelopes and a quarter of BatchBytes.
+	BatchSize     int
+	BatchBytes    int
+	BatchWait     time.Duration
+	BacklogWait   time.Duration
+	CleaningBatch int
 	// ParseBytes bounds the inbox bytes of the envelopes being parsed or waiting for the writer.
 	ParseBytes int64
 	// LogsPerMessage caps the copies of a repeated log message (0: none).
@@ -48,8 +49,12 @@ type Pipeline struct {
 	EventsPerIssue int
 
 	stored atomic.Int64 // envelopes stored since start
+	rate   storeRate    // bytes stored per second, for the Retry-After of the queue's refusals
+	now    func() time.Time
 	// withData are the projects with an issue or a log, read every shareRefresh (inboxShare).
 	withData atomic.Pointer[map[int]bool]
+	// diskInFlight holds the inbox collection's entries handed out and not stored yet.
+	diskInFlight sync.Map
 
 	// progress is closed and replaced when the writer ends a batch; writing is set during one.
 	progressMutex sync.Mutex
@@ -67,17 +72,14 @@ type processed struct {
 // parseBytes is ParseBytes by default.
 const parseBytes = 32 << 20
 
-// MinInboxShare is the least part of the queue a project may hold by default (the 5% of a queue of 40 MB).
-const MinInboxShare = 2 << 20
-
 // NewPipeline builds the ingest handler, which writes to the inbox of db, and
 // the pipeline that stores what it accepts while Run runs; sink maps and reports.
 func NewPipeline(logger *slog.Logger, settings *config.Config, projects config.ProjectList, db *database.Store, sink StoreSink) *Pipeline {
 	handler := newHandler(logger, settings, projects)
 	pipeline := &Pipeline{
 		handler: handler, store: db, sink: sink, logger: logger,
-		MaxInboxBytes: config.MaxInboxBytes(MaxReadingBytes+parseBytes+database.EngineMemoryBytes, MaxBodyBytes), MinInboxShare: MinInboxShare, LogsPerMessage: config.LogsPerMessage, EventsPerIssue: config.EventsPerIssuePerMinute, BatchSize: 512, BatchBytes: 4 << 20, BatchWait: 5 * time.Millisecond, BacklogWait: 50 * time.Millisecond, ParseBytes: parseBytes,
-		progress: make(chan struct{}),
+		MaxInboxBytes: config.MaxInboxBytes(MaxReadingBytes+parseBytes+database.EngineMemoryBytes, MaxBodyBytes), MaxDiskInboxBytes: config.MaxDiskInboxBytes(settings.Retention.MaxDatabaseBytes), LogsPerMessage: config.LogsPerMessage, EventsPerIssue: config.EventsPerIssuePerMinute, BatchSize: 512, BatchBytes: 4 << 20, BatchWait: 5 * time.Millisecond, BacklogWait: 50 * time.Millisecond, CleaningBatch: 32, ParseBytes: parseBytes,
+		progress: make(chan struct{}), now: time.Now,
 	}
 	handler.pipeline = pipeline
 
@@ -124,20 +126,19 @@ func (pipeline *Pipeline) setWriting(writing bool) {
 	}
 }
 
-// inboxFullRetry is the Retry-After, in seconds, of an envelope refused while the inbox is full.
-const inboxFullRetry = "10"
-
 // accept keeps body in the inbox, within the queue's bounds.
 func (pipeline *Pipeline) accept(project config.Project, envelope *sentry.Envelope, body []byte) (map[string]string, error) {
-	limit := database.InboxLimit{Total: pipeline.MaxInboxBytes, Own: pipeline.inboxShare(project),
-		SharedFrom: pipeline.MaxInboxBytes * config.InboxSharesFromPercent / 100}
+	limit := database.InboxLimit{Total: pipeline.MaxInboxBytes, Disk: pipeline.MaxDiskInboxBytes, Own: pipeline.inboxShare(project),
+		SharedFrom: pipeline.queueBytes() * config.InboxSharesFromPercent / 100}
 	_, err := pipeline.store.AppendWithin(project.ID, pipeline.handler.now(), body, limit)
+
+	var share *database.ShareError
 
 	switch {
 	case errors.Is(err, database.ErrInboxFull):
-		return nil, errInboxFull
-	case errors.Is(err, database.ErrOverShare):
-		return nil, errOverShare
+		return nil, errInboxFull.waiting(pipeline.fullWait(database.MemorySize(body), errors.Is(err, database.ErrInboxHeld)))
+	case errors.As(err, &share):
+		return nil, errOverShare.waiting(pipeline.shareWait(share, database.MemorySize(body)))
 	case errors.Is(err, database.ErrInboxClosed):
 		return nil, errStopping
 	}
@@ -202,24 +203,37 @@ func (pipeline *Pipeline) Run(ctx context.Context) {
 	}()
 
 	pipeline.dispatch(ctx, entries)
-	pipeline.drain(entries, stopWriting)
+	stopTimer := pipeline.drain(stopWriting)
+
 	close(entries)
 	processors.Wait()
 	close(results)
 	<-writerDone
+	stopTimer()
+	stopWriting()
 	<-sharesDone
 }
 
-// dispatch hands what an older server left in the inbox collection, then
-// the memory inbox's entries as they come, until ctx ends.
+// dispatch hands the memory inbox's entries and the inbox collection's (what
+// did not fit in memory) a page of each in turn, until ctx ends.
 func (pipeline *Pipeline) dispatch(ctx context.Context, entries chan<- database.InboxEntry) {
-	if !pipeline.handDisk(ctx, entries) {
-		return
-	}
+	var diskAfter uint64
 
 	for {
-		if !pipeline.handMemory(ctx, entries) {
+		fromMemory, ok := pipeline.handMemory(ctx, entries)
+
+		if !ok {
 			return
+		}
+
+		fromDisk, ok := pipeline.handDisk(ctx, entries, &diskAfter)
+
+		if !ok {
+			return
+		}
+
+		if fromMemory+fromDisk > 0 {
+			continue
 		}
 
 		select {
@@ -230,28 +244,37 @@ func (pipeline *Pipeline) dispatch(ctx context.Context, entries chan<- database.
 	}
 }
 
-// drain stops taking envelopes, hands what the memory inbox still holds and
-// waits until it is stored, at most config.DrainTime; then stopWriting.
-func (pipeline *Pipeline) drain(entries chan<- database.InboxEntry, stopWriting context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(context.Background(), config.DrainTime)
+// drain spills the queue not taken to disk and waits for the rest, at most config.DrainTime; the writer
+// stops at that deadline, or at once when the rest was not stored by then (stopTimer ends the wait).
+func (pipeline *Pipeline) drain(stopWriting context.CancelFunc) (stopTimer func() bool) {
+	deadline := time.Now().Add(config.DrainTime)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 
 	defer cancel()
-	defer stopWriting()
 
 	pipeline.store.CloseInbox()
-	// A compaction cannot be cut short; the queue's last batches go past it.
+	// A compaction cannot be cut short; the last batches go past it.
 	pipeline.store.EndHolds()
 
-	for pipeline.handMemory(ctx, entries) && pipeline.store.MemoryInboxBytes() > 0 {
+	if spilled, err := pipeline.store.SpillInbox(); err != nil {
+		pipeline.logger.Error("queue not written to disk at shutdown", "err", err)
+	} else if spilled > 0 {
+		pipeline.logger.Info("queue written to disk, stored at the next start", "bytes", spilled)
+	}
+
+	for pipeline.store.MemoryInboxBytes() > 0 && ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
 
-	if left := pipeline.store.MemoryInboxBytes(); left > 0 {
-		pipeline.logger.Warn("queue not stored before shutdown, lost", "bytes", left, "within", config.DrainTime)
+	if ctx.Err() != nil {
+		stopWriting()
 	}
+
+	// The inbox collection's entries in flight (not in MemoryInboxBytes) are stored until the deadline.
+	return time.AfterFunc(time.Until(deadline), stopWriting).Stop
 }
 
 func (pipeline *Pipeline) hand(ctx context.Context, entries chan<- database.InboxEntry, entry database.InboxEntry) bool {
@@ -263,50 +286,71 @@ func (pipeline *Pipeline) hand(ctx context.Context, entries chan<- database.Inbo
 	}
 }
 
-// handMemory hands every entry the memory inbox holds now; false once ctx ended.
-func (pipeline *Pipeline) handMemory(ctx context.Context, entries chan<- database.InboxEntry) bool {
-	for ctx.Err() == nil {
-		taken := pipeline.store.TakeInbox(pipeline.BatchSize)
+// handMemory hands a page of the memory inbox; false once ctx ended (what
+// was not handed goes back to the queue).
+func (pipeline *Pipeline) handMemory(ctx context.Context, entries chan<- database.InboxEntry) (int, bool) {
+	taken := pipeline.store.TakeInbox(pipeline.BatchSize)
 
-		if len(taken) == 0 {
-			return true
-		}
+	for index, entry := range taken {
+		if !pipeline.hand(ctx, entries, entry) {
+			pipeline.store.ReturnInbox(taken[index:])
 
-		for _, entry := range taken {
-			if !pipeline.hand(ctx, entries, entry) {
-				return false
-			}
+			return index, false
 		}
 	}
 
-	return false
+	return len(taken), ctx.Err() == nil
 }
 
-// handDisk hands the inbox collection's entries, once at start.
-func (pipeline *Pipeline) handDisk(ctx context.Context, entries chan<- database.InboxEntry) bool {
-	for after := uint64(0); ctx.Err() == nil; {
-		pending, err := pipeline.store.Pending(after, pipeline.BatchSize)
+// handDisk hands up to a page of the inbox collection's entries not in flight,
+// going on from after and from the start again once at its end.
+func (pipeline *Pipeline) handDisk(ctx context.Context, entries chan<- database.InboxEntry, after *uint64) (int, bool) {
+	if pipeline.store.DiskInboxBytes() == 0 {
+		*after = 0
+
+		return 0, true
+	}
+
+	handed, wrapped := 0, *after == 0
+
+	for {
+		pending, err := pipeline.store.Pending(*after, pipeline.BatchSize)
 
 		if err != nil {
 			pipeline.logger.Error("read inbox", "err", err)
 
-			return true
+			return handed, true
 		}
 
 		for _, entry := range pending {
-			after = entry.Sequence
+			*after = entry.Sequence
+
+			if _, busy := pipeline.diskInFlight.LoadOrStore(entry.Sequence, true); busy {
+				continue
+			}
 
 			if !pipeline.hand(ctx, entries, entry) {
-				return false
+				pipeline.diskInFlight.Delete(entry.Sequence)
+
+				return handed, false
 			}
+
+			handed++
 		}
 
-		if len(pending) < pipeline.BatchSize {
-			return true
+		switch {
+		case handed > 0 || len(pending) == pipeline.BatchSize:
+			if handed > 0 {
+				return handed, true
+			}
+		case wrapped:
+			*after = 0
+
+			return 0, true
+		default:
+			*after, wrapped = 0, true
 		}
 	}
-
-	return false
 }
 
 // processEntries reads and parses entries while their bytes fit the budget; the writer frees them.
@@ -319,6 +363,7 @@ func (pipeline *Pipeline) processEntries(entries <-chan database.InboxEntry, res
 			results <- result
 		} else {
 			budget.Release(weight)
+			pipeline.diskInFlight.Delete(entry.Sequence)
 		}
 	}
 }
@@ -401,22 +446,32 @@ func (pipeline *Pipeline) process(entry database.InboxEntry) (processed, bool) {
 	return result, true
 }
 
-// write commits results in batches and reports the stored events.
+// write commits results in batches and reports the stored events; once ctx
+// ended, a batch not tried yet is lost (lose), logged once at the end.
 func (pipeline *Pipeline) write(ctx context.Context, results <-chan processed, budget *semaphore.Weighted) {
+	var lost lostEnvelopes
+
+	defer lost.log(pipeline.logger)
+
 	for first := range results {
 		batch := []processed{first}
 		size := first.InboxSize
-		wait := pipeline.BatchWait
+		wait, most, bytes := pipeline.BatchWait, pipeline.BatchSize, pipeline.BatchBytes
 
-		// With a backlog fuller batches rewrite each issue and its indexes once for more events.
-		if pipeline.store.MemoryInboxBytes() > pipeline.MaxInboxBytes/10 {
+		// A cleanup's batches wait for each of ours: short ones (a full batch from
+		// the parsed backlog made its steps 3 times longer, waiting, under a flood).
+		switch {
+		case pipeline.store.Cleaning():
+			most, bytes = pipeline.CleaningBatch, pipeline.BatchBytes/4
+		case pipeline.store.InboxBytes() > pipeline.MaxInboxBytes/10:
+			// With a backlog fuller batches rewrite each issue and its indexes once for more events.
 			wait = pipeline.BacklogWait
 		}
 
 		timer := time.NewTimer(wait)
 
 	collect:
-		for len(batch) < pipeline.BatchSize && size < pipeline.BatchBytes {
+		for len(batch) < most && size < bytes {
 			select {
 			case next, ok := <-results:
 				if !ok {
@@ -432,17 +487,22 @@ func (pipeline *Pipeline) write(ctx context.Context, results <-chan processed, b
 
 		timer.Stop()
 		pipeline.setWriting(true)
-		pipeline.commit(ctx, batch, budget)
+		pipeline.commit(ctx, batch, budget, &lost)
 		pipeline.setWriting(false)
 	}
 }
 
 // commit stores a batch, frees what its envelopes held and reports the stored events.
-func (pipeline *Pipeline) commit(ctx context.Context, batch []processed, budget *semaphore.Weighted) {
+func (pipeline *Pipeline) commit(ctx context.Context, batch []processed, budget *semaphore.Weighted, lost *lostEnvelopes) {
 	saved, stored := pipeline.storeBatch(ctx, batch)
+
+	if !stored {
+		pipeline.lose(batch, lost)
+	}
 
 	for _, envelope := range batch {
 		budget.Release(pipeline.weight(envelope.InboxSize))
+		pipeline.diskInFlight.Delete(envelope.Sequence)
 	}
 
 	if !stored {
@@ -451,9 +511,49 @@ func (pipeline *Pipeline) commit(ctx context.Context, batch []processed, budget 
 
 	pipeline.stored.Add(int64(len(batch)))
 
+	var bytes int64
+
+	for _, envelope := range batch {
+		bytes += int64(envelope.InboxSize)
+	}
+
+	pipeline.rate.add(pipeline.now(), bytes)
+
 	for index, envelope := range batch {
 		for position, result := range saved[index] {
 			pipeline.report(envelope, position, result)
+		}
+	}
+}
+
+// lostEnvelopes counts the envelopes in memory not stored at shutdown.
+type lostEnvelopes struct {
+	envelopes int
+	bytes     int64
+}
+
+func (lost lostEnvelopes) log(logger *slog.Logger) {
+	if lost.envelopes > 0 {
+		logger.Warn("envelopes being stored at shutdown lost", "envelopes", lost.envelopes, "bytes", lost.bytes, "within", config.DrainTime)
+	}
+}
+
+// lose counts a batch not stored at shutdown: its entries in memory are lost,
+// counted as dropped busy; those of the inbox collection are stored at the next start.
+func (pipeline *Pipeline) lose(batch []processed, lost *lostEnvelopes) {
+	now := pipeline.now()
+
+	for _, envelope := range batch {
+		if _, onDisk := pipeline.diskInFlight.Load(envelope.Sequence); onDisk {
+			continue
+		}
+
+		lost.envelopes++
+		lost.bytes += int64(envelope.InboxSize)
+
+		if envelope.project.ID != 0 {
+			pipeline.Dropped().add(envelope.project, dropBusy, dropEvents, int64(len(envelope.Events)), now)
+			pipeline.Dropped().add(envelope.project, dropBusy, dropLogs, int64(len(envelope.Logs)), now)
 		}
 	}
 }
@@ -469,10 +569,13 @@ func (pipeline *Pipeline) report(envelope processed, position int, result store.
 	pipeline.sink.report(envelope.project, envelope.events[position], result, envelope.Events[position].ReceivedAt)
 }
 
-// storeBatch retries every second until ctx ends, then the batch is lost (the queue is in memory).
-// An envelope with a record that cannot be encoded would fail every retry,
-// so the batch is then written one envelope at a time and that one is dropped.
+// storeBatch retries every second until ctx ends (a batch after it is not tried), then it is lost. A record
+// that cannot be encoded fails every retry, so the batch is then written one envelope at a time, dropping that one.
 func (pipeline *Pipeline) storeBatch(ctx context.Context, batch []processed) ([][]store.SaveResult, bool) {
+	if ctx.Err() != nil {
+		return nil, false
+	}
+
 	envelopes := make([]database.Envelope, len(batch))
 
 	for index, entry := range batch {
@@ -498,8 +601,6 @@ func (pipeline *Pipeline) storeBatch(ctx context.Context, batch []processed) ([]
 
 		select {
 		case <-ctx.Done():
-			pipeline.logger.Warn("batch not stored before shutdown, lost", "envelopes", len(batch))
-
 			return nil, false
 		case <-time.After(time.Second):
 		}

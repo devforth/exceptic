@@ -126,6 +126,7 @@ describe('usageSegments', () => {
 		used: '400 B',
 		limit_bytes: 1000,
 		limit: '1000 B',
+		percent: 40,
 		files_bytes: 600,
 		files: '600 B',
 		cleanup_start_percent: 99,
@@ -145,12 +146,7 @@ describe('usageSegments', () => {
 		]);
 	});
 
-	it('splits the size without a limit, and nothing while counting', () => {
-		const unlimited = { ...storage, limit_bytes: undefined };
-
-		expect(usageSegments(unlimited, () => undefined).map((segment) => segment.percent)).toEqual([
-			75, 25
-		]);
+	it('shows nothing while counting', () => {
 		expect(usageSegments({ ...storage, counting: true }, () => undefined)).toEqual([]);
 	});
 });

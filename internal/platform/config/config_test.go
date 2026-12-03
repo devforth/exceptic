@@ -180,8 +180,19 @@ func TestProjectsLookup(t *testing.T) {
 	}
 }
 
+// The queue on disk gets InboxPercent of the size limit, of the default one when the limit is off.
+func TestMaxDiskInboxBytes(t *testing.T) {
+	if got := MaxDiskInboxBytes(1000); got != 1000*InboxPercent/100 {
+		t.Errorf("of 1000: %d", got)
+	}
+
+	if got := MaxDiskInboxBytes(0); got != DefaultMaxDatabaseBytes*InboxPercent/100 {
+		t.Errorf("with no limit: %d", got)
+	}
+}
+
 // The ingest queue, in memory, gets InboxMemoryPercent of the Go memory limit,
-// at most what DrainTime stores and what the fixed users leave, at least least.
+// at most what the fixed users leave, at least least.
 func TestMaxInboxBytes(t *testing.T) {
 	previous := debug.SetMemoryLimit(200 << 20)
 
@@ -197,12 +208,6 @@ func TestMaxInboxBytes(t *testing.T) {
 
 	if got := MaxInboxBytes(199<<20, 5<<20); got != 5<<20 {
 		t.Errorf("at least: %d", got)
-	}
-
-	debug.SetMemoryLimit(4 << 30)
-
-	if got := MaxInboxBytes(0, 0); got != int64(DrainTime/time.Second)*DrainBytesPerSecond {
-		t.Errorf("of 4 GiB, what DrainTime stores: %d", got)
 	}
 
 	debug.SetMemoryLimit(math.MaxInt64)

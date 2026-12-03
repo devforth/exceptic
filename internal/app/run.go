@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"time"
@@ -14,7 +13,12 @@ import (
 	"github.com/devforth/exceptic/internal/server"
 )
 
-const shutdownTimeout = 10 * time.Second
+// The stop's phases, in order, within compose.yml's stop_grace_period (TestStopFitsTheGracePeriod):
+// requests in progress, the queue (config.DrainTime), then queued notifications.
+const (
+	requestsTimeout = 5 * time.Second
+	notifyTimeout   = 5 * time.Second
+)
 
 // Run serves on listener until ctx ends, with the background work: the
 // pipeline, the periodic jobs and the control socket. Everything stops in the
@@ -53,12 +57,15 @@ func (app *App) Run(ctx context.Context, listener net.Listener) error {
 	case <-ctx.Done():
 		logger.Info("shutting down")
 
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), requestsTimeout)
 
 		defer cancel()
 
+		// A request still running (an upload stalled up to BodyReadTimeout) is cut off: the stop goes on.
 		if err := httpServer.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("shutdown: %w", err)
+			logger.Warn("requests still running at shutdown closed", "within", requestsTimeout, "err", err)
+
+			_ = httpServer.Close()
 		}
 	}
 
@@ -97,13 +104,10 @@ func (app *App) Start() (stop func()) {
 	}
 }
 
-// saveDropped adds the dropped data not saved yet to the stored totals.
+// saveDropped adds the dropped data not saved yet to the stored totals: one
+// batch without a sync, so no timeout (the store's Close syncs it).
 func (app *App) saveDropped() {
-	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-
-	defer cancel()
-
-	if err := app.pipeline.Dropped().SaveTotals(ctx, app.options.Store.AddDropped); err != nil {
+	if err := app.pipeline.Dropped().SaveTotals(context.Background(), app.options.Store.AddDropped); err != nil {
 		app.options.Logger.Warn("dropped totals not saved before shutdown", "err", err)
 	}
 }
@@ -134,7 +138,7 @@ func (app *App) runPipeline() (stop func()) {
 
 // closeNotifier sends what is still queued; it gives up after a while so shutdown cannot hang.
 func (app *App) closeNotifier() {
-	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
 
 	defer cancel()
 

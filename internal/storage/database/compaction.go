@@ -301,7 +301,7 @@ func (database *Store) withOlder(collections []compactable) []compactable {
 	return collections
 }
 
-// staleData is the logs and events, of those that hold deleted or replaced records.
+// staleData is the logs, events and issues that hold deleted or replaced records, with older_event.
 func (database *Store) staleData() []compactable {
 	var stale []compactable
 
@@ -497,7 +497,7 @@ func (database *Store) startCompaction(scope cleanupScope, run CleanupRun) (*sto
 }
 
 // compactParted compacts the parts left, saving the progress after each, and
-// says whether it finished; it stops between parts at ctx, a backup or a due job.
+// says whether it finished; it stops between parts at ctx, a backup, ingest or a due job.
 func (database *Store) compactParted(ctx context.Context, run *CleanupRun) (bool, error) {
 	progress := run.Compaction.Progress
 	started := time.Now()
@@ -531,6 +531,9 @@ func (database *Store) compactParted(ctx context.Context, run *CleanupRun) (bool
 		switch {
 		case index == 0:
 		case ctx.Err() != nil || database.backups.Load() > 0:
+			return false, nil
+		case !database.quiet():
+			// A flood started: the hold ends, the rest waits for the next quiet pass.
 			return false, nil
 		case background.Waiting(ctx):
 			return false, background.ErrYielded

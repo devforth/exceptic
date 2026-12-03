@@ -21,19 +21,11 @@ func olderOf(event eventMeta) olderEvent {
 }
 
 // unmarkOlder deletes the mark of an event deleted, if it has one (an
-// issue's newest has none), keeping the counters exact.
+// issue's newest has none), by its stored size, so the counters stay exact.
 func (writer *batchWriter) unmarkOlder(event eventMeta) error {
-	older := olderOf(event)
-	_, err := writer.database.olderEvents.GetValue(writer.batch, kv.K(kv.U8(older.Rank), kv.U64(older.Sequence)))
+	_, err := writer.database.olderEvents.DeleteKey(writer.batch, writer.database.olderEvents.KeyOf(olderOf(event)))
 
-	switch {
-	case errors.Is(err, kv.ErrNotFound):
-		return nil
-	case err != nil:
-		return err
-	}
-
-	return writer.database.olderEvents.Delete(writer.batch, older)
+	return err
 }
 
 // markOlder marks the issue's newest stored event older, before a newer one
@@ -57,9 +49,8 @@ func (writer *batchWriter) markOlder(issueID string) error {
 	return writer.database.olderEvents.Save(writer.batch, previous)
 }
 
-// fillOlderEvents marks the older events of issues stored before older_event,
-// up to issues or cleanupBatchTime a batch, unsynced, so ingest's writes go
-// in between; from olderKey's position. deleteOldestEvents waits for it.
+// fillOlderEvents marks the older events of issues stored before older_event, from olderKey's
+// position, up to issues or cleanupBatchTime a batch so ingest writes in between.
 func (database *Store) fillOlderEvents(_ *kv.DB, issues int) (bool, error) {
 	if database.olderReady.Load() {
 		return true, nil

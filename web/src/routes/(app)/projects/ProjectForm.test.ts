@@ -8,7 +8,7 @@ vi.mock('$app/paths', () => ({
 		route.replace('/(app)', '').replace('[id=projectId]', String(params?.id ?? ''))
 }));
 
-const budget = { used: '0 B' };
+const budget = { used: '0 B', limit: '2.0 GB', limit_bytes: 2 << 30 };
 
 function renderForm(save = vi.fn(() => Promise.resolve())) {
 	render(ProjectForm, {

@@ -22,24 +22,26 @@ type Store struct {
 	schema  *kv.Schema
 	collections
 	formatKey kv.Key
-	// closedKey holds when the store was last closed: a synced write of it brings unsynced batches to disk.
+	// closedKey holds when unsynced batches were last brought to disk by a synced write of it (syncToDisk).
 	closedKey kv.Key
 	// olderKey holds how far older_event is filled (fillOlderEvents); olderReady once it is.
 	olderKey      kv.Key
 	olderReady    atomic.Bool
 	issueStaleKey kv.Key
 
-	inboxBytes atomic.Int64
-	// inboxProjects is inboxBytes per project (InboxBytesOf).
+	// inboxBytes is the memory inbox's bytes; inboxProjects each project's in
+	// memory and on disk (InboxBytesOf), inboxMemory its part in memory.
+	inboxBytes    atomic.Int64
 	inboxMutex    sync.Mutex
 	inboxProjects map[int]int64
+	inboxMemory   map[int]int64
 
 	// minute is the cap of events an issue stores a minute; used only inside updates.
 	minute minuteCounts
 
 	history runHistory
 
-	// lastUsage is the last diskUsage liveSize measured, for HeldEstimate.
+	// lastUsage is the last diskUsage measured, for HeldEstimate.
 	lastUsage atomic.Pointer[diskUsage]
 
 	marksMutex sync.RWMutex
@@ -72,10 +74,8 @@ type Store struct {
 	// backupsStarted counts every backup started, so a compaction tells one
 	// that started and ended meanwhile (backupSince).
 	backupsStarted atomic.Int64
-	// ingestWrites is held for reading by ingest's Write and for writing by a
-	// compaction (holdIngest): goleveldb repeats a range compaction as long as
-	// new files come. heldEnd closes when the compaction ends; ending (EndHolds)
-	// lets Write past it, for the queue's last batches at shutdown.
+	// ingestWrites: Write reads it, a compaction holds it (holdIngest), since goleveldb repeats a
+	// range compaction while new files come; heldEnd closes at its end, ending (EndHolds) lets Write past.
 	ingestWrites sync.RWMutex
 	heldMutex    sync.Mutex
 	heldParts    int
@@ -84,11 +84,18 @@ type Store struct {
 	endOnce      sync.Once
 
 	// memory is the ingest inbox: envelopes accepted and not stored yet;
-	// diskInbox the bytes an older server left in the inbox collection.
+	// diskInbox the inbox collection's bytes: what memory did not hold, or a stop spilled.
 	memory    memoryInbox
 	diskInbox atomic.Int64
 	// lastSync is when an ingest batch last waited for the disk (syncDue), in Unix nanoseconds.
 	lastSync atomic.Int64
+	// unsyncedAt is when a batch was last written without a sync; syncTimer
+	// syncs it within about a second (wroteUnsynced).
+	unsyncedAt atomic.Int64
+	syncMutex  sync.Mutex
+	syncTimer  *time.Timer
+	// cleaning counts the cleanup runs deleting now (Cleaning).
+	cleaning atomic.Int32
 
 	// CompactionHoldsIngest (config.Retention.CompactionHoldsIngest): a
 	// compaction holds ingest's writes through its parts (holdForCompaction). Set before the lane starts.
@@ -149,7 +156,7 @@ func open(engine kv.Engine) (*Store, error) {
 	schema := kv.NewSchema()
 	formatKey := schema.Reserve(formatName)
 	database := &Store{schema: schema, collections: defineCollections(schema), formatKey: formatKey, closedKey: schema.Reserve("closed"), olderKey: schema.Reserve("older_events"), issueStaleKey: schema.Reserve(issueStaleName), now: time.Now, messageStart: map[string]uint64{},
-		goneProjects: map[int]bool{}, contacted: map[int]time.Time{}, inboxProjects: map[int]int64{}, cleanupWake: make(chan struct{}, 1),
+		goneProjects: map[int]bool{}, contacted: map[int]time.Time{}, inboxProjects: map[int]int64{}, inboxMemory: map[int]int64{}, cleanupWake: make(chan struct{}, 1),
 		compactionWake: make(chan struct{}, 1), ending: make(chan struct{}), memory: memoryInbox{entries: map[uint64]inboxRecord{}, ready: make(chan struct{}, 1)}}
 	database.orphansSweptAt.Store(database.now().UnixNano())
 
@@ -229,15 +236,20 @@ func readFormat(reader kv.Reader) error {
 func (database *Store) Close() error {
 	database.closeOnce.Do(func() {
 		database.closed.Store(true)
-		// Ingest's batches are written without a sync (Write): one synced write brings them to disk.
-		database.closeErr = errors.Join(database.db.Update(true, func(batch *kv.Batch) error {
-			batch.Put(database.closedKey, []byte(database.now().UTC().Format(time.RFC3339)))
-
-			return nil
-		}), database.db.Close())
+		database.stopSyncTimer()
+		database.closeErr = errors.Join(database.syncToDisk(), database.db.Close())
 	})
 
 	return database.closeErr
+}
+
+// syncToDisk writes closedKey with a sync, which brings the batches written without one (Write) to disk.
+func (database *Store) syncToDisk() error {
+	return database.db.Update(true, func(batch *kv.Batch) error {
+		batch.Put(database.closedKey, []byte(time.Now().UTC().Format(time.RFC3339)))
+
+		return nil
+	})
 }
 
 // Ping reads the format key, so a closed store or a failing disk answers with an error.

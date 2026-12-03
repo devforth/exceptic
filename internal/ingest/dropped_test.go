@@ -88,7 +88,7 @@ func TestDroppedCutOff(t *testing.T) {
 // A full inbox drops the events and logs of the envelope, counted as the queue full.
 func TestDroppedWhenQueueFull(t *testing.T) {
 	server := newTestServer(t, testSettings())
-	server.pipeline.MaxInboxBytes = -1
+	server.pipeline.MaxInboxBytes, server.pipeline.MaxDiskInboxBytes = -1, 0
 
 	if response := server.post("1", fixtures.BackendKey, logEnvelope(3, true)); response.Code != http.StatusTooManyRequests {
 		t.Fatalf("got %d", response.Code)

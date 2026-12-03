@@ -308,6 +308,59 @@ func TestUniqueIndex(t *testing.T) {
 	store.check(t)
 }
 
+// countingEngine counts its point reads.
+type countingEngine struct {
+	Engine
+	gets int
+}
+
+func (engine *countingEngine) Get(key []byte) ([]byte, error) {
+	engine.gets++
+
+	return engine.Engine.Get(key)
+}
+
+// A rewrite reads no unique key the old record held already: only a key it takes anew is checked.
+func TestRewriteReadsNoUniqueKeyItHolds(t *testing.T) {
+	engine := &countingEngine{Engine: newMemoryEngine()}
+	store := openStore(t, engine)
+
+	t.Cleanup(func() { _ = store.db.Close() })
+
+	old := item{ID: 1, Name: "taken"}
+	store.insert(t, old)
+
+	write := func(record item) int {
+		t.Helper()
+
+		engine.gets = 0
+
+		err := store.db.Update(false, func(batch *Batch) error {
+			_, err := store.items.Write(batch, record, &Entry[item]{Record: old})
+
+			return err
+		})
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		old = record
+
+		return engine.gets
+	}
+
+	if gets := write(item{ID: 1, Name: "taken", Level: 2}); gets != 0 {
+		t.Errorf("the same name read %d times", gets)
+	}
+
+	if gets := write(item{ID: 1, Name: "renamed", Level: 2}); gets != 1 {
+		t.Errorf("a new name read %d times, want 1", gets)
+	}
+
+	store.check(t)
+}
+
 // Deleting removes the index keys and takes the bytes back from the
 // counter, whether the record comes from a walk or by key.
 func TestDelete(t *testing.T) {

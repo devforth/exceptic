@@ -187,6 +187,9 @@ type Notifier struct {
 
 	mutex  sync.Mutex
 	closed bool
+	// dropped counts notifications a full queue refused, warned about once a minute.
+	dropped        int
+	droppedWarning *time.Timer
 
 	// connections are read again once the queue has emptied: a burst of new
 	// issues reads them once, and an edit applies to the next notification.
@@ -317,7 +320,8 @@ func setDefaults(options *Options) {
 }
 
 // Notify queues a notification. It never blocks: when the in-memory queue is
-// full (the database is stuck) the notification is dropped and logged.
+// full (the database is stuck) the notification is dropped and counted, and
+// the count is logged once a minute.
 func (notifier *Notifier) Notify(notification Notification) {
 	if notifier.options.Store == nil {
 		return
@@ -335,8 +339,32 @@ func (notifier *Notifier) Notify(notification Notification) {
 	select {
 	case notifier.queue <- queued{notification: notification}:
 	default:
-		notifier.options.Logger.Warn("notification queue full, dropping", "issue_id", notification.IssueID, "title", notification.Title)
+		notifier.dropped++
+
+		if notifier.droppedWarning == nil {
+			notifier.droppedWarning = time.AfterFunc(time.Minute, notifier.warnDropped)
+		}
 	}
+}
+
+func (notifier *Notifier) warnDropped() {
+	notifier.mutex.Lock()
+	defer notifier.mutex.Unlock()
+
+	notifier.warnDroppedLocked()
+}
+
+// warnDroppedLocked logs how many notifications were dropped since the last warning.
+func (notifier *Notifier) warnDroppedLocked() {
+	if notifier.droppedWarning != nil {
+		notifier.droppedWarning.Stop()
+	}
+
+	if notifier.dropped > 0 {
+		notifier.options.Logger.Warn("notification queue full, notifications dropped", "count", notifier.dropped)
+	}
+
+	notifier.dropped, notifier.droppedWarning = 0, nil
 }
 
 // Close stops accepting notifications, writes the queued ones (and the
@@ -348,6 +376,7 @@ func (notifier *Notifier) Close(ctx context.Context) error {
 
 	if !notifier.closed {
 		notifier.closed = true
+		notifier.warnDroppedLocked()
 
 		if notifier.options.Store != nil {
 			close(notifier.queue)

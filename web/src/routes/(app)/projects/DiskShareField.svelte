@@ -23,12 +23,11 @@ the generated steps and rules of the cleanup.
 
 	let { value: share = $bindable(), budget: disk, usage, saved = false, error }: Props = $props();
 
-	const budget = $derived(disk.limit_bytes ?? 0);
 	const uses = $derived([
 		{
 			label: 'Uses now',
 			value: usage?.size ?? '0 B',
-			detail: budget ? `of the ${disk.limit} budget` : undefined
+			detail: `of the ${disk.limit} budget`
 		}
 	]);
 	const kept = $derived(keptFacts(usage?.oldest));
@@ -45,16 +44,10 @@ the generated steps and rules of the cleanup.
 {/snippet}
 
 <div class="flex flex-col gap-2.5">
-	{#if budget}
-		<p>
-			Disk budget for all projects: <b>{disk.limit}</b>
-			<span class="text-muted">· {disk.used} used</span>
-		</p>
-	{:else}
-		<p class="text-muted">
-			MAX_DATABASE_SIZE is off: nothing is deleted, so the share applies only once it is set.
-		</p>
-	{/if}
+	<p>
+		Disk budget for all projects: <b>{disk.limit}</b>
+		<span class="text-muted">· {disk.used} used</span>
+	</p>
 
 	<Slider
 		label="Allow this project to use at most"
@@ -70,7 +63,7 @@ the generated steps and rules of the cleanup.
 	>
 		{#snippet output()}
 			<b>{share}%</b>
-			{#if budget}<span class="text-muted">· up to {formatSize((budget * share) / 100)}</span>{/if}
+			<span class="text-muted">· up to {formatSize((disk.limit_bytes * share) / 100)}</span>
 		{/snippet}
 	</Slider>
 

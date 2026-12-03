@@ -57,15 +57,15 @@ const DefaultMaxDatabaseBytes = 2 << 30 // 2 GB
 // runs nearly all the time.
 const MinDatabaseBytes = 500 << 20 // 500 MB
 
-// InboxMemoryPercent of the Go memory limit may wait in the ingest queue,
-// which is in memory; beyond it new envelopes get 429.
-const InboxMemoryPercent = 25
+// InboxMemoryPercent of the Go memory limit may wait in the ingest queue in
+// memory; what does not fit goes to disk, up to InboxPercent of MAX_DATABASE_SIZE.
+const (
+	InboxMemoryPercent = 25
+	InboxPercent       = 30
+)
 
-// DrainTime bounds storing the queue at shutdown; compose.yml's stop_grace_period leaves room for it.
+// DrainTime bounds storing the envelopes being stored at shutdown (the rest of the queue goes to disk).
 const DrainTime = 15 * time.Second
-
-// DrainBytesPerSecond is the least the server stores a second (measured 6-7 MB/s on 2 CPUs), so the queue fits DrainTime.
-const DrainBytesPerSecond = 5 << 20
 
 // MinInboxSharePercent of the inbox is the least part any active project may
 // hold, however many projects share it (ingest's inboxShare).
@@ -78,9 +78,8 @@ const (
 	InboxShareFactor       = 1.5
 )
 
-// MaxInboxBytes is the ingest queue: its share of the Go memory limit set now
-// (LimitMemory; DefaultMemoryLimit when none is), at most what DrainTime
-// stores and what the fixed users of memory leave, at least least.
+// MaxInboxBytes is the ingest queue in memory: its share of the Go memory limit set now
+// (LimitMemory), at most what the fixed users of memory leave, at least least.
 func MaxInboxBytes(fixed, least int64) int64 {
 	limit := debug.SetMemoryLimit(-1)
 
@@ -88,9 +87,17 @@ func MaxInboxBytes(fixed, least int64) int64 {
 		limit = DefaultMemoryLimit
 	}
 
-	queue := min(limit*InboxMemoryPercent/100, int64(DrainTime/time.Second)*DrainBytesPerSecond, limit-fixed)
+	return max(min(limit*InboxMemoryPercent/100, limit-fixed), least)
+}
 
-	return max(queue, least)
+// MaxDiskInboxBytes is the ingest queue on disk, for what does not fit in
+// memory: its share of maxDatabaseBytes, or of the default when the limit is off (0).
+func MaxDiskInboxBytes(maxDatabaseBytes int64) int64 {
+	if maxDatabaseBytes <= 0 {
+		maxDatabaseBytes = DefaultMaxDatabaseBytes
+	}
+
+	return maxDatabaseBytes * InboxPercent / 100
 }
 
 func parseRetention(getenv func(string) string) (Retention, error) {
@@ -105,8 +112,8 @@ func parseRetention(getenv func(string) string) (Retention, error) {
 			return retention, fmt.Errorf("MAX_DATABASE_SIZE: %w", err)
 		}
 
-		if size != 0 && size < MinDatabaseBytes {
-			return retention, fmt.Errorf("MAX_DATABASE_SIZE: %s is below the minimum %s (or 0 for no limit)", FormatSize(size), FormatSize(MinDatabaseBytes))
+		if size < MinDatabaseBytes {
+			return retention, fmt.Errorf("MAX_DATABASE_SIZE: %s is below the minimum %s", FormatSize(size), FormatSize(MinDatabaseBytes))
 		}
 
 		retention.MaxDatabaseBytes = size
@@ -126,13 +133,8 @@ var sizeUnits = []struct {
 	{"B", 1},
 }
 
-// parseSize reads "500MB", "2GB" or "1.5GB" (binary units: 1 GB = 1024 MB);
-// "0" means no limit.
+// parseSize reads "500MB", "2GB" or "1.5GB" (binary units: 1 GB = 1024 MB).
 func parseSize(value string) (int64, error) {
-	if value == "0" {
-		return 0, nil
-	}
-
 	upper := strings.ToUpper(strings.ReplaceAll(value, " ", ""))
 
 	for _, unit := range sizeUnits {
@@ -149,7 +151,7 @@ func parseSize(value string) (int64, error) {
 		}
 	}
 
-	return 0, fmt.Errorf("invalid size %q (e.g. 500MB, 2GB, or 0 for no limit)", value)
+	return 0, fmt.Errorf("invalid size %q (e.g. 500MB, 2GB)", value)
 }
 
 // FormatSize shows a byte count the way MAX_DATABASE_SIZE is written.

@@ -27,9 +27,9 @@ type storageOutput struct {
 	// Used is the data the database holds, as the cleanup measures it.
 	UsedBytes  int64  `json:"used_bytes"`
 	Used       string `json:"used"`
-	LimitBytes int64  `json:"limit_bytes,omitempty"`
-	Limit      string `json:"limit,omitempty"`
-	Percent    int    `json:"percent,omitempty"`
+	LimitBytes int64  `json:"limit_bytes"`
+	Limit      string `json:"limit"`
+	Percent    int    `json:"percent"`
 	// Files is what the files take: also the ingest queue, the write journal
 	// and deleted records until their next compaction.
 	FilesBytes int64  `json:"files_bytes"`
@@ -52,7 +52,7 @@ type projectStorage struct {
 	Size  string `json:"size,omitempty"`
 	// LastReceived: when its newest error or log came; missing when none is stored.
 	LastReceived *time.Time `json:"last_received,omitempty"`
-	// LimitBytes: its disk share of the size limit; 0 at 100% or without a limit.
+	// LimitBytes: its disk share of the size limit; 0 at 100%.
 	LimitBytes int64 `json:"limit_bytes"`
 	// Dropped is what ingest dropped of it in the last 24 hours, largest first; missing when nothing.
 	Dropped []droppedOutput `json:"dropped,omitempty"`

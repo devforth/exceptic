@@ -1065,7 +1065,7 @@ Every component with its variants, on sample data. Served only by the dev server
 			wide
 		>
 			<div class="flex flex-col gap-2.5">
-				<Notice tone="info">Nothing is deleted: the limit is off.</Notice>
+				<Notice tone="info">Old logs are deleted first, errors last.</Notice>
 				<Notice tone="success">Project and its data deleted.</Notice>
 				<Notice tone="warning">
 					This server is reached over plain HTTP, so sign-in codes and tokens cross the network

@@ -13,13 +13,13 @@ Your apps send errors and logs with the official Sentry SDKs: just give the SDK 
 - **Users and roles**, each user limited to their projects.
 - **MCP server** for coding agents (Claude Code, Codex, …) and a **REST API**.
 - **Keeps its size:** under `MAX_DATABASE_SIZE` the least useful data is deleted first; passwords and tokens are removed from incoming data.
-- **Small:** one container of about 20 MB.
+- **Small:** one container of about 25 MB.
 
 ## Quick start
 
 <!-- docker-run -->
 ```sh
-docker run -d --name exceptic -p 8000:8000 -v exceptic-data:/data \
+docker run -d --name exceptic -p 8000:8000 -v exceptic-data:/data --memory 512m --stop-timeout 30 \
   -e ADMIN_PASSWORD='<at least 12 characters>' \
   devforth/exceptic:latest
 ```
@@ -37,7 +37,7 @@ Install the Sentry SDK of your platform and give it the project's DSN, e.g. for 
 import * as Sentry from "@sentry/node";
 
 Sentry.init({
-  dsn: "https://<public_key>@errors.example.com/1",
+  dsn: "https://<key>@errors.example.com/<project id>",
   enableLogs: true,
 });
 ```
@@ -78,7 +78,7 @@ make docker image-size       # build the image and check its size
 
 Notes on the Sentry envelope format: [docs/sentry-protocol.md](docs/sentry-protocol.md).
 
-`make release` publishes the next version (from the `feat:`/`fix:` commits since the last tag, or `VERSION=X.Y.Z`) of the image `devforth/exceptic` for amd64 and arm64 from `main` once its CI passed, with this machine's `docker login`, and tags the commit `vX.Y.Z` ([tools/release.sh](tools/release.sh)).
+`make release` publishes the next version (from the commits since the last tag, or `VERSION=X.Y.Z`) of the image `devforth/exceptic` for amd64 and arm64 from `main` once its CI passed, with this machine's `docker login`, and tags the commit `vX.Y.Z` ([tools/release.sh](tools/release.sh)).
 
 ## License
 

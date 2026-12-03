@@ -209,12 +209,6 @@ func serverURL(settings *config.Config, address net.Addr) string {
 // logRetention says at startup how the database is kept small, so a
 // surprising deletion can be traced to the setting.
 func logRetention(logger *slog.Logger, settings config.Retention) {
-	if settings.MaxDatabaseBytes == 0 {
-		logger.Info("retention", "max_database_size", "0 (nothing is deleted)")
-
-		return
-	}
-
 	logger.Info("retention", logging.Block, "max_database_size", config.FormatSize(settings.MaxDatabaseBytes),
 		"cleanup", fmt.Sprintf("from %d%% to %d%% of the data held, or when the files stay over %d%%", config.CleanupStartPercent, config.CleanupStopPercent, config.CleanupFilesPercent))
 }

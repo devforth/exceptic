@@ -45,8 +45,9 @@ func (database *Store) Write(envelopes []Envelope) ([][]store.SaveResult, error)
 
 	onDisk := database.onDisk(envelopes)
 
-	// Without a sync per batch: a crash loses the queue in memory anyway; one a second (syncDue).
-	err := database.updateSynced(database.syncDue(), func(writer *batchWriter) error {
+	// Without a sync per batch: a crash loses the queue in memory anyway; one a second (syncDue, wroteUnsynced).
+	synced := database.syncDue()
+	err := database.updateSynced(synced, func(writer *batchWriter) error {
 		for index, envelope := range envelopes {
 			// Of a project deleted while it was on its way: only its inbox entry goes.
 			if database.goneProjects[envelope.projectID()] {
@@ -91,16 +92,20 @@ func (database *Store) Write(envelopes []Envelope) ([][]store.SaveResult, error)
 		return nil, err
 	}
 
+	if !synced {
+		database.wroteUnsynced()
+	}
+
 	sequences := make([]uint64, 0, len(envelopes))
 
 	for index, envelope := range envelopes {
 		switch {
 		case envelope.Sequence == 0:
 		case onDisk[index]:
-			database.diskInbox.Add(-int64(envelope.InboxSize))
+			database.addInbox(envelope.InboxProject, -int64(envelope.InboxSize), true)
 		default:
 			sequences = append(sequences, envelope.Sequence)
-			database.addInbox(envelope.InboxProject, -int64(envelope.InboxSize))
+			database.addInbox(envelope.InboxProject, -int64(envelope.InboxSize), false)
 		}
 	}
 
@@ -867,6 +872,12 @@ func (writer *batchWriter) event(event store.NewEvent, limit int) (store.SaveRes
 
 // deleteEvent deletes a stored event once per batch and uncounts it.
 func (writer *batchWriter) deleteEvent(entry kv.Entry[eventRecord]) {
+	writer.deleteMarkedEvent(entry, nil)
+}
+
+// deleteMarkedEvent deletes an event with its older_event mark: the walked
+// one when given (no read), else the stored one if any.
+func (writer *batchWriter) deleteMarkedEvent(entry kv.Entry[eventRecord], mark *kv.Entry[olderEvent]) {
 	if writer.removed[string(entry.Key)] {
 		return
 	}
@@ -874,7 +885,9 @@ func (writer *batchWriter) deleteEvent(entry kv.Entry[eventRecord]) {
 	writer.removed[string(entry.Key)] = true
 	writer.database.events.DeleteEntry(writer.batch, entry)
 
-	if err := writer.unmarkOlder(entry.Record.eventMeta); err != nil {
+	if mark != nil {
+		writer.database.olderEvents.DeleteEntry(writer.batch, *mark)
+	} else if err := writer.unmarkOlder(entry.Record.eventMeta); err != nil {
 		writer.failed = errors.Join(writer.failed, err)
 	}
 

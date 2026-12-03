@@ -820,11 +820,18 @@ func (database *Store) ReduceAging(ctx context.Context) ([]CleanupStep, error) {
 	return done, ctx.Err()
 }
 
+// Cleaning says whether a cleanup run deletes now: its batches wait for the write lock between ingest's.
+func (database *Store) Cleaning() bool { return database.cleaning.Load() > 0 }
+
 // advance runs the run's steps batch by batch from where it is; each batch
 // saves the run with it, so the progress and the deletes are written together.
 func (database *Store) advance(ctx context.Context, run *CleanupRun) error {
 	scope := database.scope(run.Project)
 	steps := database.cleanupSteps(run.Project)
+
+	database.cleaning.Add(1)
+
+	defer database.cleaning.Add(-1)
 
 	for ctx.Err() == nil {
 		if run.Reached > len(steps) {
@@ -1315,7 +1322,16 @@ func (scope cleanupScope) deleteOlderEvents(writer *batchWriter, cursor *cleanup
 			return false
 		}
 
-		event, err := database.events.Primary(kv.Text(older.IssueID), kv.U64(older.Sequence)).Head().First(writer.batch)
+		// A point read: under a flood an iterator's seek reads a block of every level-0 table, a Get only those its filter lets.
+		key := kv.K(kv.Text(older.IssueID), kv.U64(older.Sequence))
+		value, err := database.events.GetValue(writer.batch, key)
+
+		var event kv.Entry[eventRecord]
+
+		if err == nil {
+			event = kv.Entry[eventRecord]{Key: key, Size: len(value)}
+			event.Record, err = decodeEventHead(value)
+		}
 
 		switch {
 		case errors.Is(err, kv.ErrNotFound):
@@ -1333,7 +1349,7 @@ func (scope cleanupScope) deleteOlderEvents(writer *batchWriter, cursor *cleanup
 		from = older.Sequence + 1
 		cursor.records++
 
-		writer.deleteEvent(event)
+		writer.deleteMarkedEvent(event, &entry)
 
 		return true
 	})

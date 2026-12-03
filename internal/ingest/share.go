@@ -14,21 +14,21 @@ import (
 // a project whose data was all deleted counts as active for at most that long.
 const shareRefresh = time.Minute
 
-// errInboxFull: the inbox holds MaxInboxBytes; errOverShare: the project
+// errInboxFull: memory and disk hold their bounds; errOverShare: the project
 // holds its share of it (inboxShare), while the other projects are still
 // accepted. A project with nothing queued is always accepted, so the shares
 // count only under load (database.InboxLimit, checked and added under one lock).
 var (
-	errInboxFull = &requestError{status: http.StatusTooManyRequests, message: "server busy", retryAfter: inboxFullRetry, dropAs: dropQueueFull}
-	errOverShare = &requestError{status: http.StatusTooManyRequests, message: "server busy: the project's share of the queue is full", retryAfter: inboxFullRetry, dropAs: dropQueueShare}
+	errInboxFull = &requestError{status: http.StatusTooManyRequests, message: "server busy", dropAs: dropQueueFull}
+	errOverShare = &requestError{status: http.StatusTooManyRequests, message: "server busy: the project's share of the queue is full", dropAs: dropQueueShare}
 )
 
-// inboxShare is the bytes of the inbox a project may hold: MaxInboxBytes
+// inboxShare is the bytes of the inbox a project may hold: the whole queue (queueBytes)
 // split among the active projects by their disk shares (100% weighs 1, 50%
 // a half), the project itself always counted. Active: not paused, and
 // connected (FirstContact, which a DSN reset clears) or holding data.
-// The floor is config.MinInboxSharePercent of the inbox, and at least
-// MinInboxShare; a project with nothing queued gets one envelope of any size in.
+// The floor is config.MinInboxSharePercent of the queue; a project with
+// nothing queued gets one envelope of any size in.
 func (pipeline *Pipeline) inboxShare(project config.Project) int64 {
 	active := pipeline.withData.Load()
 	own := shareWeight(project)
@@ -46,11 +46,10 @@ func (pipeline *Pipeline) inboxShare(project config.Project) int64 {
 		}
 	}
 
-	share := min(int64(float64(pipeline.MaxInboxBytes)*float64(own)/float64(total)*config.InboxShareFactor), pipeline.MaxInboxBytes)
+	queue := pipeline.queueBytes()
+	share := min(int64(float64(queue)*float64(own)/float64(total)*config.InboxShareFactor), queue)
 
-	floor := max(pipeline.MinInboxShare, pipeline.MaxInboxBytes*config.MinInboxSharePercent/100)
-
-	return max(share, min(floor, pipeline.MaxInboxBytes))
+	return max(share, queue*config.MinInboxSharePercent/100)
 }
 
 // shareWeight is the project's disk share in percent.
@@ -114,4 +113,9 @@ func (pipeline *Pipeline) readWithData(ctx context.Context) {
 	}
 
 	pipeline.withData.Store(&active)
+}
+
+// queueBytes is the whole queue: memory and disk.
+func (pipeline *Pipeline) queueBytes() int64 {
+	return pipeline.MaxInboxBytes + pipeline.MaxDiskInboxBytes
 }

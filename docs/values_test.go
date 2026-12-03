@@ -36,6 +36,8 @@ func TestDropReasonsAreDescribed(t *testing.T) {
 func TestDocsValues(t *testing.T) {
 	notifyLevels := strings.Join(config.NotifyLevels, "` and `")
 	diskFactor := fmt.Sprintf("%g", float64(config.CleanupFilesPercent)/100)
+	// every names the periods the docs write in words; any other is "" and fails.
+	every := map[time.Duration]string{time.Second: "a second", time.Hour: "an hour", 24 * time.Hour: "a day"}
 
 	fixtures.DocValues(t, "docs/configuration.md",
 		value{Phrase: "| `APP_NAME` | `{}` |", Value: config.DefaultAppName},
@@ -52,8 +54,12 @@ func TestDocsValues(t *testing.T) {
 		value{Phrase: "REST API](api.md), at least {} characters", Value: config.MinAPITokenLength},
 		value{Phrase: "| `RATE_LIMIT_EVENTS_PER_MINUTE` | `{}` |", Value: config.DefaultRateLimitEventsPerMinute},
 		value{Phrase: "| `RATE_LIMIT_LOGS_PER_MINUTE` | `{}` |", Value: config.DefaultRateLimitLogsPerMinute},
-		value{Phrase: "until it is stored, up to {}% of the memory limit", Value: config.InboxMemoryPercent},
-		value{Phrase: "A normal stop first stores it, for up to {} s", Value: int(config.DrainTime / time.Second)},
+		value{Phrase: "in memory, up to {}% of the memory limit", Value: config.InboxMemoryPercent},
+		value{Phrase: "goes to disk, up to {}% of `MAX_DATABASE_SIZE`", Value: config.InboxPercent},
+		value{Phrase: "already being stored gets {} more seconds", Value: int(config.DrainTime.Seconds())},
+		value{Phrase: "writes reach the disk once {})", Value: every[database.SyncEvery]},
+		value{Phrase: "removed apart from the cleanup, once {} while nothing", Value: every[config.OrphanSweepInterval]},
+		value{Phrase: "and at least once {}.", Value: every[config.OrphanSweepForcedAfter]},
 		value{Phrase: "Keep it at least `{}`, the most logs", Value: config.SDKLogBatch},
 		value{Phrase: "Log levels to store: {}, or `all`/`none`", Value: "`" + strings.Join(config.HighestFirst(config.LogLevels), "`, `") + "`"},
 		value{Phrase: "**Logs:** the body {} KB;", Value: config.MaxLogBodyBytes >> 10},
@@ -64,10 +70,10 @@ func TestDocsValues(t *testing.T) {
 		value{Phrase: "| `NOTIFY_KEEP_SENT` | `{}` |", Value: days(config.DefaultNotifyKeepSent)},
 		value{Phrase: "| `NOTIFY_KEEP_FAILED` | `{}` |", Value: days(config.DefaultNotifyKeepFailed)},
 		value{Phrase: "keeps at least {}% of the queue", Value: config.MinInboxSharePercent},
-		value{Phrase: "Once the queue is {}% full", Value: config.InboxSharesFromPercent},
+		value{Phrase: "Once the queue (memory and disk) is {}% full", Value: config.InboxSharesFromPercent},
 		value{Phrase: "multiplied by {}:", Value: config.InboxShareFactor},
-		value{Phrase: "of the queue, and at least {} MB", Value: ingest.MinInboxShare >> 20},
-		value{Phrase: "and at most {} MB, what the server stores", Value: int64(config.DrainTime/time.Second) * config.DrainBytesPerSecond >> 20},
+		value{Phrase: "and at least {} MB:", Value: ingest.MaxBodyBytes >> 20},
+		value{Phrase: "MB at the default `{}MiB`", Value: config.DefaultMemoryLimit >> 20},
 		value{Phrase: "| `MAX_DATABASE_SIZE` | `{}` |", Value: size(config.DefaultMaxDatabaseBytes)},
 		value{Phrase: "reaches {}% of it, the least useful", Value: config.CleanupStartPercent},
 		value{Phrase: "an email, up to {} characters", Value: config.MaxEmail},
@@ -80,8 +86,8 @@ func TestDocsValues(t *testing.T) {
 		value{Phrase: "deleted until it is at {}%. If apps", Value: config.CleanupStopPercent},
 		value{Phrase: "new logs are refused from {}% and", Value: config.FullLogsPercent},
 		value{Phrase: "new errors from {}%, until", Value: config.FullEventsPercent},
-		value{Phrase: "Give the disk {} times this", Value: diskFactor},
-		value{Phrase: "At least `{}`; `0` turns", Value: size(config.MinDatabaseBytes)},
+		value{Phrase: "unless the files pass {} times `MAX_DATABASE_SIZE`", Value: diskFactor},
+		value{Phrase: "At least `{}`. |", Value: size(config.MinDatabaseBytes)},
 		value{Phrase: "keeping the newest {} of each issue", Value: config.OldEventsPerIssue},
 		value{Phrase: "The first {} always run", Value: numberWord(store.CleanupAlwaysSteps)},
 		value{Phrase: "only until the data is back at {}%.", Value: config.CleanupStopPercent},
@@ -98,29 +104,37 @@ func TestDocsValues(t *testing.T) {
 
 	uid := captured(t, "Dockerfile", `(?m)^USER (\d+):`)
 	grace := captured(t, "compose.yml", `stop_grace_period: (\d+)s`)
+	logSize := captured(t, "compose.yml", `max-size: (\d+)m`)
+	logFiles := captured(t, "compose.yml", `max-file: "(\d+)"`)
+	memory := captured(t, "compose.yml", `mem_limit: (\d+)m`)
 
 	fixtures.DocValues(t, "docs/deployment.md",
 		value{Phrase: "an unprivileged user (uid {})", Value: uid},
 		value{Phrase: "`sudo chown {}:", Value: uid},
 		value{Phrase: "`compose.yml` gives it {} s", Value: grace},
+		value{Phrase: "| Memory | {} MB |", Value: memory},
+		value{Phrase: "Give the container {} MB: `compose.yml`", Value: memory},
+		value{Phrase: "sets `mem_limit: {}m`", Value: memory},
+		value{Phrase: "with `docker run` add `--memory {}m`", Value: memory},
+		value{Phrase: "by CPU, in a {} MB container", Value: memory},
 		value{Phrase: "add `--stop-timeout {}`", Value: grace},
+		value{Phrase: "keeps at most {} files of", Value: logFiles},
+		value{Phrase: "files of {} MB (`json-file`)", Value: logSize},
+		value{Phrase: "`--log-opt max-size={}m ", Value: logSize},
+		value{Phrase: "--log-opt max-file={}`", Value: logFiles},
 		value{Phrase: "ADMIN_PASSWORD=<at least {} characters>", Value: config.MinPasswordLength},
 		value{Phrase: "open `https://errors.example.com` and log in as `{}`.", Value: config.DefaultAdminEmail},
 		value{Phrase: "request bodies up to {} MB", Value: ingest.MaxBodyBytes >> 20},
 		value{Phrase: "max_size {}MB", Value: ingest.MaxBodyBytes >> 20},
 		value{Phrase: "client_max_body_size {}m;", Value: ingest.MaxBodyBytes >> 20},
 		value{Phrase: "**admin** ({})", Value: store.RoleSummaries[store.RoleAdmin]},
-		value{Phrase: "**user** ({})", Value: store.RoleSummaries[store.RoleUser]},
-		value{Phrase: "the server stays under {}% of the container", Value: config.ContainerMemoryPercent},
-		value{Phrase: "or about {} MB without one", Value: config.DefaultMemoryLimit >> 20},
-		value{Phrase: "| Disk | {} × `MAX_DATABASE_SIZE`", Value: diskFactor},
+		value{Phrase: "**user** ({}). A user sees only", Value: store.RoleSummaries[store.RoleUser]},
 		value{Phrase: "the authorized redirect URI `<PUBLIC_URL>{}`", Value: config.GoogleRedirectPath},
 		value{Phrase: "(for example `https://errors.example.com{}`)", Value: config.GoogleRedirectPath},
 	)
 
 	fixtures.DocValues(t, "docs/sdk.md",
 		value{Phrase: "(`{}` for a new one)", Value: notifyLevels},
-		value{Phrase: "its issue stores {} events a minute", Value: config.EventsPerIssuePerMinute},
 	)
 
 	fixtures.DocValues(t, "docs/ui.md",
@@ -135,6 +149,8 @@ func TestDocsValues(t *testing.T) {
 	fixtures.DocValues(t, "README.md",
 		value{Phrase: "ADMIN_PASSWORD='<at least {} characters>'", Value: config.MinPasswordLength},
 		value{Phrase: "log in as `{}` with that password", Value: config.DefaultAdminEmail},
+		value{Phrase: "--stop-timeout {} \\", Value: grace},
+		value{Phrase: "--memory {}m --stop-timeout", Value: memory},
 	)
 	fixtures.DocValues(t, "skills/exceptic/SKILL.md",
 		value{Phrase: "`ADMIN_PASSWORD` ({}+ characters)", Value: config.MinPasswordLength},

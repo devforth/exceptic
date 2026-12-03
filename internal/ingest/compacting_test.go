@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/devforth/exceptic/internal/fixtures"
+	"github.com/devforth/exceptic/internal/storage/database"
+	"github.com/devforth/exceptic/internal/storage/store"
 	"github.com/devforth/exceptic/internal/storage/storetest"
 )
 
@@ -47,28 +49,37 @@ func TestEnvelopeAcceptedDuringCompaction(t *testing.T) {
 	}
 }
 
-// At shutdown the pipeline stores the queue in memory before it stops, past a
-// compaction that still holds ingest's writes.
-func TestShutdownStoresTheQueue(t *testing.T) {
+// At shutdown the queue in memory goes to disk, past a compaction that holds
+// ingest's writes; the next start stores it.
+func TestShutdownSpillsTheQueue(t *testing.T) {
 	db := storetest.Open(t)
 	storetest.AddProjects(t, db, fixtures.Projects())
 
-	pipeline := NewPipeline(slog.New(slog.DiscardHandler), testSettings(), fixtures.Projects(), db, StoreSink{Logger: slog.New(slog.DiscardHandler)})
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
+	start := func(narrow bool) (*testServer, context.CancelFunc, chan struct{}) {
+		pipeline := NewPipeline(slog.New(slog.DiscardHandler), testSettings(), fixtures.Projects(), db, StoreSink{Logger: slog.New(slog.DiscardHandler)})
 
-	go func() { defer close(done); pipeline.Run(ctx) }()
+		// One envelope parsed and one batch at a time: most stay queued while the writer is held.
+		if narrow {
+			pipeline.BatchSize, pipeline.ParseBytes = 1, 1
+		}
 
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+
+		go func() { defer close(done); pipeline.Run(ctx) }()
+
+		router := http.NewServeMux()
+		router.Handle("/api/{projectID}/envelope/{$}", pipeline.Handler())
+
+		return &testServer{t: t, handler: pipeline.Handler(), pipeline: pipeline, db: db, router: router}, cancel, done
+	}
+
+	const sent = 200
+
+	server, cancel, done := start(true)
 	release := db.HoldIngest()
 
-	defer release()
-
-	router := http.NewServeMux()
-	router.Handle("/api/{projectID}/envelope/{$}", pipeline.Handler())
-
-	server := &testServer{t: t, handler: pipeline.Handler(), pipeline: pipeline, db: db, router: router}
-
-	for range 3 {
+	for range sent {
 		expectAnswer(t, server.post("1", fixtures.BackendKey, eventEnvelope()), http.StatusOK, "", "")
 	}
 
@@ -80,11 +91,60 @@ func TestShutdownStoresTheQueue(t *testing.T) {
 		t.Fatal("the pipeline did not stop")
 	}
 
-	if left := db.InboxBytes(); left != 0 {
-		t.Errorf("%d bytes of the queue left at shutdown", left)
+	release()
+
+	if db.MemoryInboxBytes() != 0 {
+		t.Errorf("%d bytes left in memory at shutdown", db.MemoryInboxBytes())
 	}
 
-	if events, _ := server.stored(); len(events) != 3 {
-		t.Errorf("%d events stored at shutdown, want 3", len(events))
+	if counted := countedEvents(t, db); db.DiskInboxBytes() == 0 || counted == sent {
+		t.Fatalf("%d events counted, %d bytes on disk: nothing was spilled", counted, db.DiskInboxBytes())
 	}
+
+	server, cancel, done = start(false)
+
+	defer func() { cancel(); <-done }()
+
+	server.waitStored()
+
+	if counted := countedEvents(t, db); counted != sent || db.InboxBytes() != 0 {
+		t.Errorf("%d events counted after the next start, want %d; %d bytes left", counted, sent, db.InboxBytes())
+	}
+}
+
+// What does not fit in memory goes to disk and is stored from there.
+func TestQueueSpillsToDiskAndIsStored(t *testing.T) {
+	server := newTestServer(t, testSettings())
+	server.pipeline.MaxInboxBytes = 0
+
+	const sent = 50
+
+	for range sent {
+		expectAnswer(t, server.post("1", fixtures.BackendKey, eventEnvelope()), http.StatusOK, "", "")
+	}
+
+	server.waitStored()
+
+	if counted := countedEvents(t, server.db); counted != sent || server.db.InboxBytes() != 0 {
+		t.Errorf("%d events counted of %d, %d bytes left", counted, sent, server.db.InboxBytes())
+	}
+}
+
+// countedEvents sums the issues' event counts: an issue stores 10 events a minute, counting the rest.
+func countedEvents(t *testing.T, db *database.Store) int {
+	t.Helper()
+
+	issues, err := db.ListIssues(context.Background(), store.IssueFilter{Limit: 100})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	counted := 0
+
+	for _, issue := range issues {
+		counted += issue.EventCount
+	}
+
+	return counted
 }

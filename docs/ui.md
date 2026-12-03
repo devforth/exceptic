@@ -12,10 +12,10 @@ A project is one service (backend, frontend, worker) with its own DSN. Deleting 
 | DSN | The address the app's Sentry SDK sends to. Safe to put in browser code: it only allows sending to this project. Reset DSN on the Installation page gives a new one and stops the old one; the project shows as connected again once an app sends with the new one. |
 | Paused | While paused, nothing the project's apps send is stored or notified. |
 | Logs | Log levels to store; others are dropped. Errors of every level are always stored. |
-| Disk share | The part of MAX_DATABASE_SIZE the project may take. When it reaches 90% of it, the project's own oldest data is deleted down to 70% of its share, so a flood in one project does not push out the others. 100% means no limit of its own. |
+| Disk share | The part of MAX_DATABASE_SIZE the project may take. When it reaches 90% of it, the project's own least useful data ([Retention](configuration.md#retention)) is deleted down to 70% of its share, so a flood in one project does not push out the others. 100% means no limit of its own. Only admins change it. |
 | Allowed domains | Sites whose browsers may send to the project, e.g. `https://app.example.com` or `https://*.example.com`. Empty: any site. Backend apps are not checked. |
 | History kept | The oldest record of each kind still stored. When the database is full, the least useful data goes first ([Retention](configuration.md#retention)). |
-| Dropped | The logs and events sent and not stored since the first of them, kept across restarts until none is dropped for 7 days. A project that only had whole requests refused (too large, unreadable, not received whole) shows only the last 24 hours. Under the storage bar, the same for all projects you see together, since the earliest of them. |
+| Dropped | The logs and events not stored, or held back by the app's SDK, since the first of them, kept across restarts until none is dropped for 7 days. A project that only had whole requests refused (too large, unreadable, not received whole, server busy) shows only the last 24 hours. Under the storage bar, the same for all projects you see together, since the earliest of them. |
 | Dropped by reason | What was sent in the last 24 hours and not stored, by reason (below). Resets on restart. |
 
 ## Dropped
@@ -25,10 +25,10 @@ Why something sent was not stored.
 | Reason | |
 |---|---|
 | rate limit | Over `RATE_LIMIT_EVENTS_PER_MINUTE` or `RATE_LIMIT_LOGS_PER_MINUTE`; the SDK pauses until the minute ends. |
-| over its part of the queue | The queue was half full and the project held its part of it ([Ingest](configuration.md#ingest)), so one flooding project does not hold back the others. |
+| over its part of the queue | The queue was filling up and the project held its part of it ([Ingest](configuration.md#ingest)), so one flooding project does not hold back the others. |
 | queue full, storing behind | The whole queue was full: the server receives faster than it stores ([Ingest](configuration.md#ingest)). |
 | database full, the cleanup catching up | The data reached `MAX_DATABASE_SIZE` before the cleanup freed room; logs stop first, errors a little later. |
-| server busy | Too many requests being read at once, or the database failing. |
+| server busy | Too many requests being read at once, the database failing, or the server stopping. |
 | too large | A request over the size a request may have. |
 | unreadable | Not a Sentry envelope, or a body that cannot be decoded. |
 | not received whole | The body arrived too slowly, or the app hung up. |
@@ -39,7 +39,7 @@ Why something sent was not stored.
 
 A connection sends new issues, and issues that came back, to an email address, a Telegram chat or a Slack channel. It sends at most 5 a minute for each project; the rest come as one summary ("backend: 120 more issues in the last 1 minute").
 
-It also tells when a project's data was dropped (first time in 24 hours) and when the cleanup deleted data. Each email has a link to unsubscribe.
+It also tells when a project's data was dropped (first time in 24 hours) and when the cleanup deleted data. With PUBLIC_URL set, each notification email has a link to unsubscribe, which pauses every connection that sends to that address.
 
 | Field | |
 |---|---|
@@ -58,14 +58,14 @@ It also tells when a project's data was dropped (first time in 24 hours) and whe
 ## Users
 
 - An admin changes every other user.
-- A user sees only the users of the role user they share a project with, and changes them only when they have all of that user's projects.
-- Everyone changes their own name and password on the **Account** page. The email never changes: for another one, delete the user and add a new one.
+- A user sees only the users of the role user they share a project with. They change those users' access to their own projects, and the name, role, password or deletion only when they have all of that user's projects.
+- Everyone changes their own name and password on the **Account** page.
 
-The user's page also shows their sessions, the newest 100 sign-ins and the newest 100 refused attempts.
+The user's page, and the Account page for yourself, also shows their sessions, the newest 100 sign-ins and the newest 100 refused attempts. A session can be disconnected there (not the one you use), and a linked Google account unlinked: its sessions end and Google links again only after a sign-in with the password. On another user's page only when you have all of their projects.
 
 | Field | |
 |---|---|
-| Email | The login. Set once, when the user is added. |
+| Email | The login. Set once, when the user is added; for another one, delete the user and add a new one. |
 | Role | What the user may do. An admin gives admin or user; a user gives user only. |
 | Projects | Projects the user sees, in the UI and through their coding agents. Only for the role user: an admin sees every project. All projects includes ones added later. |
 
@@ -73,6 +73,6 @@ The user's page also shows their sessions, the newest 100 sign-ins and the newes
 
 Every change made in the UI, by a coding agent or through the REST API: when, who, from which IP address, what record and which fields changed (before and after). Entries are never deleted.
 
-Recorded: issue statuses and deletes, deleted logs, projects, notification connections, users (added, changed, password reset, deleted, sessions ended, agents disconnected). Not recorded: changes to your own account, test messages and failed attempts. Passwords and tokens are never stored; a changed one shows as `[replaced]`. A DSN reset keeps the old and the new DSN. A request that changed several records (a bulk resolve) is one entry with the list of its records.
+Recorded: issue statuses and deletes, deleted logs, projects, notification connections, users (added, changed, password reset, deleted, sessions ended, Google unlinked, agents disconnected). Not recorded: changes to your own account, test messages and failed attempts. Passwords and tokens are never stored; a changed one shows as `[replaced]`. A DSN reset keeps the old and the new DSN. A request that changed several records (a bulk resolve) is one entry with the list of its records.
 
 An admin sees every entry. A user sees the entries of their projects; changes made by people they do not see on the Users page (admins, users of other projects) show only as "Admin" or "User", without email or IP.

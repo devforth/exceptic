@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -415,6 +416,23 @@ func TestInboxFailure(t *testing.T) {
 	}
 }
 
+// An envelope that comes while the server stops is a 503 that pauses no
+// category, so the SDK sends again as soon as the server is back.
+func TestStoppingIsServiceUnavailable(t *testing.T) {
+	server := newTestServer(t, testSettings())
+	server.db.CloseInbox()
+
+	response := server.post("1", fixtures.BackendKey, eventEnvelope())
+
+	if response.Code != http.StatusServiceUnavailable || response.Header().Get("Retry-After") != errStopping.retryAfter {
+		t.Errorf("got %d, Retry-After %q", response.Code, response.Header().Get("Retry-After"))
+	}
+
+	if limits := response.Header().Get("X-Sentry-Rate-Limits"); limits != "" {
+		t.Errorf("X-Sentry-Rate-Limits %q pauses the SDK for a stop", limits)
+	}
+}
+
 // A project is connected at its first request with its key, of any kind:
 // SDKs send a session at start, long before an error. The time is written
 // once; later envelopes write nothing.
@@ -558,6 +576,106 @@ func TestStalledBrotliHoldsOnlyItsBytes(t *testing.T) {
 	if held := used(); held != 0 {
 		t.Errorf("%d bytes still reserved", held)
 	}
+}
+
+// A body that declares 2 MB and stalls after 10 bytes holds only a small
+// buffer, so idle connections cannot take a project's reading budget.
+func TestStalledBodyHoldsOnlyItsBytes(t *testing.T) {
+	budget := newReadBudget(MaxReadingBytes, MaxProjectReadingBytes)
+	stalled := MaxProjectReadingBytes / (2 << 20)
+	declared := MaxProjectReadingBytes/stalled - 1 // together, at their Content-Length, the project's whole budget
+
+	for range stalled {
+		stop := stalledBody(budget, 1, declared, 10)
+
+		defer stop()
+	}
+
+	time.Sleep(50 * time.Millisecond)
+
+	if held := usedBy(budget, 1); held > int64(stalled)*64<<10 {
+		t.Errorf("%d bodies that sent 10 bytes each hold %d bytes", stalled, held)
+	}
+
+	body := &requestBody{stream: bytes.NewReader(make([]byte, 1000)), declared: 1000}
+
+	defer body.close()
+
+	if _, err := body.readAll(budget, 1); err != nil {
+		t.Errorf("%d stalled bodies block the project's next 1 KB envelope: %v", stalled, err)
+	}
+}
+
+// A body sent as is ends in a buffer of its Content-Length and one byte
+// more, which the queue keeps without a copy, however large.
+func TestBodyBufferFitsItsLength(t *testing.T) {
+	for _, size := range []int{1000, 100 << 10, 3 << 20} {
+		budget := newReadBudget(MaxReadingBytes, MaxProjectReadingBytes)
+		body := &requestBody{stream: bytes.NewReader(make([]byte, size)), declared: size}
+
+		data, err := body.readAll(budget, 1)
+		body.close()
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if len(data) != size || cap(data) != size+1 {
+			t.Errorf("a body of %d bytes: length %d, capacity %d", size, len(data), cap(data))
+		}
+	}
+}
+
+// A body refused by the budget allocates nothing near its Content-Length.
+func TestRefusedBodyAllocatesLittle(t *testing.T) {
+	budget := newReadBudget(MaxReadingBytes, 0)
+
+	var before, after runtime.MemStats
+
+	runtime.ReadMemStats(&before)
+
+	body := &requestBody{stream: bytes.NewReader(nil), declared: 2 << 20}
+	_, err := body.readAll(budget, 1)
+
+	runtime.ReadMemStats(&after)
+
+	if !errors.Is(err, errBusy) {
+		t.Fatalf("got %v, want errBusy", err)
+	}
+
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<10 {
+		t.Errorf("a refused body allocated %d bytes", allocated)
+	}
+}
+
+// stalledBody reads a body declaring declared bytes that sends sent bytes and stalls, until stop.
+func stalledBody(budget *readBudget, projectID, declared, sent int) (stop func()) {
+	reader, writer := io.Pipe()
+	body := &requestBody{stream: reader, declared: declared}
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		_, _ = body.readAll(budget, projectID)
+	}()
+
+	go func() { _, _ = writer.Write(make([]byte, sent)) }()
+
+	return func() {
+		_ = writer.Close()
+
+		<-done
+
+		body.close()
+	}
+}
+
+func usedBy(budget *readBudget, projectID int) int64 {
+	budget.mutex.Lock()
+	defer budget.mutex.Unlock()
+
+	return budget.usedBy[projectID]
 }
 
 // Credentials of the monitored app's users never reach the database (and so

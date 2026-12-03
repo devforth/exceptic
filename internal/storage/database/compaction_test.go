@@ -632,6 +632,65 @@ func TestCompactionHoldsIngestThroughItsParts(t *testing.T) {
 	}
 }
 
+// The compaction after a run stops holding ingest once a flood starts: after its part the
+// waiting batch is written and it stays pending there, for the next quiet pass.
+func TestCompactionAfterARunStopsWhenAFloodStarts(t *testing.T) {
+	database, engine := openRecording(t, t.TempDir())
+	liveData(t, database)
+	run := pendingRun(t, database)
+	database.CompactionHoldsIngest = true
+
+	defer func(was time.Duration) { quietFor = was }(quietFor)
+
+	quietFor = time.Hour
+
+	database.lastAppend.Store(0)
+	engine.taken()
+
+	var parts atomic.Int32
+
+	written := make(chan int32, 1)
+
+	database.whileCompacting = func() {
+		if parts.Add(1) != 1 {
+			return
+		}
+
+		if _, err := database.Append(1, scenarioNow, []byte(`{}`)); err != nil {
+			t.Error(err)
+		}
+
+		go func() {
+			if _, err := database.Write([]Envelope{{}}); err != nil {
+				t.Error(err)
+			}
+
+			written <- parts.Load()
+		}()
+	}
+
+	compactCleanups(t, database)
+
+	var partsBeforeWrite int32
+
+	select {
+	case partsBeforeWrite = <-written:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the batch was never written")
+	}
+
+	first := engine.taken()
+	compaction := storedRun(t, database, run.Sequence).Compaction
+
+	if parts.Load() != 1 || partsBeforeWrite != 1 {
+		t.Errorf("the flood started in part 1, yet the compaction ran %d parts holding ingest (the batch waited for %d)", parts.Load(), partsBeforeWrite)
+	}
+
+	if compaction.Status != store.CompactionPending || compaction.Progress == nil || len(first) == 0 || !bytes.Equal(compaction.Progress.Reached, first[0].upper) {
+		t.Errorf("want pending at the first part's end, got status %s after %d parts", compaction.Status, len(first))
+	}
+}
+
 // At shutdown EndHolds lets the writer past a compaction, so the queue in
 // memory is stored instead of waiting for a compaction that cannot be cut short.
 func TestEndHoldsLetsTheWriterPast(t *testing.T) {
