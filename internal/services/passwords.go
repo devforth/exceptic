@@ -22,10 +22,7 @@ const passwordScheme = "pbkdf2-sha256"
 // pbkdf2-sha256$<iterations>$<salt>$<key>, a random salt per password.
 func hashPassword(password string) (string, error) {
 	salt := make([]byte, 16)
-
-	if _, err := rand.Read(salt); err != nil {
-		return "", err
-	}
+	_, _ = rand.Read(salt) // never fails since Go 1.24
 
 	key, err := pbkdf2.Key(sha256.New, password, salt, PasswordIterations, 32)
 

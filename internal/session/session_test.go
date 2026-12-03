@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/devforth/exceptic/internal/services"
@@ -28,11 +29,7 @@ type slowPasswords struct {
 
 func (passwords *slowPasswords) wait() {
 	passwords.checks.Add(1)
-
-	select {
-	case <-passwords.released:
-	case <-time.After(time.Second):
-	}
+	<-passwords.released
 }
 
 func (passwords *slowPasswords) Authenticate(context.Context, string, string) (store.User, bool, error) {
@@ -59,39 +56,35 @@ func TestConcurrentAttemptsLimited(t *testing.T) {
 	const attempts = 40
 
 	for _, change := range []bool{false, true} {
-		passwords := &slowPasswords{released: make(chan struct{})}
+		synctest.Test(t, func(t *testing.T) {
+			passwords := &slowPasswords{released: make(chan struct{})}
 
-		auth := testAuth(passwords, attempts)
+			auth := testAuth(passwords, attempts)
 
-		var group sync.WaitGroup
+			var group sync.WaitGroup
 
-		for range attempts {
-			group.Go(func() {
-				request := httptest.NewRequest(http.MethodPost, "/login", nil)
+			for range attempts {
+				group.Go(func() {
+					request := httptest.NewRequest(http.MethodPost, "/login", nil)
 
-				if change {
-					_, _ = auth.ChangePassword(httptest.NewRecorder(), request, store.User{Email: "admin"}, "guess", "new password", "new password")
-				} else {
-					_, _ = auth.Login(httptest.NewRecorder(), request, "admin", "guess")
-				}
-			})
-		}
-
-		// Release the checks once the allowed ones and any extra had time to start.
-		go func() {
-			for passwords.checks.Load() < MaxLoginFailures {
-				time.Sleep(time.Millisecond)
+					if change {
+						_, _ = auth.ChangePassword(httptest.NewRecorder(), request, store.User{Email: "admin"}, "guess", "new password", "new password")
+					} else {
+						_, _ = auth.Login(httptest.NewRecorder(), request, "admin", "guess")
+					}
+				})
 			}
 
-			time.Sleep(50 * time.Millisecond)
+			// Every attempt was refused or holds its check.
+			synctest.Wait()
+
+			if checks := passwords.checks.Load(); checks != MaxLoginFailures {
+				t.Errorf("change password %v: %d password checks, want %d", change, checks, MaxLoginFailures)
+			}
+
 			close(passwords.released)
-		}()
-
-		group.Wait()
-
-		if checks := passwords.checks.Load(); checks != MaxLoginFailures {
-			t.Errorf("change password %v: %d password checks, want %d", change, checks, MaxLoginFailures)
-		}
+			group.Wait()
+		})
 	}
 }
 
@@ -336,31 +329,47 @@ func TestKnownDevice(t *testing.T) {
 // A check waits for a place at most checkWait and is then refused like a
 // blocked one, while a known device has a place of its own.
 func TestPasswordCheckWait(t *testing.T) {
-	passwords := &stampedPasswords{stamps: map[string]string{"admin": "stamp-1"}}
-	auth := testAuth(passwords, 1)
-	auth.checkWait = 20 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		passwords := &stampedPasswords{stamps: map[string]string{"admin": "stamp-1"}}
+		auth := testAuth(passwords, 1)
 
-	auth.checks <- struct{}{} // a stranger's check that does not end
+		auth.checks <- struct{}{} // a stranger's check that does not end
 
-	login := httptest.NewRecorder()
-	auth.setDeviceCookie(login, httptest.NewRequest(http.MethodPost, "/login", nil), "admin", time.Now())
+		login := httptest.NewRecorder()
+		auth.setDeviceCookie(login, httptest.NewRequest(http.MethodPost, "/login", nil), "admin", time.Now())
 
-	device := login.Result().Cookies()[0]
+		device := login.Result().Cookies()[0]
+		began := time.Now()
 
-	if result, err := auth.Login(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/login", nil), "admin", "guess"); result != LoginBlocked || err != nil {
-		t.Fatalf("a check with no place: %v %v, want blocked", result, err)
-	}
+		if result, err := auth.Login(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/login", nil), "admin", "guess"); result != LoginBlocked || err != nil {
+			t.Fatalf("a check with no place: %v %v, want blocked", result, err)
+		}
 
-	change := httptest.NewRequest(http.MethodPost, "/account/password", nil)
+		if waited := time.Since(began); waited != passwordCheckWait {
+			t.Errorf("a check with no place waited %v, want %v", waited, passwordCheckWait)
+		}
 
-	if problems, err := auth.ChangePassword(httptest.NewRecorder(), change, store.User{Email: "admin"}, "guess", "new", "new"); !errors.Is(err, ErrTooManyAttempts) {
-		t.Fatalf("a password change with no place: %v %v", problems, err)
-	}
+		change := httptest.NewRequest(http.MethodPost, "/account/password", nil)
+		began = time.Now()
 
-	if result, err := auth.Login(httptest.NewRecorder(), deviceRequest(device.Value), "admin", "typo"); result != LoginWrongCredentials || err != nil {
-		t.Fatalf("the owner's browser waits behind strangers: %v %v", result, err)
-	}
+		if problems, err := auth.ChangePassword(httptest.NewRecorder(), change, store.User{Email: "admin"}, "guess", "new", "new"); !errors.Is(err, ErrTooManyAttempts) {
+			t.Fatalf("a password change with no place: %v %v", problems, err)
+		}
+
+		if waited := time.Since(began); waited != passwordCheckWait {
+			t.Errorf("a password change with no place waited %v, want %v", waited, passwordCheckWait)
+		}
+
+		began = time.Now()
+
+		if result, err := auth.Login(httptest.NewRecorder(), deviceRequest(device.Value), "admin", "typo"); result != LoginWrongCredentials || err != nil || time.Since(began) != 0 {
+			t.Fatalf("the owner's browser waits behind strangers: %v %v after %v", result, err, time.Since(began))
+		}
+	})
 }
+
+// checkTime is how long a check of busyPasswords takes.
+const checkTime = 20 * time.Millisecond
 
 // busyPasswords refuses every password and records how many checks overlap.
 type busyPasswords struct {
@@ -380,7 +389,7 @@ func (passwords *busyPasswords) Authenticate(context.Context, string, string) (s
 		}
 	}
 
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(checkTime)
 
 	return store.User{}, false, nil
 }
@@ -395,28 +404,42 @@ func (passwords *busyPasswords) ChangeOwnEmail(context.Context, store.User, stri
 	return services.Problems{"current_password": "wrong"}, true, "", nil
 }
 
-// Password checks from many networks at once take only their share of cores.
+// Password checks from many networks at once take only their share of cores;
+// the others wait for a place and are checked as places come free.
 func TestPasswordChecksCapped(t *testing.T) {
-	const places = 2
+	const places, attempts = 2, 8
 
-	passwords := &busyPasswords{}
-	auth := testAuth(passwords, places)
+	synctest.Test(t, func(t *testing.T) {
+		passwords := &busyPasswords{}
+		auth := testAuth(passwords, places)
+		began := time.Now()
 
-	var group sync.WaitGroup
+		var (
+			group   sync.WaitGroup
+			checked atomic.Int32
+		)
 
-	for index := range 8 {
-		group.Go(func() {
-			request := httptest.NewRequest(http.MethodPost, "/login", nil)
-			request.RemoteAddr = network(index).String() + ":1234"
-			_, _ = auth.Login(httptest.NewRecorder(), request, fmt.Sprintf("user%d", index), "guess")
-		})
-	}
+		for index := range attempts {
+			group.Go(func() {
+				request := httptest.NewRequest(http.MethodPost, "/login", nil)
+				request.RemoteAddr = network(index).String() + ":1234"
 
-	group.Wait()
+				if result, _ := auth.Login(httptest.NewRecorder(), request, fmt.Sprintf("user%d", index), "guess"); result == LoginWrongCredentials {
+					checked.Add(1)
+				}
+			})
+		}
 
-	if most := passwords.most.Load(); most != places {
-		t.Errorf("%d checks at once, want %d", most, places)
-	}
+		group.Wait()
+
+		if most := passwords.most.Load(); most != places {
+			t.Errorf("%d checks at once, want %d", most, places)
+		}
+
+		if count, took := checked.Load(), time.Since(began); count != attempts || took != attempts/places*checkTime {
+			t.Errorf("%d of %d attempts checked in %v, want all in %v", count, attempts, took, attempts/places*checkTime)
+		}
+	})
 }
 
 // A cookie not signed for the typed email is refused before the user is

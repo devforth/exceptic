@@ -1,9 +1,7 @@
 package oauth
 
 import (
-	"crypto/sha256"
 	"crypto/subtle"
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"time"
@@ -12,6 +10,8 @@ import (
 	"github.com/devforth/exceptic/internal/server"
 
 	"github.com/devforth/exceptic/internal/storage/store"
+
+	"golang.org/x/oauth2"
 )
 
 // token trades a code or a refresh token for new tokens.
@@ -76,16 +76,11 @@ func (authorization *Server) redeemCode(r *http.Request) (map[string]any, error)
 		return nil, oauthError("invalid_grant", "the code was issued for another client_id or redirect_uri")
 	}
 
-	if !validVerifier(form.Get("code_verifier")) || subtle.ConstantTimeCompare([]byte(pkceChallenge(form.Get("code_verifier"))), []byte(code.CodeChallenge)) != 1 {
+	if !validVerifier(form.Get("code_verifier")) || subtle.ConstantTimeCompare([]byte(oauth2.S256ChallengeFromVerifier(form.Get("code_verifier"))), []byte(code.CodeChallenge)) != 1 {
 		return nil, oauthError("invalid_grant", "code_verifier does not match the code challenge")
 	}
 
-	access, refresh, tokens, err := authorization.newTokens()
-
-	if err != nil {
-		return nil, err
-	}
-
+	access, refresh, tokens := authorization.newTokens()
 	grant := store.Grant{UserID: code.UserID, Kind: store.GrantOAuth, ClientID: code.ClientID, Name: clientName(code.ClientName), CreatedAt: authorization.now()}
 
 	if _, err := authorization.Store.CreateGrant(r.Context(), grant, tokens); err != nil {
@@ -110,13 +105,8 @@ func (authorization *Server) refresh(r *http.Request) (map[string]any, error) {
 		return nil, oauthError("invalid_grant", "the refresh token is invalid")
 	}
 
-	access, refresh, tokens, err := authorization.newTokens()
-
-	if err != nil {
-		return nil, err
-	}
-
-	err = authorization.Store.RotateGrant(r.Context(), form.Get("client_id"), secret.Hash(presented), tokens, authorization.now())
+	access, refresh, tokens := authorization.newTokens()
+	err := authorization.Store.RotateGrant(r.Context(), form.Get("client_id"), secret.Hash(presented), tokens, authorization.now())
 
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, oauthError("invalid_grant", "the refresh token is invalid, used or disconnected: connect again")
@@ -129,22 +119,15 @@ func (authorization *Server) refresh(r *http.Request) (map[string]any, error) {
 	return tokenResponse(access, refresh), nil
 }
 
-func (authorization *Server) newTokens() (access, refresh string, tokens store.GrantTokens, err error) {
-	if access, err = newSecret(accessPrefix); err != nil {
-		return "", "", tokens, err
-	}
-
-	if refresh, err = newSecret(refreshPrefix); err != nil {
-		return "", "", tokens, err
-	}
-
+func (authorization *Server) newTokens() (access, refresh string, tokens store.GrantTokens) {
+	access, refresh = newSecret(accessPrefix), newSecret(refreshPrefix)
 	now := authorization.now()
 	tokens = store.GrantTokens{
 		AccessHash: secret.Hash(access), AccessExpiresAt: now.Add(accessTokenTTL),
 		RefreshHash: secret.Hash(refresh), RefreshExpiresAt: now.Add(refreshTokenTTL),
 	}
 
-	return access, refresh, tokens, nil
+	return access, refresh, tokens
 }
 
 func tokenResponse(access, refresh string) map[string]any {
@@ -154,10 +137,4 @@ func tokenResponse(access, refresh string) map[string]any {
 		"expires_in":    int(accessTokenTTL / time.Second),
 		"refresh_token": refresh,
 	}
-}
-
-func pkceChallenge(verifier string) string {
-	sum := sha256.Sum256([]byte(verifier))
-
-	return base64.RawURLEncoding.EncodeToString(sum[:])
 }

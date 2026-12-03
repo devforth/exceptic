@@ -272,9 +272,7 @@ func deviceKey(secretKey string) []byte {
 		return key
 	}
 
-	sum := sha256.Sum256([]byte("login device\x00" + secretKey))
-
-	return sum[:]
+	return secret.Derive(secretKey, "login device")
 }
 
 // sessionStore keeps the logins and the sign-in log: services.Sessions.

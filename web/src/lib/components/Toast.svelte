@@ -8,6 +8,7 @@ on white: a round status mark and a time bar in the tone's color (success, error
 -->
 <script lang="ts">
 	import { flip } from 'svelte/animate';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import { fade, fly } from 'svelte/transition';
 	import { toast, type ToastStore } from '#lib/toast.svelte.ts';
 	import Icon from './Icon.svelte';
@@ -17,9 +18,7 @@ on white: a round status mark and a time bar in the tone's color (success, error
 
 	let { position = 'bottom-right', toasts = toast }: Props = $props();
 
-	const reducedMotion =
-		typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-	const motion = reducedMotion ? 0 : 1;
+	const motion = $derived(prefersReducedMotion.current ? 0 : 1);
 	const fromBelow = $derived(position.startsWith('bottom'));
 
 	// Literal class names, so Tailwind builds them.

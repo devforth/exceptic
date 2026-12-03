@@ -44,7 +44,9 @@ func newFakeGoogle(t *testing.T) *fakeGoogle {
 
 		payload, _ := json.Marshal(google.account)
 		token := "e30." + base64.RawURLEncoding.EncodeToString(payload) + ".signature"
-		_ = json.NewEncoder(w).Encode(map[string]string{"id_token": token})
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "access-1", "token_type": "Bearer", "id_token": token})
 	}))
 	t.Cleanup(google.Close)
 

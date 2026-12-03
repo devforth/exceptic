@@ -82,12 +82,13 @@ git tag -a "$tag" -m "$tag"
 git push --quiet origin "$tag"
 echo "published $image:$version and tagged $tag"
 
-# The GitHub release: the commits since the previous tag, without the task reference.
-previous=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || true)
+# The GitHub release: the commits since the last release (the base of the version too), without merges
+# and the task reference.
+previous=$last
 notes=$(mktemp)
 
 if [ -n "$previous" ]; then
-	git log --format='- %s' "$previous..$tag" | sed 's/ DevFo-OSS\/17$//' >"$notes"
+	git log --no-merges --format='- %s' "$previous..$tag" | sed 's/ DevFo-OSS\/17$//' >"$notes"
 else
 	echo "The first release. Run it with Docker: https://github.com/devforth/exceptic/blob/main/docs/deployment.md" >"$notes"
 fi
@@ -121,11 +122,12 @@ def call(url, body, token=None, method="POST"):
     with urllib.request.urlopen(request, timeout=30) as response:
         return json.load(response)
 
-login = call("https://hub.docker.com/v2/users/login", {"username": os.environ["DOCKERHUB_USERNAME"], "password": os.environ["DOCKERHUB_TOKEN"]})
+# Docker Hub documents no route for the description; the token is its documented "Create access token".
+login = call("https://hub.docker.com/v2/auth/token", {"identifier": os.environ["DOCKERHUB_USERNAME"], "secret": os.environ["DOCKERHUB_TOKEN"]})
 readme = re.sub(r"(?m)^[ \t]*<!-- .* -->\n", "", open("docs/dockerhub.md").read())
 call(f"https://hub.docker.com/v2/repositories/{sys.argv[1]}/", {
     "description": "Self-hosted error and log monitoring for the official Sentry SDKs",
     "full_description": readme,
-}, login["token"], "PATCH")
+}, login["access_token"], "PATCH")
 print("Docker Hub description updated")
 EOF

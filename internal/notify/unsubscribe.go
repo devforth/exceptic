@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/url"
+
+	"github.com/devforth/exceptic/internal/platform/secret"
 )
 
 // UnsubscribePath is where the links to stop emails go: <PUBLIC_URL>/unsubscribe/<destination id>?token=…
@@ -21,9 +23,7 @@ func NewUnsubscriber(secretKey string) Unsubscriber {
 		return Unsubscriber{}
 	}
 
-	sum := sha256.Sum256([]byte("unsubscribe\x00" + secretKey))
-
-	return Unsubscriber{key: sum[:]}
+	return Unsubscriber{key: secret.Derive(secretKey, "unsubscribe")}
 }
 
 func (unsubscriber Unsubscriber) token(destinationID string) []byte {

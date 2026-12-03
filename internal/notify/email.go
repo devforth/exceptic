@@ -11,12 +11,15 @@ import (
 	"encoding/hex"
 	"fmt"
 	"html/template"
+	"io"
 	"maps"
 	"mime"
+	"mime/multipart"
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"slices"
 	"strconv"
 	"strings"
@@ -475,12 +478,44 @@ func buildMessage(from string, to []string, subject, text, htmlBody string, extr
 		return nil, fmt.Errorf("sender: %w", err)
 	}
 
-	boundary := randomHex(16)
-	mixedBoundary := randomHex(16)
-	contentType := `multipart/alternative; boundary="` + boundary + `"`
+	var body bytes.Buffer
+
+	outer := multipart.NewWriter(&body)
+	alternative, contentType := outer, "multipart/alternative"
 
 	if len(attachments) > 0 {
-		contentType = `multipart/mixed; boundary="` + mixedBoundary + `"`
+		contentType = "multipart/mixed"
+		boundary := randomHex(16)
+		part, err := outer.CreatePart(textproto.MIMEHeader{"Content-Type": {mime.FormatMediaType("multipart/alternative", map[string]string{"boundary": boundary})}})
+
+		if err != nil {
+			return nil, err
+		}
+
+		alternative = multipart.NewWriter(part)
+		_ = alternative.SetBoundary(boundary) // hex: always a valid boundary
+	}
+
+	for _, part := range [][2]string{{"text/plain", text}, {"text/html", htmlBody}} {
+		if err := writeTextPart(alternative, part[0], part[1]); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := alternative.Close(); err != nil {
+		return nil, err
+	}
+
+	for _, file := range attachments {
+		if err := writeAttachment(outer, file); err != nil {
+			return nil, err
+		}
+	}
+
+	if len(attachments) > 0 {
+		if err := outer.Close(); err != nil {
+			return nil, err
+		}
 	}
 
 	var message bytes.Buffer
@@ -493,7 +528,7 @@ func buildMessage(from string, to []string, subject, text, htmlBody string, extr
 		{"Date", time.Now().Format(time.RFC1123Z)},
 		{"Message-ID", "<" + randomHex(16) + "@" + domainOf(sender.Address) + ">"},
 		{"MIME-Version", "1.0"},
-		{"Content-Type", contentType},
+		{"Content-Type", mime.FormatMediaType(contentType, map[string]string{"boundary": outer.Boundary()})},
 	}
 	headers = append(headers, extra...)
 
@@ -501,55 +536,63 @@ func buildMessage(from string, to []string, subject, text, htmlBody string, extr
 		message.WriteString(header[0] + ": " + header[1] + "\r\n")
 	}
 
-	if len(attachments) > 0 {
-		message.WriteString("\r\n--" + mixedBoundary + "\r\n")
-		message.WriteString(`Content-Type: multipart/alternative; boundary="` + boundary + `"` + "\r\n")
-	}
-
-	for _, part := range [][2]string{{"text/plain", text}, {"text/html", htmlBody}} {
-		message.WriteString("\r\n--" + boundary + "\r\n")
-		message.WriteString("Content-Type: " + part[0] + "; charset=utf-8\r\n")
-		message.WriteString("Content-Transfer-Encoding: quoted-printable\r\n\r\n")
-
-		writer := quotedprintable.NewWriter(&message)
-
-		if _, err := writer.Write([]byte(part[1])); err != nil {
-			return nil, err
-		}
-
-		if err := writer.Close(); err != nil {
-			return nil, err
-		}
-	}
-
-	message.WriteString("\r\n--" + boundary + "--\r\n")
-
-	if len(attachments) == 0 {
-		return message.Bytes(), nil
-	}
-
-	for _, file := range attachments {
-		name := mime.QEncoding.Encode("utf-8", file.Name)
-
-		message.WriteString("\r\n--" + mixedBoundary + "\r\n")
-		message.WriteString("Content-Type: " + file.ContentType + "; name=\"" + name + "\"\r\n")
-		message.WriteString("Content-Disposition: attachment; filename=\"" + name + "\"\r\n")
-		message.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
-
-		// Base64 in lines of 76 characters, as MIME requires.
-		encoded := base64.StdEncoding.EncodeToString(file.Data)
-
-		for len(encoded) > 76 {
-			message.WriteString(encoded[:76] + "\r\n")
-			encoded = encoded[76:]
-		}
-
-		message.WriteString(encoded + "\r\n")
-	}
-
-	message.WriteString("\r\n--" + mixedBoundary + "--\r\n")
+	message.WriteString("\r\n")
+	message.Write(body.Bytes())
 
 	return message.Bytes(), nil
+}
+
+func writeTextPart(writer *multipart.Writer, mediaType, text string) error {
+	part, err := writer.CreatePart(textproto.MIMEHeader{
+		"Content-Type":              {mime.FormatMediaType(mediaType, map[string]string{"charset": "utf-8"})},
+		"Content-Transfer-Encoding": {"quoted-printable"},
+	})
+
+	if err != nil {
+		return err
+	}
+
+	encoder := quotedprintable.NewWriter(part)
+
+	if _, err := encoder.Write([]byte(text)); err != nil {
+		return err
+	}
+
+	return encoder.Close()
+}
+
+func writeAttachment(writer *multipart.Writer, file attachment) error {
+	mediaType, params, err := mime.ParseMediaType(file.ContentType)
+
+	if err != nil {
+		return fmt.Errorf("attachment %s: %w", file.Name, err)
+	}
+
+	params["name"] = file.Name
+	part, err := writer.CreatePart(textproto.MIMEHeader{
+		"Content-Type":              {mime.FormatMediaType(mediaType, params)},
+		"Content-Disposition":       {mime.FormatMediaType("attachment", map[string]string{"filename": file.Name})},
+		"Content-Transfer-Encoding": {"base64"},
+	})
+
+	if err != nil {
+		return err
+	}
+
+	// Base64 in lines of 76 characters, as MIME requires.
+	encoded := base64.StdEncoding.EncodeToString(file.Data)
+
+	for len(encoded) > 76 {
+		if _, err := io.WriteString(part, encoded[:76]+"\r\n"); err != nil {
+			return err
+		}
+
+		encoded = encoded[76:]
+	}
+
+	_, err = io.WriteString(part, encoded+"\r\n")
+
+	return err
 }
 
 // deliver talks SMTP: connect (TLS on 465), STARTTLS when offered, AUTH when

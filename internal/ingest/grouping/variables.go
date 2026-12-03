@@ -1,6 +1,7 @@
 package grouping
 
 import (
+	"cmp"
 	"regexp"
 	"strings"
 
@@ -56,7 +57,7 @@ func variable(event *sentry.Event, name string) (value, placeholder string, ok b
 	case "transaction":
 		return event.Transaction, "<no-transaction>", true
 	case "message":
-		return firstNonEmpty(string(event.Message), mainException(event).Value), "<no-message>", true
+		return cmp.Or(string(event.Message), mainException(event).Value), "<no-message>", true
 	case "level":
 		return eventLevel(event), "<no-level>", true
 	case "logger":
@@ -70,11 +71,11 @@ func variable(event *sentry.Event, name string) (value, placeholder string, ok b
 	case "stack.abs_path", "path":
 		frame := crashFrame(event)
 
-		return firstNonEmpty(frame.AbsPath, frame.Filename), "<no-abs-path>", true
+		return cmp.Or(frame.AbsPath, frame.Filename), "<no-abs-path>", true
 	case "stack.filename":
 		frame := crashFrame(event)
 
-		return firstNonEmpty(frame.Filename, frame.AbsPath), "<no-filename>", true
+		return cmp.Or(frame.Filename, frame.AbsPath), "<no-filename>", true
 	case "stack.module", "module":
 		return crashFrame(event).Module, "<no-module>", true
 	case "stack.package", "package":
@@ -94,21 +95,21 @@ func tagValue(event *sentry.Event, name string) string {
 	case "level":
 		return eventLevel(event)
 	case "environment":
-		return firstNonEmpty(event.Environment, sent)
+		return cmp.Or(event.Environment, sent)
 	case "logger":
-		return firstNonEmpty(event.Logger, sent)
+		return cmp.Or(event.Logger, sent)
 	case "transaction":
-		return firstNonEmpty(event.Transaction, sent)
+		return cmp.Or(event.Transaction, sent)
 	case "server_name":
-		return firstNonEmpty(event.ServerName, sent)
+		return cmp.Or(event.ServerName, sent)
 	case "sentry:release":
-		return firstNonEmpty(event.Release, sent)
+		return cmp.Or(event.Release, sent)
 	case "sentry:dist":
 		if event.Release != "" {
-			return firstNonEmpty(event.Dist, sent)
+			return cmp.Or(event.Dist, sent)
 		}
 	case "sentry:user":
-		return firstNonEmpty(userTag(event.User), sent)
+		return cmp.Or(userTag(event.User), sent)
 	case "release", "dist", "user", "filename", "function":
 		return ""
 	}
@@ -200,16 +201,6 @@ func culpritFrame(event *sentry.Event) sentry.Frame {
 	}
 
 	return frames[len(frames)-1]
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-
-	return ""
 }
 
 func lastPathSegment(path string) string {

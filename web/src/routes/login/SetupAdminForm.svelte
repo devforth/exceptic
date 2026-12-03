@@ -3,7 +3,6 @@ The first admin: shown by the login page after a login with ADMIN_EMAIL and ADMI
 the server has no admin. The server creates the admin and logs them in; a full load opens the app.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { limits } from '#lib/api/catalog.gen.ts';
 	import { send } from '#lib/api/client.ts';
 	import { formClasses } from '#lib/components/field.ts';
@@ -15,9 +14,6 @@ the server has no admin. The server creates the admin and logs them in; a full l
 	let email = $state('');
 	let password = $state('');
 	let confirmation = $state('');
-	let element: HTMLFormElement | undefined = $state();
-
-	onMount(() => element?.querySelector<HTMLInputElement>('input[name="email"]')?.focus());
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -30,7 +26,7 @@ the server has no admin. The server creates the admin and logs them in; a full l
 	}
 </script>
 
-<form bind:this={element} onsubmit={submit} class={formClasses}>
+<form onsubmit={submit} class={formClasses}>
 	<p class="text-sm text-muted">
 		This creates the first admin. Choose your email and a password other than ADMIN_PASSWORD.
 	</p>
@@ -41,6 +37,7 @@ the server has no admin. The server creates the admin and logs them in; a full l
 		bind:value={email}
 		autocomplete="username"
 		required
+		autofocus
 		error={form.fields.email}
 	/>
 	<TextField
