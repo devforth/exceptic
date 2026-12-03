@@ -118,8 +118,7 @@ func validAdminEmail(value string) bool {
 	return isEmail || (len(value) <= MaxEmail && adminLoginRe.MatchString(value))
 }
 
-// ValidPasswordLength is the length rule of every password, ADMIN_PASSWORD
-// included, in characters.
+// ValidPasswordLength is the length rule of every user's password, in characters.
 func ValidPasswordLength(password string) bool {
 	length := utf8.RuneCountInString(password)
 
@@ -179,8 +178,7 @@ type Config struct {
 	TrustedProxies Proxies
 	// AdminEmail and AdminPassword, typed on the login page while there is
 	// no admin, open the form that sets up the first one; later they are not
-	// used. AdminEmail is the login as typed, an email or not. An empty
-	// password keeps the UI closed until then.
+	// used. AdminEmail is the login as typed, an email or not.
 	AdminEmail    string
 	AdminPassword string
 	// SessionLifetime (SESSION_LIFETIME) is how long a UI login lasts; it
@@ -208,7 +206,9 @@ const (
 	SDKLogBatch        = 100
 	DefaultMemoryLimit = 200 << 20 // GOMEMLIMIT outside a container with a memory limit
 
-	DefaultAdminEmail = "admin"
+	// The login that opens the first admin's setup, unless ADMIN_EMAIL and ADMIN_PASSWORD are set.
+	DefaultAdminEmail    = "exceptic"
+	DefaultAdminPassword = "exceptic"
 
 	DefaultSessionLifetime = 24 * time.Hour
 
@@ -254,6 +254,7 @@ func loadFrom(getenv func(string) string) (*Config, error) {
 		RateLimitEventsPerMinute: DefaultRateLimitEventsPerMinute,
 		RateLimitLogsPerMinute:   DefaultRateLimitLogsPerMinute,
 		AdminEmail:               DefaultAdminEmail,
+		AdminPassword:            DefaultAdminPassword,
 		SessionLifetime:          DefaultSessionLifetime,
 	}
 
@@ -324,8 +325,9 @@ func loadFrom(getenv func(string) string) (*Config, error) {
 	}
 
 	if value := getenv("ADMIN_PASSWORD"); value != "" {
-		if !ValidPasswordLength(value) {
-			return nil, fmt.Errorf("ADMIN_PASSWORD: must be %d to %d characters", MinPasswordLength, MaxPasswordLength)
+		// Any length: it only opens the first admin's setup, whose own password follows the rules.
+		if utf8.RuneCountInString(value) > MaxPasswordLength {
+			return nil, fmt.Errorf("ADMIN_PASSWORD: at most %d characters", MaxPasswordLength)
 		}
 
 		config.AdminPassword = value

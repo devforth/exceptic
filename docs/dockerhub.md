@@ -9,11 +9,10 @@ Source and full documentation: https://github.com/devforth/exceptic
 <!-- docker-run: copied from README.md by make api-types -->
 ```sh
 docker run -d --name exceptic -p 8000:8000 -v exceptic-data:/data --memory 512m --stop-timeout 30 \
-  -e ADMIN_PASSWORD='<at least 12 characters>' \
   devforth/exceptic:latest
 ```
 
-Open http://localhost:8000 and log in as `admin` with that password, then set up the first admin with your email and a password of your own. On the **Projects** page add a project and copy its DSN.
+Open http://localhost:8000 and log in as `exceptic` with the password `exceptic`, then set up the first admin with your email and a password of your own. On the **Projects** page add a project and copy its DSN.
 <!-- /docker-run -->
 
 For a server use Docker Compose behind HTTPS: [compose.yml](https://github.com/devforth/exceptic/blob/main/compose.yml) with an `.env` next to it:
@@ -21,7 +20,7 @@ For a server use Docker Compose behind HTTPS: [compose.yml](https://github.com/d
 <!-- minimal-env: copied from docs/deployment.md by make api-types -->
 ```sh
 PUBLIC_URL=https://errors.example.com
-ADMIN_PASSWORD=<at least 12 characters>
+ADMIN_PASSWORD=<your password>
 SECRET_KEY=<openssl rand -hex 32>   # encrypts chat tokens; generated into /data when not set
 ```
 <!-- /minimal-env -->

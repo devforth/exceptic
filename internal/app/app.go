@@ -83,7 +83,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 	})
 
 	// Nothing creates users at start: the first admin is set up on the login page.
-	if err := all.Users.LogSetup(ctx, settings.AdminPassword); err != nil {
+	if err := all.Users.LogSetup(ctx); err != nil {
 		_ = notifier.Close(ctx)
 
 		return nil, err

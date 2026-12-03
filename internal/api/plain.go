@@ -47,9 +47,7 @@ type LoginStateInput struct {
 // LoginState is what the login page shows; Redirect (a local path) when the
 // browser is logged in already.
 type LoginState struct {
-	AppName string `json:"app_name"`
-	// Disabled says why nobody can log in (no ADMIN_PASSWORD); empty otherwise.
-	Disabled string `json:"disabled,omitempty"`
+	AppName  string `json:"app_name"`
 	Redirect string `json:"redirect,omitempty"`
 	// Google: the page offers to sign in with Google.
 	Google bool `json:"google,omitempty"`
@@ -92,9 +90,6 @@ type PersonalToken struct {
 // wrongLogin is the answer to a wrong password and to an unknown email alike.
 const wrongLogin = "Wrong email or password."
 
-// loginDisabled is why nobody can log in to a server without an admin.
-const loginDisabled = "The web UI is disabled: set ADMIN_PASSWORD to enable it."
-
 // LoginRequests are the handlers of the login's plain requests (login_state,
 // login, setup_admin, logout, change_password) for NewUI. Every password check goes
 // through auth, so the login's limits apply to each.
@@ -106,10 +101,6 @@ func LoginRequests(logger *slog.Logger, auth *session.Auth, appName string) map[
 	return map[string]http.Handler{
 		"login_state": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			state := LoginState{AppName: appName, Google: auth.GoogleEnabled()}
-
-			if auth.Disabled(r.Context()) {
-				state.Disabled = loginDisabled
-			}
 
 			// Logged in already: straight on.
 			if _, ok := auth.SessionUser(r); ok {
@@ -123,13 +114,6 @@ func LoginRequests(logger *slog.Logger, auth *session.Auth, appName string) map[
 			var input LoginInput
 
 			if !readPlain(w, r, &input) {
-				return
-			}
-
-			// Not a refusal of this user: the server has none yet.
-			if auth.Disabled(r.Context()) {
-				server.JSONError(w, http.StatusServiceUnavailable, loginDisabled)
-
 				return
 			}
 

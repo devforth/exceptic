@@ -76,7 +76,7 @@ func TestSetupAdmin(t *testing.T) {
 
 	var state api.LoginState
 
-	if err := json.Unmarshal(client.call(http.MethodGet, "login_state", nil).Body.Bytes(), &state); err != nil || state.Disabled != "" {
+	if err := json.Unmarshal(client.call(http.MethodGet, "login_state", nil).Body.Bytes(), &state); err != nil || state.AppName == "" {
 		t.Fatalf("login_state: %+v %v", state, err)
 	}
 

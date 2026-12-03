@@ -48,8 +48,8 @@ func TestDocsValues(t *testing.T) {
 		value{Phrase: "| `GOMEMLIMIT` | {}% of the", Value: config.ContainerMemoryPercent},
 		value{Phrase: "memory limit, else `{}MiB` |", Value: config.DefaultMemoryLimit >> 20},
 		value{Phrase: "| `ADMIN_EMAIL` | `{}` |", Value: config.DefaultAdminEmail},
-		value{Phrase: "| `ADMIN_PASSWORD` | | {} to ", Value: config.MinPasswordLength},
-		value{Phrase: " to {} characters. While there is no admin", Value: config.MaxPasswordLength},
+		value{Phrase: "| `ADMIN_PASSWORD` | `{}` |", Value: config.DefaultAdminPassword},
+		value{Phrase: "| Any password up to {} characters.", Value: config.MaxPasswordLength},
 		value{Phrase: "| `SESSION_LIFETIME` | `{}` |", Value: days(config.DefaultSessionLifetime)},
 		value{Phrase: "REST API](api.md), at least {} characters", Value: config.MinAPITokenLength},
 		value{Phrase: "| `RATE_LIMIT_EVENTS_PER_MINUTE` | `{}` |", Value: config.DefaultRateLimitEventsPerMinute},
@@ -122,7 +122,6 @@ func TestDocsValues(t *testing.T) {
 		value{Phrase: "files of {} MB (`json-file`)", Value: logSize},
 		value{Phrase: "`--log-opt max-size={}m ", Value: logSize},
 		value{Phrase: "--log-opt max-file={}`", Value: logFiles},
-		value{Phrase: "ADMIN_PASSWORD=<at least {} characters>", Value: config.MinPasswordLength},
 		value{Phrase: "open `https://errors.example.com` and log in as `{}`.", Value: config.DefaultAdminEmail},
 		value{Phrase: "request bodies up to {} MB", Value: ingest.MaxBodyBytes >> 20},
 		value{Phrase: "max_size {}MB", Value: ingest.MaxBodyBytes >> 20},
@@ -147,13 +146,12 @@ func TestDocsValues(t *testing.T) {
 	)
 
 	fixtures.DocValues(t, "README.md",
-		value{Phrase: "ADMIN_PASSWORD='<at least {} characters>'", Value: config.MinPasswordLength},
-		value{Phrase: "log in as `{}` with that password", Value: config.DefaultAdminEmail},
+		value{Phrase: "log in as `{}` with the password", Value: config.DefaultAdminEmail},
+		value{Phrase: "with the password `{}`, then", Value: config.DefaultAdminPassword},
 		value{Phrase: "--stop-timeout {} \\", Value: grace},
 		value{Phrase: "--memory {}m --stop-timeout", Value: memory},
 	)
 	fixtures.DocValues(t, "skills/exceptic/SKILL.md",
-		value{Phrase: "`ADMIN_PASSWORD` ({}+ characters)", Value: config.MinPasswordLength},
 		value{Phrase: "Tell the user to log in as `{}`", Value: config.DefaultAdminEmail},
 		value{Phrase: "sends only `{}`, so", Value: notifyLevels},
 	)

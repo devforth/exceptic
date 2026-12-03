@@ -24,7 +24,7 @@ func TestLoadDefaults(t *testing.T) {
 
 	if config.Port != DefaultPort || config.DataDir != DefaultDataDir || config.LogLevel != DefaultLogLevel || config.APIToken != "" || config.AllowedIPs != nil ||
 		config.RateLimitEventsPerMinute != 10000 || config.RateLimitLogsPerMinute != 10000 ||
-		config.AdminEmail != DefaultAdminEmail || config.AdminPassword != "" || config.SessionLifetime != 24*time.Hour {
+		config.AdminEmail != DefaultAdminEmail || config.AdminPassword != DefaultAdminPassword || config.SessionLifetime != 24*time.Hour {
 		t.Fatalf("unexpected defaults: %+v", config)
 	}
 }
@@ -133,8 +133,7 @@ func TestLoadErrors(t *testing.T) {
 		{"negative events rate limit", "RATE_LIMIT_EVENTS_PER_MINUTE", "-1", "RATE_LIMIT_EVENTS_PER_MINUTE"},
 		{"bad logs rate limit", "RATE_LIMIT_LOGS_PER_MINUTE", "10k", "RATE_LIMIT_LOGS_PER_MINUTE"},
 		{"short api token", "API_TOKEN", "secret", "at least"},
-		{"short admin password", "ADMIN_PASSWORD", "short-pass", "12 to 256"},
-		{"long admin password", "ADMIN_PASSWORD", strings.Repeat("p", MaxPasswordLength+1), "12 to 256"},
+		{"long admin password", "ADMIN_PASSWORD", strings.Repeat("p", MaxPasswordLength+1), "at most 256"},
 		{"admin email with a space", "ADMIN_EMAIL", "john doe", "ADMIN_EMAIL"},
 		{"long admin email", "ADMIN_EMAIL", strings.Repeat("a", MaxEmail+1), "ADMIN_EMAIL"},
 		{"former admin variable with a space", "ADMIN_USERNAME", "john doe", "ADMIN_USERNAME"},
@@ -252,5 +251,14 @@ func TestAdminEmail(t *testing.T) {
 				t.Fatalf("AdminEmail = %q, want %q", config.AdminEmail, test.want)
 			}
 		})
+	}
+}
+
+// ADMIN_PASSWORD only opens the first admin's setup, so a short one is accepted.
+func TestShortAdminPassword(t *testing.T) {
+	config, err := loadFrom(env(map[string]string{"ADMIN_EMAIL": "exceptic", "ADMIN_PASSWORD": "exceptic"}))
+
+	if err != nil || config.AdminPassword != "exceptic" {
+		t.Fatalf("config %+v, err %v", config, err)
 	}
 }

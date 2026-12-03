@@ -1428,7 +1428,6 @@ export interface PlainRequests {
 		};
 		out: {
 			app_name: string;
-			disabled?: string;
 			redirect?: string;
 			google?: boolean;
 		};

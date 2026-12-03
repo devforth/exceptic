@@ -387,14 +387,6 @@ func (auth *Auth) waitForCheck(ctx context.Context, knownDevice bool) (done func
 	}
 }
 
-// Disabled: there is no admin yet and no ADMIN_PASSWORD to set one up
-// with, so nobody can log in.
-func (auth *Auth) Disabled(ctx context.Context) bool {
-	open, err := auth.open(ctx)
-
-	return err == nil && !open && auth.adminPassword == ""
-}
-
 // open reports whether an admin exists.
 func (auth *Auth) open(ctx context.Context) (bool, error) {
 	if auth.opened.Load() {

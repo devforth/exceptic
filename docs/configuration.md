@@ -24,8 +24,8 @@ Projects are added on the Projects page (or by a coding agent with `create_proje
 
 | Variable | Default | |
 |---|---|---|
-| `ADMIN_EMAIL` | `admin` | Login for setting up the first admin: an email, up to 254 characters. |
-| `ADMIN_PASSWORD` | | 12 to 256 characters. While there is no admin, log in with `ADMIN_EMAIL` and this password to create the first admin with your own email and password. After that both are ignored. |
+| `ADMIN_EMAIL` | `exceptic` | Login for setting up the first admin: an email, up to 254 characters. |
+| `ADMIN_PASSWORD` | `exceptic` | Any password up to 256 characters. While there is no admin, log in with `ADMIN_EMAIL` and this password to create the first admin with your own email and password. After that both are ignored. On a server others can reach, set your own: until the first admin exists, whoever logs in with these sets it up. |
 | `SESSION_LIFETIME` | `1d` | How long a login lasts. |
 | `GOOGLE_CLIENT_ID` | | With `GOOGLE_CLIENT_SECRET` and `PUBLIC_URL`: [Sign in with Google](deployment.md#sign-in-with-google). |
 | `GOOGLE_CLIENT_SECRET` | | The secret of that Google client. |

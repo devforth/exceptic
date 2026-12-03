@@ -14,14 +14,14 @@ Image tags: `latest` (newest release), `X.Y` (newest patch of a minor version), 
    <!-- minimal-env -->
    ```sh
    PUBLIC_URL=https://errors.example.com
-   ADMIN_PASSWORD=<at least 12 characters>
+   ADMIN_PASSWORD=<your password>
    SECRET_KEY=<openssl rand -hex 32>   # encrypts chat tokens; generated into /data when not set
    ```
    <!-- /minimal-env -->
 
    With an `https://` `PUBLIC_URL` the login works only over HTTPS: set up the proxy first ([HTTPS and a reverse proxy](#https-and-a-reverse-proxy)). To try it on plain http, use `PUBLIC_URL=http://<server>:8000` and publish `"8000:8000"`.
 
-3. Run `docker compose up -d`, open `https://errors.example.com` and log in as `admin`. The password is `ADMIN_PASSWORD`. A form opens where you create the first admin with your email and your own password.
+3. Run `docker compose up -d`, open `https://errors.example.com` and log in as `exceptic`. The password is `ADMIN_PASSWORD`. A form opens where you create the first admin with your email and your own password.
 4. On the **Projects** page add a project and give its DSN to your app: [Connecting apps](sdk.md).
 
 The container runs as an unprivileged user (uid 65534). A bind-mounted data folder must be writable by it: `sudo chown 65534:65534 ./data`. A named volume, as in the example, needs nothing.
