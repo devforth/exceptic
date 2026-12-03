@@ -11,6 +11,7 @@
 	import Dialog from '#lib/components/Dialog.svelte';
 	import FormDialog from '#lib/components/FormDialog.svelte';
 	import Hint from '#lib/components/Hint.svelte';
+	import Icon from '#lib/components/Icon.svelte';
 	import LevelSummary from '#lib/components/LevelSummary.svelte';
 	import type { MenuItem } from '#lib/components/menu.ts';
 	import PageHeading from '#lib/components/PageHeading.svelte';
@@ -237,29 +238,32 @@
 			</p>
 		</div>
 		{#if droppedAllLine}
-			<p class="text-xs">
+			<Notice tone="warning" compact>
 				{@render droppedLink(`${droppedAllLine} in all projects`, 'all projects', droppedAll)}
-			</p>
+			</Notice>
 		{/if}
 	{/if}
 </Card>
 
-<!-- What was dropped: a link to its reasons when the last 24 hours have some. -->
+<!-- What was dropped, after a warning mark: a link to its reasons when the last 24 hours have some. -->
 {#snippet droppedLink(text: string, name: string, rows: DroppedRow[])}
-	{#if rows.length}
-		<Button
-			variant="link"
-			popup="dialog"
-			onclick={() => {
-				droppedOf = { name, rows };
-				droppedOpen = true;
-			}}
-		>
-			{text}
-		</Button>
-	{:else}
-		<span class="text-muted">{text}</span>
-	{/if}
+	<span class="inline-flex items-center gap-1.5">
+		<span class="text-warning"><Icon name="warning" size={14} /></span>
+		{#if rows.length}
+			<Button
+				variant="link"
+				popup="dialog"
+				onclick={() => {
+					droppedOf = { name, rows };
+					droppedOpen = true;
+				}}
+			>
+				{text}
+			</Button>
+		{:else}
+			<span>{text}</span>
+		{/if}
+	</span>
 {/snippet}
 
 <Table
