@@ -761,7 +761,8 @@ func TestSetConnectionActive(t *testing.T) {
 // with their issues, retrying messages, and the health of each connection.
 func TestUIDeliveries(t *testing.T) {
 	server := newNotificationsServer(t)
-	brokenID := server.create(map[string]any{"type": "slack", "name": "Broken chat", "webhook_url": newWebhook(t).url})
+	brokenHook := newWebhook(t)
+	brokenID := server.create(map[string]any{"type": "slack", "name": "Broken chat", "webhook_url": brokenHook.url})
 	workingID := server.create(map[string]any{"type": "slack", "name": "Working chat", "webhook_url": newWebhook(t).url})
 
 	ctx := context.Background()
@@ -861,11 +862,9 @@ func TestUIDeliveries(t *testing.T) {
 		t.Errorf("past the end: %+v", page.Items)
 	}
 
+	// The message waiting an hour goes out at once; the woken worker may send it before any check of its due time.
 	server.must("retry_connection", map[string]any{"connection_id": brokenID}, nil)
-
-	if due, _ := server.database.DueOutbox(ctx, brokenID, time.Now().Add(time.Second), 10); len(due) != 1 {
-		t.Error("the waiting message must be due now")
-	}
+	waitFor(t, "the waiting message sent", func() bool { return brokenHook.count() == 1 })
 }
 
 // newest is the id of the newest outbox message of a connection.
