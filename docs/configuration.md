@@ -13,7 +13,7 @@ For local development copy [.env.example](../.env.example) to `.env.local`.
 | `DATA_DIR` | `./data` (`/data` in the image) | Where the data is kept. Put it on a volume. |
 | `PUBLIC_URL` | | The address users and apps reach the server at, e.g. `https://errors.example.com`. Used in DSNs, links in notifications and the MCP address. With `https://` the login works only over HTTPS. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`. `debug` logs every request and why an envelope was rejected. |
-| `GOMEMLIMIT` | `200MiB` | Memory the server tries to stay under. |
+| `GOMEMLIMIT` | 75% of the container's memory limit, else `200MiB` | Memory the server tries to stay under, in Go's units (`384MiB`, `1GiB`; `MB` and `GB` are refused). The start logs the value and where it came from. |
 | `LOG_FORMAT` | `auto` | `auto` (colored in a terminal, logfmt elsewhere), `pretty`, `text` or `json`. |
 
 ## Projects
@@ -41,9 +41,7 @@ Projects are added on the Projects page (or by a coding agent with `create_proje
 | `RATE_LIMIT_LOGS_PER_MINUTE` | `10000` | Logs a project may send per minute. Keep it at least `100`, the most logs the JavaScript SDK sends at once. `0` = no limit. |
 | `RECORD_LOG_LEVELS` | `all` | Log levels to store: `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `all`/`none`. A project can choose its own. Errors of every level are always stored. |
 
-What the server accepted waits in a queue until it is stored, up to 30% of `MAX_DATABASE_SIZE`. Once the queue is 50% full, each active project (connected or holding data, not paused) may fill only its part of it: the queue split by disk share and multiplied by 1.5: 2 projects at 100% may take 75% each, 4 take 37.5%, a project at 50% half as much as one at 100%. Every active project keeps at least 5% of the queue, and at least 20 MB. A project over its part is told to wait a few seconds (429) while the others are still accepted.
-
-While a part of a compaction runs (seconds), the database takes nothing new: a request waits for it, at most 10 s, while at most 200 requests wait holding at most 32 MB, one project at most half of it unless it is the only one waiting; beyond that it is told to wait a few seconds (429).
+What the server accepted waits in a queue until it is stored: in memory, up to 25% of the memory limit (`GOMEMLIMIT`) but no more than the limit leaves after the server's fixed buffers (176 MB: requests being read, envelopes being parsed, the database's cache and write buffers), and at least 20 MB: 24 MB at the default `200MiB`, 96 MB with `--memory 512m`. What does not fit goes to disk, up to 30% of `MAX_DATABASE_SIZE`, except while a compaction holds new writes. A stop writes what is in memory to disk, and it is stored at the next start; what was already being stored gets 15 more seconds, and what is not stored by then is lost (counted as dropped); a killed process (or one out of memory) loses what was in memory, and a power loss or an OS crash also loses up to a second of what was stored (writes reach the disk once a second). Once the queue (memory and disk) is 50% full, each active project (connected or holding data, not paused) may fill only its part of it: the queue split by disk share and multiplied by 1.5: 2 projects at 100% may take 75% each, 4 take 37.5%, a project at 50% half as much as one at 100%. Every active project keeps at least 5% of the queue. A project over its part is told to wait (429) while the others are still accepted; while a compaction holds new writes, the parts are of the queue in memory. A refused app waits as long as the server takes, at the rate it stored lately, to store what must make room for the envelope (a project over its part at its part of that rate): 1 to 30 seconds, 10 when nothing was stored in the last 10 seconds, and at least 10 while a compaction holds new writes.
 
 ### Size limits
 
@@ -72,13 +70,12 @@ Where notifications go is set on the **Notifications** page. Telegram and Slack 
 
 ## Retention
 
-Nothing is deleted by age. Data stays until the database nears its size limit.
+Nothing is deleted by age: data stays until the database nears its size limit; only events turning a month old are thinned (below).
 
 | Variable | Default | |
 |---|---|---|
-| `MAX_DATABASE_SIZE` | `2GB` | When the data reaches 90% of it, the least useful data is deleted until it is at 70%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Give the disk 1.4 times this: the most it can take, under a flood the data at the limit, new data waiting in the queue and deleted data not yet compacted. At least `500MB`; `0` turns the limit off. |
-| `CLEANUP_HOLDS_INGEST` | | An experiment: `1` makes the cleanup's steps hold new data back while they delete; it waits in the queue and is stored after them. |
-| `COMPACTION_HOLDS_INGEST` | `1` | `0` lets new data in while each part of a compaction runs; under a steady flow the compaction then goes on for as long as data comes, and the cleanup waits for it. |
+| `MAX_DATABASE_SIZE` | `2GB` | When the data reaches 90% of it, the least useful data is deleted until it is at 70%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Under a flood the files exceed it for a while (deleted data not yet compacted), so give the disk more ([Resources](deployment.md#resources)). At least `500MB`. |
+| `COMPACTION_HOLDS_INGEST` | `1` | While a compaction runs, new data waits in the queue (429 once it is full) and is stored when it ends. A compaction starts after a few seconds without new data (the one after a cleanup pauses between its parts when data comes again), unless the files pass 1.25 times `MAX_DATABASE_SIZE`. `0` lets new data be stored meanwhile; under a steady flow the compaction then goes on for as long as data comes, and the cleanup waits for it. |
 
 The cleanup deletes in this order:
 
@@ -94,9 +91,9 @@ The cleanup deletes in this order:
 10. The latest event of issues not seen for a week (the issue stays in the list).
 11. Whole issues, longest unseen first.
 
-The first three always run; the rest only until the data is back at 70%. The **Cleanup history** on the Projects page shows every run. Records a deleted issue left behind, which only a bug leaves, are removed apart from the cleanup, once an hour while nothing is being received.
+The first three always run; the rest only until the data is back at 70%. The **Cleanup history** on the Projects page shows every run. Records a deleted issue left behind, which only a bug leaves, are removed apart from the cleanup, once an hour while nothing is being received, and at least once a day.
 
-- Events older than a month keep the error and stack trace and lose the rest (breadcrumbs, request, tags).
+- Events turning a month old keep the error and stack trace and lose the rest (breadcrumbs, request, tags), whatever the size.
 - An issue stores at most 10 events a minute; the rest are only counted.
 - A log message repeated many times keeps its newest 10 copies.
 - The [audit log](ui.md#audit-log) is never deleted.

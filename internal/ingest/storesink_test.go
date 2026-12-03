@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
@@ -8,10 +9,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/devforth/exceptic/internal/fixtures"
 	"github.com/devforth/exceptic/internal/notify"
 	"github.com/devforth/exceptic/internal/platform/config"
+	"github.com/devforth/exceptic/internal/sentry"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
@@ -341,4 +344,42 @@ func countLogs(t *testing.T, database store.Store, filter store.LogFilter) int {
 	}
 
 	return count.Count
+}
+
+// A flood of new issues logs each project's first issueLinesPerMinute at
+// Info with a cut title, then one line with the count when the minute ends.
+func TestNewIssueLinesAreCappedAndCut(t *testing.T) {
+	var logs bytes.Buffer
+
+	sink := StoreSink{Logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))}
+	projects := []config.Project{{ID: 1, Name: "backend"}, {ID: 2, Name: "frontend"}}
+	value := strings.Repeat("x", config.MaxEventStringBytes)
+
+	for index := range 1000 {
+		event := &sentry.Event{EventID: fmt.Sprintf("%032x", index), Exception: sentry.ExceptionList{{Type: "Error", Value: value}}}
+		result := store.SaveResult{IssueID: fmt.Sprintf("i%07d", index), NewIssue: index%2 == 0, Regression: index%2 == 1}
+		sink.report(projects[index%len(projects)], event, result, time.Now())
+	}
+
+	sink.issueLines.end(sink.issueLines.window)
+
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+
+	if want := 2*issueLinesPerMinute + 2; len(lines) != want {
+		t.Fatalf("1000 new and regressed issues of 2 projects logged %d Info lines, want %d", len(lines), want)
+	}
+
+	for _, line := range lines {
+		if len(line) > 2*loggedTitleLength+200 {
+			t.Fatalf("a line of %d bytes: the title was not cut", len(line))
+		}
+	}
+
+	for _, project := range projects {
+		summary := fmt.Sprintf("project=%s count=%d", project.Name, 500-issueLinesPerMinute)
+
+		if !strings.Contains(logs.String(), summary) {
+			t.Errorf("no line with %q:\n%s", summary, logs.String())
+		}
+	}
 }

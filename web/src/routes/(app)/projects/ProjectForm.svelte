@@ -7,7 +7,6 @@ problem beside it. `actions` go to its PageHeading.
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { diskShare, help } from '#lib/api/catalog.gen.ts';
-	import type { Out } from '#lib/api/client.ts';
 	import type { Snippet } from 'svelte';
 	import Button from '#lib/components/Button.svelte';
 	import ColorField from '#lib/components/ColorField.svelte';
@@ -23,7 +22,9 @@ problem beside it. `actions` go to its PageHeading.
 		originList,
 		projectInput,
 		projectNameRules,
-		type ProjectFormValues
+		type DiskBudget,
+		type ProjectFormValues,
+		type ProjectPart
 	} from '#lib/projects.ts';
 	import AllowedOriginsField from './AllowedOriginsField.svelte';
 	import DiskShareField from './DiskShareField.svelte';
@@ -34,14 +35,25 @@ problem beside it. `actions` go to its PageHeading.
 		name: string;
 		/** What the form starts with. */
 		initial: ProjectFormValues;
-		storage: Out<'get_storage'>;
+		budget: DiskBudget;
+		/** What the project uses and keeps now. */
+		usage?: ProjectPart;
 		save: (values: ProjectFormValues, name: string) => Promise<unknown>;
 		actions?: Snippet;
 		/** The disk share is an admin's to change; others do not see it. */
 		shareEditable?: boolean;
 	};
 
-	let { id, name, initial, storage, save, actions, shareEditable = false }: Props = $props();
+	let {
+		id,
+		name,
+		initial,
+		budget: disk,
+		usage,
+		save,
+		actions,
+		shareEditable = false
+	}: Props = $props();
 
 	// The form keeps what the user changed; it starts from initial once.
 	// svelte-ignore state_referenced_locally
@@ -50,7 +62,7 @@ problem beside it. `actions` go to its PageHeading.
 	let newName = $state(name);
 
 	const form = new FormState(() => ({ name: newName.trim(), ...projectInput(values) }));
-	const budget = $derived(storage.limit_bytes ?? 0);
+	const budget = $derived(disk.limit_bytes ?? 0);
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -114,8 +126,9 @@ problem beside it. `actions` go to its PageHeading.
 			{/snippet}
 			<DiskShareField
 				bind:value={values.diskShare}
-				{storage}
-				projectId={id}
+				budget={disk}
+				{usage}
+				saved
 				error={form.fields.disk_share}
 			/>
 		</Details>

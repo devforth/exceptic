@@ -1,14 +1,17 @@
 package ingest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/devforth/exceptic/internal/ingest/grouping"
 	"github.com/devforth/exceptic/internal/notify"
 	"github.com/devforth/exceptic/internal/platform/config"
+	"github.com/devforth/exceptic/internal/platform/textutil"
 	"github.com/devforth/exceptic/internal/sentry"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
@@ -26,6 +29,10 @@ type StoreSink struct {
 	// of other levels are dropped, events of every level are stored. The zero
 	// value stores every level.
 	Recording config.Recording
+
+	// issueLines is made by the first report and read only by the writer; the
+	// methods take a pointer, so processors never copy the field it writes.
+	issueLines *issueLines
 }
 
 // Notifier queues alerts without blocking ingest (see package notify).
@@ -34,7 +41,7 @@ type Notifier interface {
 }
 
 // eventRecord maps an event to what is stored; events of every level are.
-func (sink StoreSink) eventRecord(project config.Project, event *sentry.Event, received time.Time) store.NewEvent {
+func (sink *StoreSink) eventRecord(project config.Project, event *sentry.Event, received time.Time) store.NewEvent {
 	// Stored under its canonical name: filters and notifications know only those.
 	event.Level = config.EventLevel(event.Level)
 
@@ -59,18 +66,19 @@ func (sink StoreSink) eventRecord(project config.Project, event *sentry.Event, r
 }
 
 // report logs what storing an event changed and notifies of new and
-// regressed issues.
-func (sink StoreSink) report(project config.Project, event *sentry.Event, result store.SaveResult, receivedAt time.Time) {
-	attributes := []any{"project", project.Name, "issue_id", result.IssueID, "event_id", event.EventID, "title", event.Title()}
+// regressed issues. Only the writer calls it.
+func (sink *StoreSink) report(project config.Project, event *sentry.Event, result store.SaveResult, receivedAt time.Time) {
+	title := textutil.Shorten(event.Title(), loggedTitleLength)
+	attributes := []any{"project", project.Name, "issue_id", result.IssueID, "event_id", event.EventID, "title", title}
 
 	switch {
 	case result.Duplicate:
 		sink.Logger.Debug("duplicate event ignored", attributes...)
 	case result.NewIssue:
-		sink.Logger.Info("new issue", attributes...)
+		sink.Logger.Log(context.Background(), sink.issueLevel(project), "new issue", attributes...)
 		sink.notify(notify.NewIssue, project, result.IssueID, event, receivedAt)
 	case result.Regression:
-		sink.Logger.Info("issue regressed", attributes...)
+		sink.Logger.Log(context.Background(), sink.issueLevel(project), "issue regressed", attributes...)
 		sink.notify(notify.Regression, project, result.IssueID, event, receivedAt)
 	case result.NotStored:
 		sink.Logger.Debug("event counted, not stored: its issue is over its events a minute", attributes...)
@@ -79,7 +87,21 @@ func (sink StoreSink) report(project config.Project, event *sentry.Event, result
 	}
 }
 
-func (sink StoreSink) notify(kind notify.Kind, project config.Project, issueID string, event *sentry.Event, receivedAt time.Time) {
+// issueLevel is Info for the first issueLinesPerMinute new or regressed
+// issues of a project in a minute, Debug for the rest.
+func (sink *StoreSink) issueLevel(project config.Project) slog.Level {
+	if sink.issueLines == nil {
+		sink.issueLines = &issueLines{logger: sink.Logger}
+	}
+
+	if sink.issueLines.allow(project) {
+		return slog.LevelInfo
+	}
+
+	return slog.LevelDebug
+}
+
+func (sink *StoreSink) notify(kind notify.Kind, project config.Project, issueID string, event *sentry.Event, receivedAt time.Time) {
 	if sink.Notifier == nil {
 		return
 	}
@@ -109,7 +131,7 @@ func (sink StoreSink) notify(kind notify.Kind, project config.Project, issueID s
 
 // logRecords maps logs to what is stored, without the levels not recorded
 // for the project.
-func (sink StoreSink) logRecords(project config.Project, logs []sentry.Log) ([]store.NewLog, error) {
+func (sink *StoreSink) logRecords(project config.Project, logs []sentry.Log) ([]store.NewLog, error) {
 	records := make([]store.NewLog, 0, len(logs))
 	levels := sink.Recording.LogLevelsFor(project.LogLevels)
 
@@ -140,4 +162,74 @@ func (sink StoreSink) logRecords(project config.Project, logs []sentry.Log) ([]s
 	}
 
 	return records, nil
+}
+
+// A flood of new issues must not fill the host's disk with log lines: a
+// project gets this many Info lines a minute, then one line with the count.
+const issueLinesPerMinute = 10
+
+// loggedTitleLength cuts a logged title, which may hold 16 KB.
+const loggedTitleLength = 200
+
+// issueLines counts the Info lines of new and regressed issues per project
+// in a minute that starts with the first of them.
+type issueLines struct {
+	logger *slog.Logger
+
+	mutex   sync.Mutex
+	window  int  // the number of the current minute, ended by a timer
+	running bool // a minute counts
+	logged  map[int]int
+	held    map[int]heldLines
+}
+
+// heldLines are a project's lines logged at Debug in the minute.
+type heldLines struct {
+	project string
+	count   int
+}
+
+// allow says whether a new or regressed issue of the project gets an Info line.
+func (lines *issueLines) allow(project config.Project) bool {
+	lines.mutex.Lock()
+	defer lines.mutex.Unlock()
+
+	if !lines.running {
+		lines.window++
+		lines.running = true
+		lines.logged = map[int]int{}
+		lines.held = map[int]heldLines{}
+		window := lines.window
+
+		time.AfterFunc(time.Minute, func() { lines.end(window) })
+	}
+
+	if lines.logged[project.ID] < issueLinesPerMinute {
+		lines.logged[project.ID]++
+
+		return true
+	}
+
+	held := lines.held[project.ID]
+	held.project = project.Name
+	held.count++
+	lines.held[project.ID] = held
+
+	return false
+}
+
+// end logs the count of each project's lines held at Debug in the minute.
+func (lines *issueLines) end(window int) {
+	lines.mutex.Lock()
+	defer lines.mutex.Unlock()
+
+	if !lines.running || lines.window != window {
+		return
+	}
+
+	for _, held := range lines.held {
+		lines.logger.Info("more new and regressed issues in the last minute, logged at debug level", "project", held.project, "count", held.count)
+	}
+
+	lines.running, lines.logged, lines.held = false, nil, nil
 }

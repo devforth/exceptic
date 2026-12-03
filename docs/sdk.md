@@ -2,7 +2,7 @@
 
 Apps send errors and logs with the official [Sentry SDKs](https://docs.sentry.io/platforms/). Install the SDK of your platform and give it the project's DSN.
 
-Make one project per service (backend, frontend, worker, …). Copy the DSN from the **Projects** page:
+Make one project per service (backend, frontend, worker, …). A DSN looks like this:
 
 ```
 https://<key>@errors.example.com/<project id>
@@ -44,7 +44,7 @@ npm install @sentry/browser
 import * as Sentry from "@sentry/browser";
 
 Sentry.init({
-  dsn: "https://<key>@errors.example.com/2",
+  dsn: "https://<key>@errors.example.com/<project id>",
   enableLogs: true,
   integrations: [Sentry.browserTracingIntegration()],
   tracesSampleRate: 0.1,
@@ -65,7 +65,7 @@ Python:
 ```python
 import sentry_sdk
 
-sentry_sdk.init(dsn="https://<key>@errors.example.com/3", enable_logs=True)
+sentry_sdk.init(dsn="https://<key>@errors.example.com/<project id>", enable_logs=True)
 ```
 
 Go, PHP and Ruby: the project's installation code. Others: the SDK's own guide with your DSN.
@@ -74,17 +74,15 @@ Go, PHP and Ruby: the project's installation code. Others: the SDK's own guide w
 
 - **Errors and messages** of every level, grouped into issues. Notifications send only the levels each connection chooses (`fatal` and `error` for a new one).
 - **Logs** of the levels the project records (all by default).
-- Tracing spans, replays, profiles and attachments are dropped.
+- Everything else is dropped: tracing spans, sessions, replays, profiles, attachments, user feedback and cron check-ins.
 
-Passwords, tokens, cookies, card numbers and similar values are removed before anything is stored. Library source code and long lists of breadcrumbs (more than 50 breadcrumbs) are dropped; very long values are cut ([Size limits](configuration.md#size-limits)).
+Passwords, tokens, cookies, card numbers and similar values are removed before anything is stored as an error or a log ([what the queue keeps](deployment.md#securing-it)). Library source code and long lists of breadcrumbs (more than 50 breadcrumbs) are dropped; very long values are cut ([Size limits](configuration.md#size-limits)).
 
 ## Rate limits
 
-Each project may send up to `RATE_LIMIT_EVENTS_PER_MINUTE` errors and `RATE_LIMIT_LOGS_PER_MINUTE` logs a minute ([Configuration](configuration.md#ingest)). Over the limit the app pauses sending that kind until the minute ends.
+Each project may send a limited number of errors and logs a minute ([Ingest](configuration.md#ingest)); an error repeating in a loop stores only a few events a minute ([Retention](configuration.md#retention)).
 
-An error repeating in a loop does not need the limit: its issue stores 10 events a minute and only counts the rest.
-
-The **Projects** page shows what each project sent in the last 24 hours that was not stored, and why.
+The **Projects** page shows what each project sent that was not stored, since the first of it and, for the last 24 hours, why ([Dropped](ui.md#projects)).
 
 ## Grouping
 

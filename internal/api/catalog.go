@@ -72,7 +72,8 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 		Define(Endpoint{
 			Transports: AllTransports,
 			Name:       "list_projects",
-			Description: "List the monitored projects with their unresolved issue counts and DSNs (what a Sentry SDK is configured with to report to the project). " +
+			Description: "List the monitored projects with their unresolved issue counts, DSNs (what a Sentry SDK is configured with to report to the project) " +
+				fmt.Sprintf("and the logs and events the server did not store since the first of them (dropped; missing when none was dropped for %d days). ", int(store.DroppedQuiet.Hours()/24)) +
 				"Not needed before list_issues: issue rows name their project.",
 			ReadOnly: true,
 		}, handler.listProjects),
@@ -172,7 +173,7 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 		}, handler.deleteLogs),
 		Define(Endpoint{
 			Name:        "get_storage",
-			Description: "How much the database holds, each project's part and when it last received, its size limit (MAX_DATABASE_SIZE) and where the cleanup stops.",
+			Description: "How much the database holds, each project's part (or only one project's) and when it last received, its size limit (MAX_DATABASE_SIZE) and where the cleanup stops.",
 			ReadOnly:    true,
 			Transports:  TransportUI,
 		}, handler.getStorage),
@@ -200,7 +201,7 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 		}, handler.resetProjectKey),
 		Define(Endpoint{
 			Name:        "get_project_defaults",
-			Description: "What the form of a new project starts with: the color it would show and the levels recorded by default.",
+			Description: "What the form of a new project starts with: the color it would show, the levels recorded by default and the disk budget a share is of.",
 			ReadOnly:    true,
 			Transports:  TransportUI,
 		}, handler.getProjectDefaults),

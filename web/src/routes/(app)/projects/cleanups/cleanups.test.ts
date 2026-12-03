@@ -13,6 +13,10 @@ import {
 describe('the compaction after a run', () => {
 	it('reads as its state', () => {
 		expect(compactionState({ status: 'pending' })).toEqual({
+			text: 'waiting for quiet',
+			tone: 'muted'
+		});
+		expect(compactionState({ status: 'pending', running: true })).toEqual({
 			text: 'compacting…',
 			tone: 'warning'
 		});

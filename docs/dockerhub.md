@@ -8,7 +8,7 @@ Source and full documentation: https://github.com/devforth/exceptic
 
 <!-- docker-run: copied from README.md by make api-types -->
 ```sh
-docker run -d --name exceptic -p 8000:8000 -v exceptic-data:/data \
+docker run -d --name exceptic -p 8000:8000 -v exceptic-data:/data --memory 512m --stop-timeout 30 \
   -e ADMIN_PASSWORD='<at least 12 characters>' \
   devforth/exceptic:latest
 ```

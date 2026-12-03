@@ -547,6 +547,9 @@ export interface Endpoints {
 			log_levels: string[] | null;
 			disk_share: number;
 			allowed_origins: string[] | null;
+			limit_bytes: number;
+			limit: string;
+			used: string;
 		};
 	};
 	get_project_setup: {
@@ -603,13 +606,16 @@ export interface Endpoints {
 		};
 	};
 	get_storage: {
-		in: Record<string, never>;
+		in: {
+			/** Only this project's part (name or ID); every project's when empty. */
+			project?: string;
+		};
 		out: {
 			used_bytes: number;
 			used: string;
-			limit_bytes?: number;
-			limit?: string;
-			percent?: number;
+			limit_bytes: number;
+			limit: string;
+			percent: number;
 			files_bytes: number;
 			files: string;
 			cleanup_start_percent: number;
@@ -794,6 +800,7 @@ export interface Endpoints {
 				compaction?: {
 					first?: boolean;
 					status: string;
+					running?: boolean;
 					attempts?: number;
 					files_before?: string;
 					files_after?: string;
@@ -1016,6 +1023,12 @@ export interface Endpoints {
 				log_levels: string[] | null;
 				paused?: boolean;
 				unresolved_issues: number;
+				dropped?: {
+					logs: number;
+					events: number;
+					since: IsoTime;
+					last: IsoTime;
+				} | null;
 			})[] | null;
 			next_cursor?: string;
 		};
@@ -1661,21 +1674,20 @@ export const diskShare = { min: 5, max: 100, step: 5 } as const;
 /** What each role may do. */
 export const roleSummaries = {
 	admin: 'everything: every project, users, settings, deleting',
-	user: 'issue statuses, logs, project DSNs and their own coding agents',
+	user: 'issue statuses, logs, projects, notifications and users within their projects, and their own coding agents; not deleting projects or data, nor disk shares',
 } as const;
 
 /** The help of the settings pages: docs/ui.md by section and field label, docs/configuration.md by variable. */
 export const help = {
 	fields: {
 		'Dropped': {
-			'database compacting': 'A compaction held writes longer than a request may wait (Ingest).',
 			'database full, the cleanup catching up': 'The data reached MAX_DATABASE_SIZE before the cleanup freed room; logs stop first, errors a little later.',
 			'held back by the SDK during a rate limit': 'The SDK reported it dropped these while the server told it to pause.',
 			'not received whole': 'The body arrived too slowly, or the app hung up.',
-			'over its part of the queue': 'The queue was half full and the project held its part of it (Ingest), so one flooding project does not hold back the others.',
-			'queue full, storing behind': 'The whole queue was full: the server receives faster than it stores.',
+			'over its part of the queue': 'The queue was filling up and the project held its part of it (Ingest), so one flooding project does not hold back the others.',
+			'queue full, storing behind': 'The whole queue was full: the server receives faster than it stores (Ingest).',
 			'rate limit': 'Over RATE_LIMIT_EVENTS_PER_MINUTE or RATE_LIMIT_LOGS_PER_MINUTE; the SDK pauses until the minute ends.',
-			'server busy': 'Too many requests being read at once, or the database failing.',
+			'server busy': 'Too many requests being read at once, the database failing, or the server stopping.',
 			'the SDK\'s queue was full': 'The SDK reported it dropped these because its own send queue was full.',
 			'too large': 'A request over the size a request may have.',
 			'unreadable': 'Not a Sentry envelope, or a body that cannot be decoded.',
@@ -1697,19 +1709,20 @@ export const help = {
 			'Allowed domains': 'Sites whose browsers may send to the project, e.g. https://app.example.com or https://*.example.com. Empty: any site. Backend apps are not checked.',
 			'Color': 'The color of the project\'s badge in lists and emails.',
 			'DSN': 'The address the app\'s Sentry SDK sends to. Safe to put in browser code: it only allows sending to this project. Reset DSN on the Installation page gives a new one and stops the old one; the project shows as connected again once an app sends with the new one.',
-			'Disk share': 'The part of MAX_DATABASE_SIZE the project may take. When it reaches 90% of it, the project\'s own oldest data is deleted down to 70% of its share, so a flood in one project does not push out the others. 100% means no limit of its own.',
-			'Dropped': 'What was sent in the last 24 hours and not stored, by reason (below). Resets on restart.',
+			'Disk share': 'The part of MAX_DATABASE_SIZE the project may take. When it reaches 90% of it, the project\'s own least useful data (Retention) is deleted down to 70% of its share, so a flood in one project does not push out the others. 100% means no limit of its own. Only admins change it.',
+			'Dropped': 'The logs and events not stored, or held back by the app\'s SDK, since the first of them, kept across restarts until none is dropped for 7 days. A project that only had whole requests refused (too large, unreadable, not received whole, server busy) shows only the last 24 hours. Under the storage bar, the same for all projects you see together, since the earliest of them.',
+			'Dropped by reason': 'What was sent in the last 24 hours and not stored, by reason (below). Resets on restart.',
 			'History kept': 'The oldest record of each kind still stored. When the database is full, the least useful data goes first (Retention).',
 			'Logs': 'Log levels to store; others are dropped. Errors of every level are always stored.',
 			'Paused': 'While paused, nothing the project\'s apps send is stored or notified.',
 		},
 		'Users': {
-			'Email': 'The login. Set once, when the user is added.',
+			'Email': 'The login. Set once, when the user is added; for another one, delete the user and add a new one.',
 			'Projects': 'Projects the user sees, in the UI and through their coding agents. Only for the role user: an admin sees every project. All projects includes ones added later.',
 			'Role': 'What the user may do. An admin gives admin or user; a user gives user only.',
 		},
 	},
 	settings: {
-		MAX_DATABASE_SIZE: 'When the data reaches 90% of it, the least useful data is deleted until it is at 70%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Give the disk 1.4 times this: the most it can take, under a flood the data at the limit, new data waiting in the queue and deleted data not yet compacted. At least 500MB; 0 turns the limit off.',
+		MAX_DATABASE_SIZE: 'When the data reaches 90% of it, the least useful data is deleted until it is at 70%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Under a flood the files exceed it for a while (deleted data not yet compacted), so give the disk more (Resources). At least 500MB.',
 	}
 } as const;

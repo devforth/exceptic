@@ -166,7 +166,7 @@ func appendBacklog(t *testing.T, database *Store, count int) int64 {
 			body[at] = byte(random.Uint32())
 		}
 
-		entry, err := database.Append(1, database.now(), body)
+		entry, err := database.appendOnDisk(1, database.now(), body)
 
 		if err != nil {
 			t.Fatal(err)
@@ -328,7 +328,7 @@ func TestDiskShareLeavesOutTheInbox(t *testing.T) {
 			body[at] = byte(random.Uint32())
 		}
 
-		entry, err := database.Append(1, database.now(), body)
+		entry, err := database.appendOnDisk(1, database.now(), body)
 
 		if err != nil {
 			t.Fatal(err)

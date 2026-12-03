@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -14,10 +15,12 @@ import (
 	"time"
 
 	"github.com/devforth/exceptic/internal/api"
+	"github.com/devforth/exceptic/internal/app"
 	"github.com/devforth/exceptic/internal/fixtures"
 	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/storage/database"
 	"github.com/devforth/exceptic/internal/storage/store"
+	"github.com/devforth/exceptic/internal/storage/storetest"
 )
 
 type uiProject struct {
@@ -375,6 +378,78 @@ func TestUIStorageShowsDropped(t *testing.T) {
 	}
 }
 
+// list_projects shows the logs and events a project dropped, those not
+// saved yet included, and stopping the server saves them.
+func TestListProjectsShowsDroppedTotals(t *testing.T) {
+	db := storetest.Open(t)
+	storetest.AddProjects(t, db, fixtures.Projects())
+
+	settings := &config.Config{AppName: config.DefaultAppName, APIToken: token, RateLimitEventsPerMinute: 1}
+	built, err := app.New(context.Background(), app.Options{Settings: settings, Logger: slog.New(slog.DiscardHandler), Store: db, Version: "test"})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stop := built.Start()
+	stopped := false
+
+	t.Cleanup(func() {
+		if !stopped {
+			stop()
+		}
+	})
+
+	server := &restServer{t: t, app: built, handler: built.Handler, database: db}
+
+	// The limit's window is a calendar minute, so count the refusals rather than assume them.
+	var limited int64
+
+	for index := range 3 {
+		body := fmt.Sprintf("{\"event_id\":\"%032x\"}\n{\"type\":\"event\"}\n{\"message\":\"hello\"}\n", index+1)
+		response := httptest.NewRecorder()
+		server.handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, fixtures.BackendEnvelopeURL, strings.NewReader(body)))
+
+		if response.Code == http.StatusTooManyRequests {
+			limited++
+		}
+	}
+
+	if limited == 0 {
+		t.Fatal("no event was rate limited")
+	}
+
+	var page struct {
+		Items []struct {
+			ID      int `json:"id"`
+			Dropped *struct {
+				Logs   int64     `json:"logs"`
+				Events int64     `json:"events"`
+				Since  time.Time `json:"since"`
+			} `json:"dropped"`
+		} `json:"items"`
+	}
+
+	if response := server.do(http.MethodGet, "/api/v1/list_projects", ""); response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &page) != nil {
+		t.Fatalf("list_projects: %d %s", response.Code, response.Body)
+	}
+
+	for _, project := range page.Items {
+		if project.ID == 1 && (project.Dropped == nil || project.Dropped.Events != limited || project.Dropped.Logs != 0 || project.Dropped.Since.IsZero()) ||
+			project.ID != 1 && project.Dropped != nil {
+			t.Errorf("project %d dropped %+v", project.ID, project.Dropped)
+		}
+	}
+
+	stop()
+
+	stopped = true
+
+	if totals, err := db.DroppedTotals(context.Background()); err != nil || totals[1].Events != limited || len(totals) != 1 {
+		t.Fatalf("saved at stop %+v, %v: want %d events of project 1", totals, err, limited)
+	}
+}
+
 // Every role reads the cleanup history.
 func TestListCleanups(t *testing.T) {
 	server := newRESTServer(t)
@@ -504,6 +579,24 @@ func TestUIProjectDiskShare(t *testing.T) {
 				t.Errorf("%s at 100%%: limit %d", project.Name, project.LimitBytes)
 			}
 		}
+	}
+
+	// A settings page asks for its project only; a new project's form for the budget only.
+	admin.read("get_storage?project=backend", &storage)
+
+	if len(storage.Projects) != 1 || storage.Projects[0].Name != "backend" || storage.Projects[0].Oldest.Errors == nil {
+		t.Errorf("only backend: %+v", storage.Projects)
+	}
+
+	var budget struct {
+		Limit string `json:"limit"`
+		Used  string `json:"used"`
+	}
+
+	admin.request(http.MethodGet, "get_project_defaults", "", &budget)
+
+	if budget.Limit == "" || budget.Used == "" {
+		t.Errorf("defaults' budget: %+v", budget)
 	}
 }
 

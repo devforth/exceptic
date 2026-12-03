@@ -22,18 +22,26 @@ type Store struct {
 	schema  *kv.Schema
 	collections
 	formatKey kv.Key
+	// closedKey holds when unsynced batches were last brought to disk by a synced write of it (syncToDisk).
+	closedKey kv.Key
+	// olderKey holds how far older_event is filled (fillOlderEvents); olderReady once it is.
+	olderKey      kv.Key
+	olderReady    atomic.Bool
+	issueStaleKey kv.Key
 
-	inboxBytes atomic.Int64
-	// inboxProjects is inboxBytes per project (InboxBytesOf).
+	// inboxBytes is the memory inbox's bytes; inboxProjects each project's in
+	// memory and on disk (InboxBytesOf), inboxMemory its part in memory.
+	inboxBytes    atomic.Int64
 	inboxMutex    sync.Mutex
 	inboxProjects map[int]int64
+	inboxMemory   map[int]int64
 
 	// minute is the cap of events an issue stores a minute; used only inside updates.
 	minute minuteCounts
 
 	history runHistory
 
-	// lastUsage is the last diskUsage liveSize measured, for HeldEstimate.
+	// lastUsage is the last diskUsage measured, for HeldEstimate.
 	lastUsage atomic.Pointer[diskUsage]
 
 	marksMutex sync.RWMutex
@@ -55,42 +63,42 @@ type Store struct {
 	// compactionWake ticks when a run ends that waits for its compaction.
 	compactionWake chan struct{}
 	checkedAt      atomic.Int64
-	// lastAppend is when the newest envelope came, refused by a compaction part
-	// too, in Unix nanoseconds; zero before the first.
+	// lastAppend is when the newest envelope came or a batch was stored, in
+	// Unix nanoseconds; zero before the first.
 	lastAppend atomic.Int64
+	// orphansSweptAt is when the last orphan sweep finished, or the store
+	// opened, in Unix nanoseconds of its clock (SweepOrphans).
+	orphansSweptAt atomic.Int64
 	// backups counts running backups: their snapshot keeps deleted records on disk.
 	backups atomic.Int32
 	// backupsStarted counts every backup started, so a compaction tells one
 	// that started and ended meanwhile (backupSince).
 	backupsStarted atomic.Int64
-	// ingestWrites is held for reading by every write of ingest (Append, Write)
-	// and for writing by a compaction part (compactRange): goleveldb repeats a
-	// range compaction as long as new files come, so none may come meanwhile.
+	// ingestWrites: Write reads it, a compaction holds it (holdIngest), since goleveldb repeats a
+	// range compaction while new files come; heldEnd closes at its end, ending (EndHolds) lets Write past.
 	ingestWrites sync.RWMutex
-	// held counts the parts holding ingestWrites, the envelopes waiting for
-	// them and their bytes; heldEnd closes when the last part ends.
-	heldMutex   sync.Mutex
-	heldDrained *sync.Cond
-	heldParts   int
-	heldEnd     chan struct{}
-	waiting     int
-	waitingSize int64
-	waitingBy   map[int]int64
+	heldMutex    sync.Mutex
+	heldParts    int
+	heldEnd      chan struct{}
+	ending       chan struct{}
+	endOnce      sync.Once
 
-	// AppendWait, AppendWaitBytes and AppendWaiters bound what waits for a
-	// part (config.CompactionWait, CompactionWaitBytes, CompactionWaiters).
-	AppendWait      time.Duration
-	AppendWaitBytes int64
-	AppendWaiters   int
+	// memory is the ingest inbox: envelopes accepted and not stored yet;
+	// diskInbox the inbox collection's bytes: what memory did not hold, or a stop spilled.
+	memory    memoryInbox
+	diskInbox atomic.Int64
+	// lastSync is when an ingest batch last waited for the disk (syncDue), in Unix nanoseconds.
+	lastSync atomic.Int64
+	// unsyncedAt is when a batch was last written without a sync; syncTimer
+	// syncs it within about a second (wroteUnsynced).
+	unsyncedAt atomic.Int64
+	syncMutex  sync.Mutex
+	syncTimer  *time.Timer
+	// cleaning counts the cleanup runs deleting now (Cleaning).
+	cleaning atomic.Int32
 
-	// HoldsIngest (config.Retention.CleanupHoldsIngest): a run's steps hold
-	// cleanupHold, so ingest's Write waits for them and envelopes wait in the
-	// inbox; Append is never held. Set before the lane starts.
-	HoldsIngest bool
-	cleanupHold sync.RWMutex
-
-	// CompactionHoldsIngest (config.Retention.CompactionHoldsIngest): each
-	// compaction part holds ingest's writes (compactRange). Set before the lane starts.
+	// CompactionHoldsIngest (config.Retention.CompactionHoldsIngest): a
+	// compaction holds ingest's writes through its parts (holdForCompaction). Set before the lane starts.
 	CompactionHoldsIngest bool
 
 	now func() time.Time
@@ -147,11 +155,10 @@ const storeFormat = "2"
 func open(engine kv.Engine) (*Store, error) {
 	schema := kv.NewSchema()
 	formatKey := schema.Reserve(formatName)
-	database := &Store{schema: schema, collections: defineCollections(schema), formatKey: formatKey, now: time.Now, messageStart: map[string]uint64{},
-		goneProjects: map[int]bool{}, contacted: map[int]time.Time{}, inboxProjects: map[int]int64{}, cleanupWake: make(chan struct{}, 1),
-		compactionWake: make(chan struct{}, 1), AppendWait: config.CompactionWait, AppendWaitBytes: config.CompactionWaitBytes,
-		AppendWaiters: config.CompactionWaiters, waitingBy: map[int]int64{}}
-	database.heldDrained = sync.NewCond(&database.heldMutex)
+	database := &Store{schema: schema, collections: defineCollections(schema), formatKey: formatKey, closedKey: schema.Reserve("closed"), olderKey: schema.Reserve("older_events"), issueStaleKey: schema.Reserve(issueStaleName), now: time.Now, messageStart: map[string]uint64{},
+		goneProjects: map[int]bool{}, contacted: map[int]time.Time{}, inboxProjects: map[int]int64{}, inboxMemory: map[int]int64{}, cleanupWake: make(chan struct{}, 1),
+		compactionWake: make(chan struct{}, 1), ending: make(chan struct{}), memory: memoryInbox{entries: map[uint64]inboxRecord{}, ready: make(chan struct{}, 1)}}
+	database.orphansSweptAt.Store(database.now().UnixNano())
 
 	db, err := kv.OpenDB(engine, schema)
 
@@ -165,7 +172,7 @@ func open(engine kv.Engine) (*Store, error) {
 	}
 
 	if err == nil {
-		err = errors.Join(database.loadInboxSize(), database.loadMarks(), database.loadPurges(), database.loadContacts())
+		err = errors.Join(database.loadInboxSize(), database.loadMarks(), database.loadPurges(), database.loadContacts(), database.loadOlder(), database.loadIssueStale())
 	}
 
 	if err != nil {
@@ -229,10 +236,20 @@ func readFormat(reader kv.Reader) error {
 func (database *Store) Close() error {
 	database.closeOnce.Do(func() {
 		database.closed.Store(true)
-		database.closeErr = database.db.Close()
+		database.stopSyncTimer()
+		database.closeErr = errors.Join(database.syncToDisk(), database.db.Close())
 	})
 
 	return database.closeErr
+}
+
+// syncToDisk writes closedKey with a sync, which brings the batches written without one (Write) to disk.
+func (database *Store) syncToDisk() error {
+	return database.db.Update(true, func(batch *kv.Batch) error {
+		batch.Put(database.closedKey, []byte(time.Now().UTC().Format(time.RFC3339)))
+
+		return nil
+	})
 }
 
 // Ping reads the format key, so a closed store or a failing disk answers with an error.

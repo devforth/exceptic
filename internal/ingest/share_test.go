@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -22,18 +23,29 @@ func queueServer(t *testing.T, projects config.Projects) *testServer {
 	db := storetest.Open(t)
 	storetest.AddProjects(t, db, projects)
 	pipeline := NewPipeline(slog.New(slog.DiscardHandler), testSettings(), projects, db, StoreSink{Logger: slog.New(slog.DiscardHandler)})
-	pipeline.MinInboxShare = 0
+	// The queue in memory only, as these tests size it.
+	pipeline.MaxDiskInboxBytes = 0
 	router := http.NewServeMux()
 	router.Handle("/api/{projectID}/envelope/{$}", pipeline.Handler())
 
 	return &testServer{t: t, handler: pipeline.Handler(), pipeline: pipeline, db: db, router: router}
 }
 
+// entrySize is what an envelope of body posted as the SDKs post it counts in the queue in memory.
+func entrySize(t *testing.T, body []byte) int64 {
+	t.Helper()
+
+	server := queueServer(t, fixtures.Projects())
+	expectAnswer(t, server.post("1", fixtures.BackendKey, body), http.StatusOK, "", "")
+
+	return server.db.MemoryInboxBytes()
+}
+
 // A project flooding the queue is refused once it holds its share (1.5
 // times its half), while the other connected project is still accepted.
 func TestFloodHoldsOnlyItsShare(t *testing.T) {
 	server := queueServer(t, fixtures.Projects())
-	entry := int64(len(eventEnvelope()) + 20) // the body and the inbox header
+	entry := entrySize(t, eventEnvelope())
 	server.pipeline.MaxInboxBytes = 10 * entry
 
 	expectAnswer(t, server.post("2", fixtures.BrowserKey, eventEnvelope()), http.StatusOK, "", "")
@@ -42,7 +54,7 @@ func TestFloodHoldsOnlyItsShare(t *testing.T) {
 
 	for ; accepted < 20; accepted++ {
 		if response := server.post("1", fixtures.BackendKey, eventEnvelope()); response.Code != http.StatusOK {
-			expectAnswer(t, response, http.StatusTooManyRequests, pauseEverything(inboxFullRetry), inboxFullRetry)
+			expectAnswer(t, response, http.StatusTooManyRequests, pauseEverything(strconv.Itoa(queueRetryDefault)), strconv.Itoa(queueRetryDefault))
 
 			break
 		}
@@ -55,6 +67,61 @@ func TestFloodHoldsOnlyItsShare(t *testing.T) {
 	expectAnswer(t, server.post("2", fixtures.BrowserKey, eventEnvelope()), http.StatusOK, "", "")
 
 	want := []store.Dropped{{Reason: store.DropQueueShare, Kind: "events", Count: 1}}
+
+	if got := server.handler.dropped.Dropped(1); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("dropped %v, want %v", got, want)
+	}
+}
+
+// While a compaction holds writes only memory takes entries, so the parts are
+// of memory: a flood still holds back only its own project.
+func TestFloodDuringAHoldHoldsOnlyItsShare(t *testing.T) {
+	server := queueServer(t, fixtures.Projects())
+	entry := entrySize(t, eventEnvelope())
+	server.pipeline.MaxInboxBytes, server.pipeline.MaxDiskInboxBytes = 10*entry, 1000*entry
+	release := server.db.HoldIngest()
+
+	t.Cleanup(release)
+	expectAnswer(t, server.post("2", fixtures.BrowserKey, eventEnvelope()), http.StatusOK, "", "")
+
+	accepted := 0
+
+	for ; accepted < 20; accepted++ {
+		if response := server.post("1", fixtures.BackendKey, eventEnvelope()); response.Code != http.StatusOK {
+			break
+		}
+	}
+
+	if accepted != 7 {
+		t.Errorf("the flooding project queued %d envelopes during the hold, want 7 (its part of memory)", accepted)
+	}
+
+	expectAnswer(t, server.post("2", fixtures.BrowserKey, eventEnvelope()), http.StatusOK, "", "")
+
+	want := []store.Dropped{{Reason: store.DropQueueShare, Kind: "events", Count: 1}}
+
+	if got := server.handler.dropped.Dropped(1); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("dropped %v, want %v", got, want)
+	}
+}
+
+// A project alone has the whole queue as its part: a full queue refuses it as full.
+func TestLoneProjectIsRefusedAsQueueFull(t *testing.T) {
+	server := queueServer(t, fixtures.Projects())
+	entry := entrySize(t, eventEnvelope())
+	server.pipeline.MaxInboxBytes = 3 * entry
+
+	for accepted := 0; ; accepted++ {
+		if response := server.post("1", fixtures.BackendKey, eventEnvelope()); response.Code != http.StatusOK {
+			break
+		}
+
+		if accepted > 10 {
+			t.Fatal("never refused")
+		}
+	}
+
+	want := []store.Dropped{{Reason: store.DropQueueFull, Kind: "events", Count: 1}}
 
 	if got := server.handler.dropped.Dropped(1); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("dropped %v, want %v", got, want)
@@ -100,15 +167,8 @@ func TestInboxShares(t *testing.T) {
 	expect(projects[0], 1800)
 	expect(projects[1], 900)
 
-	// A small share still takes one largest envelope.
-	pipeline.MinInboxShare = 1000
-
-	expect(projects[1], 1000)
-
 	// Among many, a small share keeps config.MinInboxSharePercent of the queue:
 	// 5% of 3000, more than 1.5 times its 5/255 of it.
-	pipeline.MinInboxShare = 0
-
 	expect(config.Project{ID: 5, Name: "five", PublicKey: "key5", DiskShare: 5}, 3000*config.MinInboxSharePercent/100)
 }
 

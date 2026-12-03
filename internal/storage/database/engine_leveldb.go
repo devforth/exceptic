@@ -10,6 +10,9 @@ import (
 // engineName is the engine's directory in DATA_DIR.
 const engineName = leveldb.Name
 
+// EngineMemoryBytes is what the engine holds in memory at most.
+const EngineMemoryBytes = leveldb.MemoryBytes
+
 func openEngine(dir string) (kv.Engine, error) { return leveldb.Open(dir) }
 
 func openEngineReadOnly(dir string) (kv.Engine, error) { return leveldb.OpenReadOnly(dir) }

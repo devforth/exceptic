@@ -27,9 +27,9 @@ type storageOutput struct {
 	// Used is the data the database holds, as the cleanup measures it.
 	UsedBytes  int64  `json:"used_bytes"`
 	Used       string `json:"used"`
-	LimitBytes int64  `json:"limit_bytes,omitempty"`
-	Limit      string `json:"limit,omitempty"`
-	Percent    int    `json:"percent,omitempty"`
+	LimitBytes int64  `json:"limit_bytes"`
+	Limit      string `json:"limit"`
+	Percent    int    `json:"percent"`
 	// Files is what the files take: also the ingest queue, the write journal
 	// and deleted records until their next compaction.
 	FilesBytes int64  `json:"files_bytes"`
@@ -52,7 +52,7 @@ type projectStorage struct {
 	Size  string `json:"size,omitempty"`
 	// LastReceived: when its newest error or log came; missing when none is stored.
 	LastReceived *time.Time `json:"last_received,omitempty"`
-	// LimitBytes: its disk share of the size limit; 0 at 100% or without a limit.
+	// LimitBytes: its disk share of the size limit; 0 at 100%.
 	LimitBytes int64 `json:"limit_bytes"`
 	// Dropped is what ingest dropped of it in the last 24 hours, largest first; missing when nothing.
 	Dropped []droppedOutput `json:"dropped,omitempty"`
@@ -94,8 +94,25 @@ func droppedOutputs(dropped []store.Dropped) []droppedOutput {
 	return outputs
 }
 
-func (handler *handlers) getStorage(ctx context.Context, call Call, _ noInput) (storageOutput, error) {
-	storage, err := handler.services.Projects.Storage(ctx, call.Access())
+// storageInput: one project's part only, for its settings page.
+type storageInput struct {
+	Project string `json:"project,omitempty" jsonschema:"Only this project's part (name or ID); every project's when empty."`
+}
+
+func (handler *handlers) getStorage(ctx context.Context, call Call, input storageInput) (storageOutput, error) {
+	var only []int
+
+	if input.Project != "" {
+		project, err := handler.services.Projects.Find(call.Access(), input.Project)
+
+		if err != nil {
+			return storageOutput{}, err
+		}
+
+		only = []int{project.ID}
+	}
+
+	storage, err := handler.services.Projects.Storage(ctx, call.Access(), only)
 	output := storageOutput{
 		UsedBytes: storage.UsedBytes, Used: storage.Used, LimitBytes: storage.LimitBytes, Limit: storage.Limit,
 		Percent: storage.Percent, FilesBytes: storage.FilesBytes, Files: storage.Files,

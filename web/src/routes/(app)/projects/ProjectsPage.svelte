@@ -24,7 +24,8 @@
 	import {
 		deleteConfirmation,
 		deleteProject,
-		droppedSummary,
+		droppedAcross,
+		droppedLine,
 		droppedTotals,
 		errorsKept,
 		pauseConfirmation,
@@ -66,6 +67,7 @@
 	const colors = $derived(session.current.project_colors ?? {});
 	const segments = $derived(storage ? usageSegments(storage, (name) => colors[name]) : []);
 	const droppedAll = $derived(storage ? droppedTotals(storage) : []);
+	const droppedAllLine = $derived(droppedLine(droppedAcross(data.projects), droppedAll));
 
 	// Paused: what the project's apps send is answered but not stored.
 	async function setActive(project: Project, active: boolean) {
@@ -196,15 +198,13 @@
 		</div>
 	{:else}
 		<p>
-			Database: <b>{storage.used}</b>{#if storage.limit}{` of ${storage.limit}`}
-				<span class="text-muted">
-					({sharePercent(storage.used_bytes, storage.limit_bytes ?? 0)})
-				</span>{/if}
+			Database: <b>{storage.used}</b> of {storage.limit}
+			<span class="text-muted">({sharePercent(storage.used_bytes, storage.limit_bytes)})</span>
 		</p>
 		{#if segments.length}
 			<UsageBar
 				{segments}
-				label={`${segments.map((segment) => segment.label).join(', ')}${storage.limit ? ` of ${storage.limit}` : ''}`}
+				label={`${segments.map((segment) => segment.label).join(', ')} of ${storage.limit}`}
 			/>
 			<p class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
 				{#each partsBySize(storage) as part (part.id)}
@@ -221,8 +221,8 @@
 				{/each}
 				<span class="text-muted">other {storage.other}</span>
 			</p>
-		{:else if storage.limit}
-			<UsageBar percent={storage.percent ?? 0} label="Database size against MAX_DATABASE_SIZE" />
+		{:else}
+			<UsageBar percent={storage.percent} label="Database size against MAX_DATABASE_SIZE" />
 		{/if}
 		<div class="flex flex-col gap-1">
 			<p class="text-xs text-muted">
@@ -233,32 +233,37 @@
 				{#if storage.counting}
 					Counting what each project holds…
 				{/if}
-				{#if storage.limit}
-					At {storage.cleanup_start_percent}% of the limit the least useful data is deleted until
-					the database holds {storage.cleanup_stop_percent}%: old logs first, errors last.
-				{:else}
-					Nothing is deleted: the limit is off.
-				{/if}
+				At {storage.cleanup_start_percent}% of the limit the least useful data is deleted until the
+				database holds {storage.cleanup_stop_percent}%: old logs first, errors last.
 				<code>MAX_DATABASE_SIZE</code>
 				<Hint text={help.settings.MAX_DATABASE_SIZE} />
 			</p>
 		</div>
-		{#if droppedAll.length}
+		{#if droppedAllLine}
 			<p class="text-xs">
-				<Button
-					variant="link"
-					popup="dialog"
-					onclick={() => {
-						droppedOf = { name: 'all projects', rows: droppedAll };
-						droppedOpen = true;
-					}}
-				>
-					{droppedSummary(droppedAll)} in all projects
-				</Button>
+				{@render droppedLink(`${droppedAllLine} in all projects`, 'all projects', droppedAll)}
 			</p>
 		{/if}
 	{/if}
 </Card>
+
+<!-- What was dropped: a link to its reasons when the last 24 hours have some. -->
+{#snippet droppedLink(text: string, name: string, rows: DroppedRow[])}
+	{#if rows.length}
+		<Button
+			variant="link"
+			popup="dialog"
+			onclick={() => {
+				droppedOf = { name, rows };
+				droppedOpen = true;
+			}}
+		>
+			{text}
+		</Button>
+	{:else}
+		<span class="text-muted">{text}</span>
+	{/if}
+{/snippet}
 
 <Table
 	{columns}
@@ -269,7 +274,7 @@
 >
 	{#snippet cell(project: Project, column: ProjectColumn)}
 		{@const part = usage.get(project.id)}
-		{@const dropped = droppedSummary(part?.dropped)}
+		{@const dropped = droppedLine(project.dropped, part?.dropped)}
 		{#if column.key === 'project'}
 			<Badge
 				tone="project"
@@ -280,16 +285,7 @@
 			<div class="text-xs text-muted">#{project.id}</div>
 			{#if dropped}
 				<div class="text-xs">
-					<Button
-						variant="link"
-						popup="dialog"
-						onclick={() => {
-							droppedOf = { name: project.name, rows: part?.dropped ?? [] };
-							droppedOpen = true;
-						}}
-					>
-						{dropped}
-					</Button>
+					{@render droppedLink(dropped, project.name, part?.dropped ?? [])}
 				</div>
 			{/if}
 		{:else if column.key === 'unresolved'}
@@ -335,7 +331,7 @@
 </FormDialog>
 
 <Dialog title="Dropped by {droppedOf?.name ?? ''} in the last 24 hours" bind:open={droppedOpen}>
-	<p class="mb-3 text-sm text-muted">{help.fields.Projects.Dropped}</p>
+	<p class="mb-3 text-sm text-muted">{help.fields.Projects['Dropped by reason']}</p>
 	<Table
 		columns={droppedColumns}
 		rows={droppedOf?.rows ?? []}

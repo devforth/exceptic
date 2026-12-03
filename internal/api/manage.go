@@ -359,15 +359,20 @@ type projectDefaults struct {
 	DiskShare  int      `json:"disk_share"`
 	// AllowedOrigins: empty, any site.
 	AllowedOrigins []string `json:"allowed_origins"`
+	// The disk budget a share is of: MAX_DATABASE_SIZE and what the database holds.
+	LimitBytes int64  `json:"limit_bytes"`
+	Limit      string `json:"limit"`
+	Used       string `json:"used"`
 }
 
-func (handler *handlers) getProjectDefaults(_ context.Context, call Call, _ noInput) (projectDefaults, error) {
+func (handler *handlers) getProjectDefaults(ctx context.Context, call Call, _ noInput) (projectDefaults, error) {
 	defaults := handler.services.Projects.FormValues(store.Project{})
+	storage, err := handler.services.Projects.Storage(ctx, call.Access(), []int{})
 
 	return projectDefaults{
 		ShownColor: handler.services.Projects.Color(store.Project{}), LogLevels: defaults["log_level"], DiskShare: store.Project{}.Share(),
-		AllowedOrigins: []string{},
-	}, nil
+		AllowedOrigins: []string{}, LimitBytes: storage.LimitBytes, Limit: storage.Limit, Used: storage.Used,
+	}, err
 }
 
 type projectIDInput struct {

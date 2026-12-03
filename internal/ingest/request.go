@@ -45,7 +45,8 @@ type requestBody struct {
 	stream  io.Reader
 	read    []byte // what header read of the stream
 	closers []func()
-	held    int64 // reserved by hold
+	// declared is the Content-Length of a body read as sent (no encoding); 0: unknown.
+	declared int
 }
 
 func openBody(w http.ResponseWriter, r *http.Request, budget *readBudget, projectID int) (*requestBody, error) {
@@ -59,6 +60,7 @@ func openBody(w http.ResponseWriter, r *http.Request, budget *readBudget, projec
 
 	switch encoding := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))); encoding {
 	case "", "identity":
+		body.declared = int(min(max(r.ContentLength, 0), MaxBodyBytes))
 	case "gzip", "x-gzip":
 		var decompressor *gzip.Reader
 
@@ -104,7 +106,7 @@ func isBrotli(r *http.Request) bool {
 func (body *requestBody) brotli(stream io.Reader, budget *readBudget, projectID int) (io.Reader, error) {
 	body.stream = stream
 
-	compressed, err := body.fill(make([]byte, 0, 1<<10), MaxBodyBytes, budget, projectID, nil)
+	compressed, err := body.fill(nil, 1<<10, MaxBodyBytes, budget, projectID, nil)
 
 	if err != nil {
 		return nil, err
@@ -147,7 +149,7 @@ func (body *requestBody) close() {
 // header reads up to the first newline, which is kept for readAll; the
 // buffer grows only as bytes arrive.
 func (body *requestBody) header(budget *readBudget, projectID int) ([]byte, error) {
-	buffer, err := body.fill(make([]byte, 0, 1<<10), MaxHeaderBytes, budget, projectID, func(buffer []byte) bool {
+	buffer, err := body.fill(nil, 1<<10, MaxHeaderBytes, budget, projectID, func(buffer []byte) bool {
 		return bytes.IndexByte(buffer, '\n') >= 0
 	})
 
@@ -168,10 +170,16 @@ func (body *requestBody) header(budget *readBudget, projectID int) ([]byte, erro
 	return buffer, nil // a header without items
 }
 
-// readAll reads the whole body, at most MaxBodyBytes after decompression.
+// readAll reads the whole body, at most MaxBodyBytes after decompression. A
+// body sent as is ends in a buffer of its Content-Length and one byte more (the end), so the queue keeps it without a copy.
 func (body *requestBody) readAll(budget *readBudget, projectID int) ([]byte, error) {
-	buffer := append(make([]byte, 0, max(32<<10, 2*len(body.read))), body.read...)
-	buffer, err := body.fill(buffer, MaxBodyBytes, budget, projectID, nil)
+	size := max(32<<10, 2*len(body.read))
+
+	if body.declared > 0 {
+		size = max(min(size, body.declared+1), len(body.read))
+	}
+
+	buffer, err := body.fill(body.read, size, MaxBodyBytes, budget, projectID, nil)
 
 	if err != nil {
 		return nil, err
@@ -184,13 +192,14 @@ func (body *requestBody) readAll(budget *readBudget, projectID int) ([]byte, err
 	return buffer, nil
 }
 
-// fill reads the stream into buffer until the end, until done says so, or
-// one byte past limit, holding the buffer's capacity in the budget until the
-// body is closed.
-func (body *requestBody) fill(buffer []byte, limit int, budget *readBudget, projectID int, done func([]byte) bool) ([]byte, error) {
-	if !body.hold(budget, projectID, cap(buffer)) {
+// fill reads the stream after start until the end, done or one byte past limit, into a buffer of size bytes doubled
+// as bytes arrive (to a declared length+1), each size held in the budget before it is allocated, until the body closes.
+func (body *requestBody) fill(start []byte, size, limit int, budget *readBudget, projectID int, done func([]byte) bool) ([]byte, error) {
+	if !body.hold(budget, projectID, size) {
 		return nil, errBusy
 	}
+
+	buffer := append(make([]byte, 0, size), start...)
 
 	for done == nil || !done(buffer) {
 		if len(buffer) > limit {
@@ -199,6 +208,10 @@ func (body *requestBody) fill(buffer []byte, limit int, budget *readBudget, proj
 
 		if len(buffer) == cap(buffer) {
 			grown := min(2*cap(buffer), limit+1) // +1 byte tells "at the limit" from "over it"
+
+			if body.declared > 0 && cap(buffer) <= body.declared {
+				grown = min(grown, body.declared+1)
+			}
 
 			if !body.hold(budget, projectID, grown-cap(buffer)) {
 				return nil, errBusy
@@ -229,19 +242,16 @@ func (body *requestBody) hold(budget *readBudget, projectID, size int) bool {
 	}
 
 	body.closers = append(body.closers, func() { budget.release(projectID, int64(size)) })
-	body.held += int64(size)
 
 	return true
 }
 
-// errCompacting: the envelope could not wait out a compaction part.
-var errCompacting = &requestError{status: http.StatusTooManyRequests, message: "server is compacting its database", retryAfter: "5", dropAs: dropCompacting}
-
-// errHungUp: the client hung up while its envelope waited for a compaction part.
-var errHungUp = &requestError{status: http.StatusBadRequest, message: "client hung up while waiting", incomplete: true}
-
 // errBusy asks the SDK to retry in a second.
 var errBusy = &requestError{status: http.StatusTooManyRequests, message: "server is busy reading other envelopes", retryAfter: "1"}
+
+// errStopping: the queue was stored for a shutdown. A 503 pauses no category, so the SDK sends again as soon as
+// the server is back; JS and Python drop this envelope either way and read Retry-After only on a 429.
+var errStopping = &requestError{status: http.StatusServiceUnavailable, message: "server is stopping", retryAfter: "10", dropAs: dropBusy}
 
 // readBudget counts the bytes of bodies being read, so a burst of large or
 // compressed envelopes gets 429 instead of exhausting memory, and one

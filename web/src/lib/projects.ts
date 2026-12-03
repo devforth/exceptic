@@ -1,6 +1,6 @@
 // What the project pages share: deleting a project, the input of its form and the palette.
 import { limits, projectPalette } from '#lib/api/catalog.gen.ts';
-import { post, type In, type Out } from '#lib/api/client.ts';
+import { post, type In, type Item, type Out } from '#lib/api/client.ts';
 import type { Confirmation } from '#lib/components/confirm.ts';
 import type { UsageSegment } from '#lib/components/usage.ts';
 import { countOf, shortDate } from '#lib/format.ts';
@@ -121,7 +121,10 @@ export function errorsKept(oldest: Oldest | undefined, now = Date.now()): string
 	return `errors kept ${ageText(days)}`;
 }
 
-type ProjectPart = NonNullable<Out<'get_storage'>['projects']>[number];
+export type ProjectPart = NonNullable<Out<'get_storage'>['projects']>[number];
+
+/** The budget a disk share is of: get_storage, or get_project_defaults for a new project. */
+export type DiskBudget = Pick<Out<'get_storage'>, 'limit' | 'limit_bytes' | 'used'>;
 
 /** The projects' parts of the database, the largest first: the storage bar and its legend. */
 export function partsBySize(storage: Out<'get_storage'>): ProjectPart[] {
@@ -142,17 +145,15 @@ export function bySize<Project extends { id: number }>(
 
 /**
  * The storage bar's segments: each project's part of the database in its color, then the rest,
- * in percent of the limit (of the size when there is none). None while the sizes are counted.
+ * in percent of the limit. None while the sizes are counted.
  */
 export function usageSegments(
 	storage: Out<'get_storage'>,
 	colorOf: (name: string) => string | undefined
 ): UsageSegment[] {
-	const scale = storage.limit_bytes || storage.used_bytes;
+	if (storage.counting || !storage.limit_bytes) return [];
 
-	if (storage.counting || !scale) return [];
-
-	const percent = (bytes: number) => (bytes * 100) / scale;
+	const percent = (bytes: number) => (bytes * 100) / storage.limit_bytes;
 	const segments: UsageSegment[] = partsBySize(storage)
 		.filter((project) => project.bytes > 0)
 		.map((project) => ({
@@ -179,6 +180,44 @@ export function droppedSummary(dropped: Dropped | null | undefined): string | un
 	for (const { kind, count } of dropped) totals.set(kind, (totals.get(kind) ?? 0) + count);
 
 	return `Dropped in 24 h: ${[...totals].map(([kind, count]) => countOf(count, kind)).join(', ')}`;
+}
+
+type DroppedTotal = NonNullable<Item<'list_projects'>['dropped']>;
+
+/** The logs and events a project dropped since the first of them: "Dropped since 25 Nov: 220,400 logs, 2,404 events". */
+export function droppedSince(dropped: DroppedTotal | null | undefined): string | undefined {
+	const counts = [
+		{ kind: 'logs', count: dropped?.logs ?? 0 },
+		{ kind: 'events', count: dropped?.events ?? 0 }
+	].filter(({ count }) => count > 0);
+
+	if (!dropped || !counts.length) return undefined;
+
+	return `Dropped since ${shortDate(dropped.since, true)}: ${counts.map(({ kind, count }) => countOf(count, kind)).join(', ')}`;
+}
+
+/** A project's line under its name: its total since the first drop, else the last day's (whole requests refused count only there). */
+export function droppedLine(
+	total: DroppedTotal | null | undefined,
+	lastDay: Dropped | null | undefined
+): string | undefined {
+	return droppedSince(total) ?? droppedSummary(lastDay);
+}
+
+/** The totals of several projects as one, since the earliest of them. */
+export function droppedAcross(
+	projects: { dropped?: DroppedTotal | null }[]
+): DroppedTotal | undefined {
+	const totals = projects.flatMap((project) => (project.dropped ? [project.dropped] : []));
+
+	if (!totals.length) return undefined;
+
+	return totals.reduce((all, total) => ({
+		logs: all.logs + total.logs,
+		events: all.events + total.events,
+		since: total.since < all.since ? total.since : all.since,
+		last: total.last > all.last ? total.last : all.last
+	}));
 }
 
 /** What every project dropped in the last day, by kind and reason, largest first. */

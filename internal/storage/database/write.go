@@ -38,17 +38,16 @@ func (database *Store) Write(envelopes []Envelope) ([][]store.SaveResult, error)
 		}
 	}
 
-	// A cleanup run holding ingest (HoldsIngest) holds the batch until its steps end.
-	database.cleanupHold.RLock()
+	// A compaction holds the batch until it ends (waitForWrites).
+	defer database.waitForWrites()()
+	// Storing is ingest too: a compaction waits until the backlog is stored.
+	database.lastAppend.Store(time.Now().UnixNano())
 
-	defer database.cleanupHold.RUnlock()
+	onDisk := database.onDisk(envelopes)
 
-	// A compaction part running holds the batch until it ends.
-	database.ingestWrites.RLock()
-
-	defer database.ingestWrites.RUnlock()
-
-	err := database.update(func(writer *batchWriter) error {
+	// Without a sync per batch: a crash loses the queue in memory anyway; one a second (syncDue, wroteUnsynced).
+	synced := database.syncDue()
+	err := database.updateSynced(synced, func(writer *batchWriter) error {
 		for index, envelope := range envelopes {
 			// Of a project deleted while it was on its way: only its inbox entry goes.
 			if database.goneProjects[envelope.projectID()] {
@@ -79,7 +78,7 @@ func (database *Store) Write(envelopes []Envelope) ([][]store.SaveResult, error)
 				}
 			}
 
-			if envelope.Sequence != 0 {
+			if onDisk[index] {
 				if err := database.inbox.Delete(writer.batch, inboxRecord{InboxEntry: InboxEntry{Sequence: envelope.Sequence}}); err != nil {
 					return err
 				}
@@ -93,11 +92,24 @@ func (database *Store) Write(envelopes []Envelope) ([][]store.SaveResult, error)
 		return nil, err
 	}
 
-	for _, envelope := range envelopes {
-		if envelope.Sequence != 0 {
-			database.addInbox(envelope.InboxProject, -int64(envelope.InboxSize))
+	if !synced {
+		database.wroteUnsynced()
+	}
+
+	sequences := make([]uint64, 0, len(envelopes))
+
+	for index, envelope := range envelopes {
+		switch {
+		case envelope.Sequence == 0:
+		case onDisk[index]:
+			database.addInbox(envelope.InboxProject, -int64(envelope.InboxSize), true)
+		default:
+			sequences = append(sequences, envelope.Sequence)
+			database.addInbox(envelope.InboxProject, -int64(envelope.InboxSize), false)
 		}
 	}
+
+	database.stored(sequences)
 
 	return results, nil
 }
@@ -389,6 +401,7 @@ type batchWriter struct {
 	issues   map[string]*issueRecord // changed by this batch
 	stored   map[string]*issueRecord // their versions as stored, for Write
 	deleted  map[string]*issueRecord
+	newest   map[string]olderEvent   // each issue's newest event stored by this batch
 	created  map[string]*issueRecord // new, by fingerprint key
 	messages map[string]*messageGroup
 	// removed are events this batch deletes; reads still see them until it is written.
@@ -453,7 +466,7 @@ func (database *Store) updateSynced(sync bool, change func(writer *batchWriter) 
 		database: database, issues: map[string]*issueRecord{}, stored: map[string]*issueRecord{}, deleted: map[string]*issueRecord{},
 		created:  map[string]*issueRecord{},
 		messages: map[string]*messageGroup{}, removed: map[string]bool{},
-		messageStart: map[string]uint64{}, capped: map[string]int{},
+		messageStart: map[string]uint64{}, capped: map[string]int{}, newest: map[string]olderEvent{},
 	}
 
 	err := database.db.Update(sync, func(batch *kv.Batch) error {
@@ -606,6 +619,28 @@ func (writer *batchWriter) peekIssue(id string) (*issueRecord, bool) {
 	writer.peeked[id] = issue
 
 	return issue, ok
+}
+
+// walkedIssue keeps an issue a walk through this batch decoded whole for
+// peekIssue and issue; one the batch already has stays as it is.
+func (writer *batchWriter) walkedIssue(entry kv.Entry[issueRecord]) {
+	id := entry.Record.ID
+
+	if _, taken := writer.issues[id]; taken || writer.deleted[id] != nil {
+		return
+	}
+
+	if _, peeked := writer.peeked[id]; peeked {
+		return
+	}
+
+	if writer.peeked == nil {
+		writer.peeked = map[string]*issueRecord{}
+	}
+
+	issue := entry.Record
+	issue.storedSize = entry.Size
+	writer.peeked[id] = &issue
 }
 
 // storesSeveral says an issue stores more than one event, for the cleanup's
@@ -803,6 +838,12 @@ func (writer *batchWriter) event(event store.NewEvent, limit int) (store.SaveRes
 		return result, nil
 	}
 
+	if issue.Stored > 0 {
+		if err := writer.markOlder(issue.ID); err != nil {
+			return result, err
+		}
+	}
+
 	issue.addEvent(received)
 
 	sequence, err := writer.database.db.Next()
@@ -824,17 +865,32 @@ func (writer *batchWriter) event(event store.NewEvent, limit int) (store.SaveRes
 		return result, err
 	}
 
+	writer.newest[issue.ID] = olderOf(record.eventMeta)
+
 	return result, nil
 }
 
 // deleteEvent deletes a stored event once per batch and uncounts it.
 func (writer *batchWriter) deleteEvent(entry kv.Entry[eventRecord]) {
+	writer.deleteMarkedEvent(entry, nil)
+}
+
+// deleteMarkedEvent deletes an event with its older_event mark: the walked
+// one when given (no read), else the stored one if any.
+func (writer *batchWriter) deleteMarkedEvent(entry kv.Entry[eventRecord], mark *kv.Entry[olderEvent]) {
 	if writer.removed[string(entry.Key)] {
 		return
 	}
 
 	writer.removed[string(entry.Key)] = true
 	writer.database.events.DeleteEntry(writer.batch, entry)
+
+	if mark != nil {
+		writer.database.olderEvents.DeleteEntry(writer.batch, *mark)
+	} else if err := writer.unmarkOlder(entry.Record.eventMeta); err != nil {
+		writer.failed = errors.Join(writer.failed, err)
+	}
+
 	writer.count(entry.Record.ProjectID).Events++
 
 	if issue, ok := writer.issue(entry.Record.IssueID); ok {

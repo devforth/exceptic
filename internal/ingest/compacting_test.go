@@ -2,19 +2,21 @@ package ingest
 
 import (
 	"context"
-	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/devforth/exceptic/internal/fixtures"
+	"github.com/devforth/exceptic/internal/storage/database"
 	"github.com/devforth/exceptic/internal/storage/store"
+	"github.com/devforth/exceptic/internal/storage/storetest"
 )
 
-// An envelope arriving while a compaction part holds ingest's writes waits
-// for the part to end and is answered 200 once it is in the inbox.
-func TestEnvelopeWaitsForCompactionPart(t *testing.T) {
+// An envelope arriving while a compaction holds ingest's writes is answered
+// 200 at once: the queue is in memory; it is stored once the compaction ends.
+func TestEnvelopeAcceptedDuringCompaction(t *testing.T) {
 	server := newTestServer(t, testSettings())
 	release := server.db.HoldIngest()
 	answered := make(chan *httptest.ResponseRecorder, 1)
@@ -23,13 +25,20 @@ func TestEnvelopeWaitsForCompactionPart(t *testing.T) {
 
 	select {
 	case response := <-answered:
+		expectAnswer(t, response, http.StatusOK, "", "")
+	case <-time.After(5 * time.Second):
 		release()
-		t.Fatalf("answered %d during the part", response.Code)
-	case <-time.After(200 * time.Millisecond):
+		t.Fatal("no answer while a compaction held ingest")
+	}
+
+	time.Sleep(100 * time.Millisecond)
+
+	if held := server.db.InboxBytes(); held == 0 {
+		t.Error("the envelope left the queue during the compaction")
 	}
 
 	release()
-	expectAnswer(t, <-answered, http.StatusOK, "", "")
+	server.waitStored()
 
 	if events, _ := server.stored(); len(events) != 1 {
 		t.Errorf("%d events stored, want 1", len(events))
@@ -40,64 +49,102 @@ func TestEnvelopeWaitsForCompactionPart(t *testing.T) {
 	}
 }
 
-// Past the longest wait, or over the bytes waiting, an envelope is refused
-// as before the wait existed: 429, counted as dropped while compacting.
-func TestCompactionWaitIsBounded(t *testing.T) {
-	server := queueServer(t, fixtures.Projects())
-	server.db.AppendWait = 50 * time.Millisecond
-	release := server.db.HoldIngest()
+// At shutdown the queue in memory goes to disk, past a compaction that holds
+// ingest's writes; the next start stores it.
+func TestShutdownSpillsTheQueue(t *testing.T) {
+	db := storetest.Open(t)
+	storetest.AddProjects(t, db, fixtures.Projects())
 
-	defer release()
+	start := func(narrow bool) (*testServer, context.CancelFunc, chan struct{}) {
+		pipeline := NewPipeline(slog.New(slog.DiscardHandler), testSettings(), fixtures.Projects(), db, StoreSink{Logger: slog.New(slog.DiscardHandler)})
 
-	started := time.Now()
+		// One envelope parsed and one batch at a time: most stay queued while the writer is held.
+		if narrow {
+			pipeline.BatchSize, pipeline.ParseBytes = 1, 1
+		}
 
-	expectAnswer(t, server.post("1", fixtures.BackendKey, eventEnvelope()), http.StatusTooManyRequests, pauseEverything("5"), "5")
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
 
-	if waited := time.Since(started); waited < server.db.AppendWait {
-		t.Errorf("past the wait answered after %v, want after %v", waited, server.db.AppendWait)
+		go func() { defer close(done); pipeline.Run(ctx) }()
+
+		router := http.NewServeMux()
+		router.Handle("/api/{projectID}/envelope/{$}", pipeline.Handler())
+
+		return &testServer{t: t, handler: pipeline.Handler(), pipeline: pipeline, db: db, router: router}, cancel, done
 	}
 
-	server.db.AppendWait = time.Minute
-	server.db.AppendWaitBytes = 10
-	started = time.Now()
+	const sent = 200
 
-	expectAnswer(t, server.post("1", fixtures.BackendKey, eventEnvelope()), http.StatusTooManyRequests, pauseEverything("5"), "5")
+	server, cancel, done := start(true)
+	release := db.HoldIngest()
 
-	if waited := time.Since(started); waited > 5*time.Second {
-		t.Errorf("over the bytes waiting answered after %v, want at once", waited)
+	for range sent {
+		expectAnswer(t, server.post("1", fixtures.BackendKey, eventEnvelope()), http.StatusOK, "", "")
 	}
 
-	want := []store.Dropped{{Reason: store.DropCompacting, Kind: "events", Count: 2}}
+	cancel()
 
-	if got := server.handler.dropped.Dropped(1); fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("dropped %v, want %v", got, want)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pipeline did not stop")
+	}
+
+	release()
+
+	if db.MemoryInboxBytes() != 0 {
+		t.Errorf("%d bytes left in memory at shutdown", db.MemoryInboxBytes())
+	}
+
+	if counted := countedEvents(t, db); db.DiskInboxBytes() == 0 || counted == sent {
+		t.Fatalf("%d events counted, %d bytes on disk: nothing was spilled", counted, db.DiskInboxBytes())
+	}
+
+	server, cancel, done = start(false)
+
+	defer func() { cancel(); <-done }()
+
+	server.waitStored()
+
+	if counted := countedEvents(t, db); counted != sent || db.InboxBytes() != 0 {
+		t.Errorf("%d events counted after the next start, want %d; %d bytes left", counted, sent, db.InboxBytes())
 	}
 }
 
-// A client hanging up while its envelope waits stops the wait; the envelope
-// counts as not received whole.
-func TestHungUpClientStopsWaiting(t *testing.T) {
-	server := queueServer(t, fixtures.Projects())
-	release := server.db.HoldIngest()
+// What does not fit in memory goes to disk and is stored from there.
+func TestQueueSpillsToDiskAndIsStored(t *testing.T) {
+	server := newTestServer(t, testSettings())
+	server.pipeline.MaxInboxBytes = 0
 
-	defer release()
+	const sent = 50
 
-	ctx, cancel := context.WithCancel(context.Background())
-	request := newRequest(http.MethodPost, envelopeURL("1", fixtures.BackendKey), eventEnvelope()).WithContext(ctx)
-
-	time.AfterFunc(50*time.Millisecond, cancel)
-
-	if response := server.send(request); response.Code != http.StatusBadRequest {
-		t.Fatalf("answered %d, want %d", response.Code, http.StatusBadRequest)
+	for range sent {
+		expectAnswer(t, server.post("1", fixtures.BackendKey, eventEnvelope()), http.StatusOK, "", "")
 	}
 
-	want := []store.Dropped{{Reason: store.DropIncomplete, Kind: "events", Count: 1}}
+	server.waitStored()
 
-	if got := server.handler.dropped.Dropped(1); fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Errorf("dropped %v, want %v", got, want)
+	if counted := countedEvents(t, server.db); counted != sent || server.db.InboxBytes() != 0 {
+		t.Errorf("%d events counted of %d, %d bytes left", counted, sent, server.db.InboxBytes())
+	}
+}
+
+// countedEvents sums the issues' event counts: an issue stores 10 events a minute, counting the rest.
+func countedEvents(t *testing.T, db *database.Store) int {
+	t.Helper()
+
+	issues, err := db.ListIssues(context.Background(), store.IssueFilter{Limit: 100})
+
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	if held := server.db.InboxBytes(); held != 0 {
-		t.Errorf("%d bytes in the inbox", held)
+	counted := 0
+
+	for _, issue := range issues {
+		counted += issue.EventCount
 	}
+
+	return counted
 }

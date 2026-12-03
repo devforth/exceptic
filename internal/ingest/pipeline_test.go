@@ -214,35 +214,23 @@ func TestBurstWithCleanup(t *testing.T) {
 	event, logs := fixtures.Envelope(t, "node-event-unhandled"), fixtures.Envelope(t, "node-logs")
 
 	var (
-		sent    atomic.Int64
-		failed  atomic.Int64
-		retried atomic.Int64
-		group   sync.WaitGroup
+		sent   atomic.Int64
+		failed atomic.Int64
+		group  sync.WaitGroup
 	)
 
-	// A 429 while a compaction part holds ingest's writes is retried, as an
-	// SDK does after its Retry-After (here at once: the part is short).
+	// Every envelope is accepted: the queue in memory takes it during a compaction too.
 	send := func(project config.Project, body []byte) {
-		for {
-			request := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/%d/envelope/?sentry_key=%s", project.ID, project.PublicKey), bytes.NewReader(body))
-			request.SetPathValue("projectID", strconv.Itoa(project.ID))
+		request := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/%d/envelope/?sentry_key=%s", project.ID, project.PublicKey), bytes.NewReader(body))
+		request.SetPathValue("projectID", strconv.Itoa(project.ID))
 
-			response := httptest.NewRecorder()
-			handler.ServeHTTP(response, request)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
 
-			switch {
-			case response.Code == http.StatusOK:
-				sent.Add(1)
-			case response.Code == http.StatusTooManyRequests && response.Header().Get("Retry-After") != "":
-				retried.Add(1)
-				time.Sleep(10 * time.Millisecond)
-
-				continue
-			default:
-				failed.Add(1)
-			}
-
-			return
+		if response.Code == http.StatusOK {
+			sent.Add(1)
+		} else {
+			failed.Add(1)
 		}
 	}
 
@@ -295,20 +283,20 @@ func TestBurstWithCleanup(t *testing.T) {
 		t.Fatalf("%d answers not 200, cleanup error %v, %d cleanups", failed.Load(), cleanupErr, cleanups.Load())
 	}
 
-	if pending, err := db.Pending(0, 10, nil); err != nil || len(pending) > 0 {
-		t.Fatalf("inbox not empty: %d entries, %v", len(pending), err)
+	if left := db.InboxBytes(); left > 0 {
+		t.Fatalf("inbox not empty: %d bytes", left)
 	}
 
 	if problems, err := db.Verify(); err != nil || len(problems) > 0 {
 		t.Fatalf("verify: %v %v", problems, err)
 	}
 
-	t.Logf("%d envelopes (%d retried after a 429), %d cleanups that deleted something", sent.Load(), retried.Load(), cleanups.Load())
+	t.Logf("%d envelopes, %d cleanups that deleted something", sent.Load(), cleanups.Load())
 }
 
-// Envelopes still in the fresh queue when a scan of the inbox stores them are
-// not stored a second time, and the inbox size stays exact.
-func TestScanDoesNotStoreTwice(t *testing.T) {
+// Envelopes accepted at once from many requests are each stored once, and
+// the inbox size stays exact.
+func TestConcurrentEnvelopesStoredOnce(t *testing.T) {
 	db, err := database.Open(t.TempDir())
 
 	if err != nil {
@@ -321,7 +309,6 @@ func TestScanDoesNotStoreTwice(t *testing.T) {
 	pipeline := NewPipeline(slog.New(slog.DiscardHandler), &config.Config{}, projects, db, StoreSink{Logger: slog.New(slog.DiscardHandler)})
 	handler := pipeline.Handler()
 	pipeline.LogsPerMessage = 0
-	pipeline.Rescan = 10 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 

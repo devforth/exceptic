@@ -51,7 +51,8 @@
 		{id}
 		name={project.name}
 		{initial}
-		storage={data.storage}
+		budget={data.storage}
+		usage={data.storage.projects?.[0]}
 		{save}
 		shareEditable={session.current.can_administer}
 	>

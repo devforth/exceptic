@@ -175,7 +175,7 @@ func TestRateLimitCountsOnlyStoredItems(t *testing.T) {
 // Items the inbox refused (server busy) are not counted.
 func TestRateLimitCountsOnlyAccepted(t *testing.T) {
 	server, _ := limitedServer(t, 1, 2)
-	server.pipeline.MaxInboxBytes = -1
+	server.pipeline.MaxInboxBytes, server.pipeline.MaxDiskInboxBytes = -1, 0
 
 	expectAnswer(t, server.post("1", fixtures.BackendKey, logEnvelope(2, true)), http.StatusTooManyRequests, "10::project,10:error;default;security;log_item:project", "10")
 

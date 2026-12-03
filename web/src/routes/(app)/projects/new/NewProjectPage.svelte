@@ -104,7 +104,7 @@
 			<FormGroup title="Disk share">
 				<DiskShareField
 					bind:value={values.diskShare}
-					storage={data.storage}
+					budget={data.defaults}
 					error={form.fields.disk_share}
 				/>
 			</FormGroup>

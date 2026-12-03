@@ -45,11 +45,11 @@ func newHandler(logger *slog.Logger, settings *config.Config, projects config.Pr
 type requestError struct {
 	status     int
 	message    string
-	retryAfter string // seconds, only for 429
+	retryAfter string // seconds: Retry-After of a 429 or a 503
 	rateLimits string // X-Sentry-Rate-Limits of a 429; empty: every category
-	incomplete bool   // the body did not arrive whole, or the client hung up waiting
+	incomplete bool   // the body did not arrive whole, or the client hung up
 	// dropAs: the reason it counts as dropped (DropCounter), when it is no
-	// general one of its status: the queue full, a compaction part.
+	// general one of its status: the queue full, its part of the queue.
 	dropAs dropReason
 }
 
@@ -94,9 +94,13 @@ func (handler *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &rejection) {
 			handler.logger.Debug("envelope rejected", "path", r.URL.Path, "status", rejection.status, "reason", rejection.message)
 
-			if rejection.retryAfter != "" {
+			if rejection.status == http.StatusTooManyRequests && rejection.retryAfter != "" {
 				writeRateLimited(w, rejection)
 				return
+			}
+
+			if rejection.retryAfter != "" {
+				w.Header().Set("Retry-After", rejection.retryAfter)
 			}
 
 			writeError(w, rejection.status, rejection.message)
@@ -214,10 +218,10 @@ func (handler *Handler) ingest(w http.ResponseWriter, r *http.Request) (response
 	full := handler.pipeline.full()
 
 	if handler.limiter == nil && !slices.Contains(full[:], true) {
-		return handler.pipeline.accept(r.Context(), project, envelope, data, body.held)
+		return handler.pipeline.accept(project, envelope, data)
 	}
 
-	return handler.acceptWithinLimits(w, r, project, envelope, data, body.held, full)
+	return handler.acceptWithinLimits(w, r, project, envelope, data, full)
 }
 
 // fullRetryAfter is the pause, in seconds, an SDK is told while the size
@@ -228,7 +232,7 @@ const fullRetryAfter = 60
 // closed by the size limit (full), and accepts the rest with 200;
 // X-Sentry-Rate-Limits names the limited categories, so the SDK pauses only
 // them. Nothing left to store is a 429.
-func (handler *Handler) acceptWithinLimits(w http.ResponseWriter, r *http.Request, project config.Project, envelope *sentry.Envelope, data []byte, held int64, full [categoryCount]bool) (map[string]string, error) {
+func (handler *Handler) acceptWithinLimits(w http.ResponseWriter, r *http.Request, project config.Project, envelope *sentry.Envelope, data []byte, full [categoryCount]bool) (map[string]string, error) {
 	now := handler.now()
 	wanted := countItems(envelope)
 	counted := wanted
@@ -263,7 +267,7 @@ func (handler *Handler) acceptWithinLimits(w http.ResponseWriter, r *http.Reques
 	}
 
 	if !decision.any() {
-		response, err := handler.pipeline.accept(r.Context(), project, envelope, data, held)
+		response, err := handler.pipeline.accept(project, envelope, data)
 		refund(err)
 
 		return response, err
@@ -283,7 +287,7 @@ func (handler *Handler) acceptWithinLimits(w http.ResponseWriter, r *http.Reques
 		return nil, &requestError{status: http.StatusTooManyRequests, message: "rate limit exceeded", retryAfter: retryAfter, rateLimits: decision.header()}
 	}
 
-	response, err := handler.pipeline.accept(r.Context(), project, envelope, envelope.Encode(), held)
+	response, err := handler.pipeline.accept(project, envelope, envelope.Encode())
 
 	if err != nil {
 		refund(err)

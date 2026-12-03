@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -207,7 +206,7 @@ const (
 	// SDKLogBatch is the most logs the JavaScript SDK sends in one envelope; a
 	// log limit below it drops every full batch whole.
 	SDKLogBatch        = 100
-	DefaultMemoryLimit = 200 << 20 // GOMEMLIMIT, the Go runtime's soft limit
+	DefaultMemoryLimit = 200 << 20 // GOMEMLIMIT outside a container with a memory limit
 
 	DefaultAdminEmail = "admin"
 
@@ -245,13 +244,6 @@ var (
 // Load reads the configuration from the process environment.
 func Load() (*Config, error) {
 	return loadFrom(os.Getenv)
-}
-
-// LimitMemory sets DefaultMemoryLimit unless GOMEMLIMIT is set; the load tests call it to measure what the server does.
-func LimitMemory() {
-	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(DefaultMemoryLimit)
-	}
 }
 
 func loadFrom(getenv func(string) string) (*Config, error) {

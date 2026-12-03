@@ -4,6 +4,9 @@ import { projectPalette } from '#lib/api/catalog.gen.ts';
 import {
 	deleteConfirmation,
 	deleteProject,
+	droppedAcross,
+	droppedLine,
+	droppedSince,
 	droppedSummary,
 	droppedTotals,
 	freeColor,
@@ -123,6 +126,7 @@ describe('usageSegments', () => {
 		used: '400 B',
 		limit_bytes: 1000,
 		limit: '1000 B',
+		percent: 40,
 		files_bytes: 600,
 		files: '600 B',
 		cleanup_start_percent: 99,
@@ -142,12 +146,7 @@ describe('usageSegments', () => {
 		]);
 	});
 
-	it('splits the size without a limit, and nothing while counting', () => {
-		const unlimited = { ...storage, limit_bytes: undefined };
-
-		expect(usageSegments(unlimited, () => undefined).map((segment) => segment.percent)).toEqual([
-			75, 25
-		]);
+	it('shows nothing while counting', () => {
 		expect(usageSegments({ ...storage, counting: true }, () => undefined)).toEqual([]);
 	});
 });
@@ -198,6 +197,58 @@ describe('what a project dropped', () => {
 	it('says nothing when nothing was dropped', () => {
 		expect(droppedSummary([])).toBeUndefined();
 		expect(droppedSummary(null)).toBeUndefined();
+	});
+});
+
+describe('what a project dropped since its first drop', () => {
+	const since = new Date(2026, 10, 25, 12).toISOString();
+
+	it('names the kinds dropped', () => {
+		expect(droppedSince({ logs: 220400, events: 2404, since, last: since })).toBe(
+			'Dropped since 25 Nov: 220,400 logs, 2,404 events'
+		);
+		expect(droppedSince({ logs: 0, events: 1, since, last: since })).toBe(
+			'Dropped since 25 Nov: 1 event'
+		);
+	});
+
+	it('says nothing when nothing was dropped', () => {
+		expect(droppedSince({ logs: 0, events: 0, since, last: since })).toBeUndefined();
+		expect(droppedSince(undefined)).toBeUndefined();
+	});
+});
+
+describe('the dropped line of a project', () => {
+	const since = new Date(2026, 10, 25, 12).toISOString();
+	const envelopes = [
+		{ kind: 'envelopes', count: 3, reason: 'too_large', reason_text: 'too large' }
+	];
+
+	it('prefers the total since the first drop', () => {
+		expect(droppedLine({ logs: 0, events: 2, since, last: since }, envelopes)).toBe(
+			'Dropped since 25 Nov: 2 events'
+		);
+	});
+
+	it('falls back to the last day when only whole requests were refused', () => {
+		expect(droppedLine(undefined, envelopes)).toBe('Dropped in 24 h: 3 envelopes');
+		expect(droppedLine(undefined, [])).toBeUndefined();
+	});
+});
+
+describe('droppedAcross', () => {
+	it('adds the projects up since the earliest first drop', () => {
+		const early = new Date(2026, 10, 20, 12).toISOString();
+		const late = new Date(2026, 10, 25, 12).toISOString();
+
+		expect(
+			droppedAcross([
+				{ dropped: { logs: 100, events: 0, since: late, last: late } },
+				{},
+				{ dropped: { logs: 0, events: 3, since: early, last: early } }
+			])
+		).toEqual({ logs: 100, events: 3, since: early, last: late });
+		expect(droppedAcross([{}])).toBeUndefined();
 	});
 });
 

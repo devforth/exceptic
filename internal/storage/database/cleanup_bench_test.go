@@ -127,7 +127,7 @@ func TestCleanupBench(t *testing.T) {
 func startLimit(ctx context.Context, t *testing.T, db *database.Store, files int64) int64 {
 	t.Helper()
 
-	usage, err := db.ProjectUsage(ctx)
+	usage, err := db.ProjectUsage(ctx, nil)
 
 	if err != nil {
 		t.Fatal(err)

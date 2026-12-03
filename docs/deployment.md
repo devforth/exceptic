@@ -76,8 +76,8 @@ server {
 
 - Apps send errors to `/api/<project id>/envelope/`. It must stay reachable for them (and for browsers, if you monitor a frontend). It accepts only requests with the project's key.
 - Limit the UI, REST API and MCP to your office or VPN with `ALLOWED_IPS`.
-- Passwords, cookies and tokens are removed from incoming errors and logs before they are stored.
-- Two roles: **admin** (everything: every project, users, settings, deleting) and **user** (issue statuses, logs, project DSNs and their own coding agents). A user sees only the projects given to them. Add users on the **Users** page: [Users](ui.md#users).
+- Passwords, cookies and tokens are removed from incoming errors and logs before they are stored. The queue on disk keeps envelopes as the apps sent them until they are stored and the queue is compacted, and a backup taken meanwhile holds them too ([Ingest](configuration.md#ingest)).
+- Two roles: **admin** (everything: every project, users, settings, deleting) and **user** (issue statuses, logs, projects, notifications and users within their projects, and their own coding agents; not deleting projects or data, nor disk shares). A user sees only the projects given to them. Add users on the **Users** page: [Users](ui.md#users).
 - After 10 wrong passwords in 15 minutes a login is blocked until the window ends. Browsers the user logged in from before can still log in.
 
 ## Resources
@@ -85,19 +85,20 @@ server {
 | | Minimum | Recommended |
 |---|---|---|
 | CPU | 1 vCPU | 2 vCPU for many busy projects |
-| Memory | 256 MB | 512 MB |
-| Disk | 1.4 × `MAX_DATABASE_SIZE` | the same, on an SSD |
+| Memory | 512 MB | the same |
+| Disk | 1.5 × `MAX_DATABASE_SIZE` (under a flood the files reached 1.4 times it: the queue on disk and deleted data not yet compacted), plus the backups kept in `/data/backups` | the same, on an SSD |
 
-The server uses about 200 MB of memory whatever the load; more memory does not make it faster.
+Give the container 512 MB: `compose.yml` sets `mem_limit: 512m`, with `docker run` add `--memory 512m`. The server sizes its memory and its queue by that limit, and needs no more; without a limit it keeps to a smaller default whatever the machine has ([`GOMEMLIMIT`](configuration.md#server), [Ingest](configuration.md#ingest)).
 
-How much the server can take at most, by CPU: the most errors it stored while 10 projects sent them without pause through the official Node.js SDK. Each error was about 16 KB (a stack trace, 10 breadcrumbs, user, tags). Normal use is far below this.
+How much the server can take at most, by CPU, in a 512 MB container: the most errors it stored while 10 processes of the official Node.js SDK sent them without pause. Each error was about 16 KB (a stack trace, 10 breadcrumbs, user, tags). Normal use is far below this.
 
-| CPU | 0.5 | 1 | 2 | 4 |
-|---|---|---|---|---|
-| Errors a minute, all projects together | 8,300 | 16,700 | 26,500 | 39,400 |
-| Data a minute | 130 MB | 265 MB | 415 MB | 620 MB |
+| CPU | 2 | 4 |
+|---|---|---|
+| Errors a minute, all projects together | 35,600 | 54,100 |
+| Data a minute | 555 MB | 845 MB |
+| A full database, the cleanup deleting meanwhile | 19,900 errors, 310 MB | 31,500 errors, 490 MB |
 
-Logs sent along take their share: with 5 logs per error, about a third fewer errors.
+Logs sent along take their share: with 5 logs per error, about a quarter fewer errors.
 
 Above that, apps pause for a few seconds and then send again. What they drop meanwhile shows on the Projects page. A project that sends more than its part of the queue is paused alone ([Ingest](configuration.md#ingest)).
 
@@ -134,7 +135,7 @@ docker compose pull && docker compose up -d
 
 This brings the newest patch of your `X.Y`. For a new minor version change the tag first.
 
-On stop the server sends the notifications still waiting. `compose.yml` gives it 30 s for that; with `docker run` add `--stop-timeout 30`.
+On stop the server finishes the requests in progress, writes the queue it holds in memory to disk ([Ingest](configuration.md#ingest)) and sends the notifications still waiting. `compose.yml` gives it 30 s; with `docker run` add `--stop-timeout 30`.
 
 ## Sign in with Google
 
@@ -158,4 +159,4 @@ It prints a temporary password; the user chooses a new one at the next login.
 
 ## Logs
 
-`docker compose logs -f` shows the settings at start, warnings and errors. `LOG_LEVEL=debug` also shows every request and why an app's data was rejected.
+`docker compose logs -f` shows the settings at start, warnings and errors; more with [`LOG_LEVEL`](configuration.md#server). Docker keeps a container's logs until it is removed, so `compose.yml` keeps at most 3 files of 10 MB (`json-file`); with `docker run` add `--log-opt max-size=10m --log-opt max-file=3`.

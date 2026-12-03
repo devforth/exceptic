@@ -286,6 +286,51 @@ func (database *Store) MarkDropNotice(projectID int, at time.Time) error {
 	})
 }
 
+// DroppedTotals are the stored totals of dropped data by project.
+func (database *Store) DroppedTotals(_ context.Context) (map[int]store.DroppedTotal, error) {
+	totals := map[int]store.DroppedTotal{}
+
+	err := database.dropped.Primary().Each(database.db, func(entry kv.Entry[store.DroppedTotal]) (bool, error) {
+		totals[entry.Record.ProjectID] = entry.Record
+
+		return true, nil
+	})
+
+	return totals, err
+}
+
+// AddDropped adds what was dropped since the last call to the stored totals,
+// in one batch; a project deleted meanwhile is left out.
+func (database *Store) AddDropped(_ context.Context, totals []store.DroppedTotal) error {
+	return database.db.Update(false, func(batch *kv.Batch) error {
+		for _, newer := range totals {
+			_, err := database.projects.Get(batch, projectKey(newer.ProjectID))
+
+			if errors.Is(err, kv.ErrNotFound) {
+				continue
+			}
+
+			if err != nil {
+				return err
+			}
+
+			stored, err := database.dropped.Get(batch, projectKey(newer.ProjectID))
+
+			if err := notFoundIsNil(err); err != nil {
+				return err
+			}
+
+			stored.ProjectID = newer.ProjectID
+
+			if err := database.dropped.Save(batch, stored.Plus(newer)); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+}
+
 // DeleteProject deletes the project and its place in connections and users'
 // access in one batch,
 // so its DSN stops at once and no later event or log of it is stored, and
@@ -311,6 +356,10 @@ func (database *Store) DeleteProject(_ context.Context, id int) error {
 		}
 
 		if err := database.dropNotices.Delete(batch, dropNotice{ProjectID: id}); err != nil {
+			return err
+		}
+
+		if err := database.dropped.Delete(batch, store.DroppedTotal{ProjectID: id}); err != nil {
 			return err
 		}
 
@@ -380,7 +429,7 @@ func (database *Store) purgeProject(ctx context.Context, id int) error {
 	}
 
 	// Each chunk goes on after the last log deleted, so no walk passes deleted keys again.
-	logs := database.logs.By("project", kv.U32(uint32(id)))
+	logs := database.logs.By("project", kv.U32(uint32(id))).Head()
 
 	for ctx.Err() == nil {
 		deleted := 0
@@ -388,7 +437,7 @@ func (database *Store) purgeProject(ctx context.Context, id int) error {
 		err := database.update(func(writer *batchWriter) error {
 			err := logs.Limit(deleteChunk).Each(database.db, func(entry kv.Entry[logRecord]) (bool, error) {
 				database.logs.DeleteEntry(writer.batch, entry)
-				logs = database.logs.By("project", kv.U32(uint32(id))).From(kv.U8(levelRank(entry.Record.Level)), kv.U64(entry.Record.Sequence+1))
+				logs = database.logs.By("project", kv.U32(uint32(id))).From(kv.U8(levelRank(entry.Record.Level)), kv.U64(entry.Record.Sequence+1)).Head()
 				deleted++
 
 				return true, nil

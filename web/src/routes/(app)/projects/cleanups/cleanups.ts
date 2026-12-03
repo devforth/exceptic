@@ -8,7 +8,9 @@ type Compaction = NonNullable<Run['compaction']>;
 export function compactionState(compaction: Compaction): { text: string; tone: StatusTone } {
 	switch (compaction.status) {
 		case 'pending':
-			return { text: compaction.error ? 'retrying…' : 'compacting…', tone: 'warning' };
+			if (compaction.running) return { text: 'compacting…', tone: 'warning' };
+			if (compaction.error) return { text: 'retrying…', tone: 'warning' };
+			return { text: 'waiting for quiet', tone: 'muted' };
 		case 'done':
 			return { text: `−${compaction.freed} in ${compaction.took}`, tone: 'success' };
 		case 'skipped':
@@ -30,7 +32,9 @@ export function compactionLine(
 		case 'pending':
 			if (compaction.error)
 				return `The compaction afterwards failed (${compaction.error}); it is tried again on the next pass, ${compaction.attempts ?? 1} of ${attempts} attempts made.`;
-			return 'The files keep the deleted data until the compaction after the run, which comes next.';
+			return compaction.running
+				? 'Compacting now: the files keep the deleted data until it ends.'
+				: 'The files keep the deleted data until the compaction after the run, which starts once nothing comes in and what came is stored.';
 		case 'done':
 			if (compaction.first)
 				return `Compacted first in ${compaction.took}: the files went from ${compaction.files_before} to ${compaction.files_after}.`;

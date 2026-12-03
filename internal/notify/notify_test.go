@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -877,5 +878,30 @@ func TestPanickingRouteKeepsTheDispatcher(t *testing.T) {
 
 	if output := logs.String(); !strings.Contains(output, "damaged connection") || !strings.Contains(output, "notify_test.go") {
 		t.Fatalf("the panic was not logged with its stack:\n%s", output)
+	}
+}
+
+// A full queue drops notifications with one warning a minute that counts
+// them; Close gives the count of the minute not ended yet.
+func TestFullQueueWarnsOnceWithTheCount(t *testing.T) {
+	var logs bytes.Buffer
+
+	// Without Channels no dispatcher reads the queue, so a queue of one is full after the first.
+	notifier := New(Options{Store: storetest.Open(t), QueueSize: 1, Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+
+	for range 1000 {
+		notifier.Notify(Notification{Kind: NewIssue, ProjectID: 1, Project: "backend", IssueID: "k3x9q2mf", Title: strings.Repeat("x", 500)})
+	}
+
+	if logs.Len() > 0 {
+		t.Fatalf("warned before the minute ended:\n%s", logs.String())
+	}
+
+	if err := notifier.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if warnings := strings.Count(logs.String(), "level=WARN"); warnings != 1 || !strings.Contains(logs.String(), "count=999") {
+		t.Fatalf("999 dropped notifications logged %d warnings, want one with count=999:\n%.2000s", warnings, logs.String())
 	}
 }

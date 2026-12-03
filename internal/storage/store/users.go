@@ -19,7 +19,7 @@ const (
 // the methods below.
 var RoleSummaries = map[string]string{
 	RoleAdmin: "everything: every project, users, settings, deleting",
-	RoleUser:  "issue statuses, logs, project DSNs and their own coding agents",
+	RoleUser:  "issue statuses, logs, projects, notifications and users within their projects, and their own coding agents; not deleting projects or data, nor disk shares",
 }
 
 var ErrEmailTaken = errors.New("email is taken")

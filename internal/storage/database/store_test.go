@@ -496,10 +496,12 @@ func TestInbox(t *testing.T) {
 		t.Errorf("inbox bytes %d", database.InboxBytes())
 	}
 
-	pending, err := database.Pending(0, 10, func(sequence uint64) bool { return sequence == first.Sequence })
+	if taken := database.TakeInbox(10); len(taken) != 2 || taken[0] != first || taken[1] != second {
+		t.Fatalf("taken %+v, want both in arrival order", taken)
+	}
 
-	if err != nil || len(pending) != 1 || pending[0].Sequence != second.Sequence || pending[0].ProjectID != 2 || pending[0].Size != second.Size {
-		t.Fatalf("pending %+v %v", pending, err)
+	if again := database.TakeInbox(10); len(again) != 0 {
+		t.Fatalf("taken again %+v", again)
 	}
 
 	if body, found, err := database.InboxBody(second.Sequence); err != nil || !found || string(body) != "two" {
@@ -523,22 +525,142 @@ func TestInbox(t *testing.T) {
 	}
 }
 
+// What does not fit in memory goes to the inbox collection, counted apart
+// and for its project, read by Pending and stored like the rest.
+func TestInboxSpillsToDisk(t *testing.T) {
+	database := openTest(t)
+	limit := InboxLimit{Total: 0, Disk: 1 << 20, Own: math.MaxInt64, SharedFrom: math.MaxInt64}
+	first, err := database.AppendWithin(1, scenarioNow, []byte("one"), limit)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := database.AppendWithin(1, scenarioNow, []byte("two"), limit)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if database.MemoryInboxBytes() != int64(first.Size) || database.DiskInboxBytes() != int64(second.Size) || database.InboxBytesOf(1) != int64(first.Size+second.Size) {
+		t.Fatalf("memory %d, disk %d, project %d", database.MemoryInboxBytes(), database.DiskInboxBytes(), database.InboxBytesOf(1))
+	}
+
+	if pending, err := database.Pending(0, 10); err != nil || len(pending) != 1 || pending[0].Sequence != second.Sequence {
+		t.Fatalf("pending %+v %v", pending, err)
+	}
+
+	if body, found, err := database.InboxBody(second.Sequence); err != nil || !found || string(body) != "two" {
+		t.Fatalf("body on disk %q %v %v", body, found, err)
+	}
+
+	_, err = database.Write([]Envelope{
+		{Sequence: first.Sequence, InboxSize: first.Size, InboxProject: 1},
+		{Sequence: second.Sequence, InboxSize: second.Size, InboxProject: 1},
+	})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if database.InboxBytes() != 0 || database.InboxBytesOf(1) != 0 {
+		t.Errorf("after the write: inbox %d, project %d", database.InboxBytes(), database.InboxBytesOf(1))
+	}
+
+	if pending, _ := database.Pending(0, 10); len(pending) != 0 {
+		t.Errorf("the disk entry is left: %+v", pending)
+	}
+}
+
+// While a compaction holds ingest's writes nothing goes to disk: new files would make it go on.
+func TestNoSpillWhileHeld(t *testing.T) {
+	database := openTest(t)
+	limit := InboxLimit{Total: 0, Disk: 1 << 20, Own: math.MaxInt64, SharedFrom: math.MaxInt64}
+
+	if _, err := database.AppendWithin(1, scenarioNow, []byte("one"), limit); err != nil {
+		t.Fatal(err)
+	}
+
+	release := database.HoldIngest()
+
+	if _, err := database.AppendWithin(1, scenarioNow, []byte("two"), limit); !errors.Is(err, ErrInboxFull) {
+		t.Errorf("held: %v, want ErrInboxFull", err)
+	}
+
+	release()
+
+	if _, err := database.AppendWithin(1, scenarioNow, []byte("two"), limit); err != nil {
+		t.Errorf("after the hold: %v", err)
+	}
+}
+
+// At a stop the entries not taken yet go to disk; those taken stay to be stored.
+func TestSpillInbox(t *testing.T) {
+	database := openTest(t)
+
+	var entries []InboxEntry
+
+	for _, body := range []string{"one", "two", "three"} {
+		entry, err := database.Append(1, scenarioNow, []byte(body))
+
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		entries = append(entries, entry)
+	}
+
+	taken := database.TakeInbox(1)
+
+	onDisk := InboxSize([]byte("two")) + InboxSize([]byte("three"))
+
+	if spilled, err := database.SpillInbox(); err != nil || spilled != onDisk {
+		t.Fatalf("spilled %d %v", spilled, err)
+	}
+
+	if database.MemoryInboxBytes() != int64(taken[0].Size) || database.DiskInboxBytes() != onDisk || database.InboxBytesOf(1) != int64(taken[0].Size)+onDisk {
+		t.Errorf("memory %d, disk %d", database.MemoryInboxBytes(), database.DiskInboxBytes())
+	}
+
+	if body, found, _ := database.InboxBody(entries[2].Sequence); !found || string(body) != "three" {
+		t.Errorf("spilled body %q %v", body, found)
+	}
+}
+
+// Entries taken and not handed out go back to the front, in their order.
+func TestReturnInbox(t *testing.T) {
+	database := openTest(t)
+
+	for _, body := range []string{"one", "two", "three"} {
+		if _, err := database.Append(1, scenarioNow, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	taken := database.TakeInbox(2)
+	database.ReturnInbox(taken[1:])
+
+	if again := database.TakeInbox(3); len(again) != 2 || again[0] != taken[1] {
+		t.Errorf("taken again %+v, want %+v first", again, taken[1])
+	}
+}
+
 // Concurrent appends of one project are checked and counted under one lock:
 // none passes on a count another has already raised.
 // A project's share holds only once the inbox holds SharedFrom.
 func TestSharesHoldFromSharedFrom(t *testing.T) {
 	database := openTest(t)
 	body := []byte("envelope")
-	size := int64(inboxHeader + len(body))
+	size := MemorySize(body)
 	limit := InboxLimit{Total: math.MaxInt64, Own: size, SharedFrom: 3 * size}
 
 	for count := range 3 {
-		if _, err := database.AppendWithin(context.Background(), 1, time.Now(), body, limit); err != nil {
+		if _, err := database.AppendWithin(1, time.Now(), body, limit); err != nil {
 			t.Fatalf("envelope %d below SharedFrom: %v", count+1, err)
 		}
 	}
 
-	if _, err := database.AppendWithin(context.Background(), 1, time.Now(), body, limit); !errors.Is(err, ErrOverShare) {
+	if _, err := database.AppendWithin(1, time.Now(), body, limit); !errors.Is(err, ErrOverShare) {
 		t.Errorf("from SharedFrom: %v, want ErrOverShare", err)
 	}
 }
@@ -546,7 +668,7 @@ func TestSharesHoldFromSharedFrom(t *testing.T) {
 func TestAppendWithinHoldsTheShare(t *testing.T) {
 	database := openTest(t)
 	body := []byte("envelope")
-	size := int64(inboxHeader + len(body))
+	size := MemorySize(body)
 	limit := InboxLimit{Total: math.MaxInt64, Own: 5 * size}
 
 	var (
@@ -560,7 +682,7 @@ func TestAppendWithinHoldsTheShare(t *testing.T) {
 		go func() {
 			defer group.Done()
 
-			_, err := database.AppendWithin(context.Background(), 1, time.Now(), body, limit)
+			_, err := database.AppendWithin(1, time.Now(), body, limit)
 
 			switch {
 			case err == nil:
@@ -577,23 +699,23 @@ func TestAppendWithinHoldsTheShare(t *testing.T) {
 		t.Errorf("accepted %d, %d bytes; want 5, %d", accepted.Load(), database.InboxBytesOf(1), 5*size)
 	}
 
-	if _, err := database.AppendWithin(context.Background(), 2, time.Now(), body, InboxLimit{Total: 5 * size, Own: math.MaxInt64}); err != nil {
+	if _, err := database.AppendWithin(2, time.Now(), body, InboxLimit{Total: 5 * size, Own: math.MaxInt64}); err != nil {
 		t.Errorf("another project at the limit: %v", err)
 	}
 
-	if _, err := database.AppendWithin(context.Background(), 3, time.Now(), body, InboxLimit{Total: 5 * size, Own: math.MaxInt64}); !errors.Is(err, ErrInboxFull) || database.InboxBytesOf(3) != 0 {
+	if _, err := database.AppendWithin(3, time.Now(), body, InboxLimit{Total: 5 * size, Own: math.MaxInt64}); !errors.Is(err, ErrInboxFull) || database.InboxBytesOf(3) != 0 {
 		t.Errorf("over the inbox: %v, %d bytes counted", err, database.InboxBytesOf(3))
 	}
 }
 
-// Entries left in the inbox at a restart count for their projects again.
+// Entries in the inbox collection (memory's overflow or a stop's spill) count at a restart, per project and on disk only.
 func TestInboxBytesPerProjectAfterARestart(t *testing.T) {
 	dir := t.TempDir()
 	database := openOnDisk(t, dir)
 	received := time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC)
-	first, _ := database.Append(1, received, []byte("one"))
-	second, _ := database.Append(2, received, []byte("second"))
-	third, err := database.Append(2, received, []byte("third"))
+	first, _ := database.appendOnDisk(1, received, []byte("one"))
+	second, _ := database.appendOnDisk(2, received, []byte("second"))
+	third, err := database.appendOnDisk(2, received, []byte("third"))
 
 	if err != nil {
 		t.Fatal(err)
@@ -605,8 +727,12 @@ func TestInboxBytesPerProjectAfterARestart(t *testing.T) {
 
 	database = openOnDisk(t, dir)
 
+	if database.InboxBytes() != int64(first.Size+second.Size+third.Size) || database.MemoryInboxBytes() != 0 {
+		t.Errorf("inbox bytes %d, in memory %d", database.InboxBytes(), database.MemoryInboxBytes())
+	}
+
 	if database.InboxBytesOf(1) != int64(first.Size) || database.InboxBytesOf(2) != int64(second.Size+third.Size) {
-		t.Errorf("inbox bytes per project %d, %d", database.InboxBytesOf(1), database.InboxBytesOf(2))
+		t.Errorf("per project %d and %d, want %d and %d", database.InboxBytesOf(1), database.InboxBytesOf(2), first.Size, second.Size+third.Size)
 	}
 }
 
@@ -1167,6 +1293,60 @@ func TestDropNotices(t *testing.T) {
 
 	if err != nil || len(notices) != 1 || !notices[1].Equal(at) {
 		t.Fatalf("notices %v, %v: want only project 1 at %s", notices, err, at)
+	}
+}
+
+// Dropped totals add up across saves and a reopen, start again after a quiet
+// week, skip an unknown project and go with a deleted one.
+func TestDroppedTotals(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	database := openOnDisk(t, dir)
+	start := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
+
+	for _, project := range []store.Project{{ID: 1, Name: "backend", PublicKey: "0123456789abcdef"}, {ID: 2, Name: "frontend", PublicKey: "abcdef0123456789"}} {
+		if err := database.AddProjects(ctx, time.Now(), project); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	add := func(db *Store, projectID int, logs, events int64, at time.Time) {
+		t.Helper()
+
+		if err := db.AddDropped(ctx, []store.DroppedTotal{{ProjectID: projectID, Logs: logs, Events: events, Since: at, Last: at}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	add(database, 1, 100, 0, start)
+	add(database, 2, 5, 5, start)
+	add(database, 3, 1, 1, start)
+
+	if err := database.DeleteProject(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = database.Close()
+	reopened := openOnDisk(t, dir)
+	later := start.Add(6 * 24 * time.Hour)
+	add(reopened, 1, 20, 3, later)
+
+	totals, err := reopened.DroppedTotals(ctx)
+	want := store.DroppedTotal{ProjectID: 1, Logs: 120, Events: 3, Since: start, Last: later}
+
+	if err != nil || len(totals) != 1 || totals[1] != want {
+		t.Fatalf("totals %+v, %v: want only %+v", totals, err, want)
+	}
+
+	if read := totals[1].At(later.Add(store.DroppedQuiet)); !read.Last.IsZero() {
+		t.Fatalf("a week after the last drop it reads %+v, want nothing", read)
+	}
+
+	restart := later.Add(store.DroppedQuiet + time.Hour)
+	add(reopened, 1, 0, 7, restart)
+
+	if totals, err := reopened.DroppedTotals(ctx); err != nil || totals[1] != (store.DroppedTotal{ProjectID: 1, Events: 7, Since: restart, Last: restart}) {
+		t.Fatalf("after a quiet week %+v, %v: want 7 events since %s", totals[1], err, restart)
 	}
 }
 

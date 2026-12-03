@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -222,6 +223,32 @@ func (service *Projects) UnresolvedCounts(ctx context.Context, access store.Acce
 	return counts, err
 }
 
+// DroppedTotals are what ingest dropped of the projects within access in
+// their current streaks, those not saved yet included; none for a project without one.
+func (service *Projects) DroppedTotals(ctx context.Context, access store.Access) (map[int]store.DroppedTotal, error) {
+	stored, err := service.store.DroppedTotals(ctx)
+
+	if err != nil {
+		return nil, err
+	}
+
+	if service.dropped != nil {
+		for projectID, unsaved := range service.dropped.Unsaved() {
+			total := stored[projectID]
+			total.ProjectID = projectID
+			stored[projectID] = total.Plus(unsaved)
+		}
+	}
+
+	now := time.Now()
+
+	maps.DeleteFunc(stored, func(projectID int, total store.DroppedTotal) bool {
+		return !access.Sees(projectID) || total.At(now).Last.IsZero()
+	})
+
+	return stored, nil
+}
+
 // Storage is how much the database holds and how the cleanup keeps it under the limit.
 type Storage struct {
 	// UsedBytes is the data the database holds, as the cleanup measures it
@@ -266,9 +293,10 @@ type ProjectStorage struct {
 }
 
 // Storage is the data the whole database holds and its limit, which the
-// cleanup acts on, with the parts of the projects within access.
-func (service *Projects) Storage(ctx context.Context, access store.Access) (Storage, error) {
-	usage, err := service.store.ProjectUsage(ctx)
+// cleanup acts on, with the parts of the projects within access, of only
+// those given (nil: all; empty: none).
+func (service *Projects) Storage(ctx context.Context, access store.Access, only []int) (Storage, error) {
+	usage, err := service.store.ProjectUsage(ctx, only)
 
 	if err != nil {
 		return Storage{}, err
@@ -288,6 +316,10 @@ func (service *Projects) Storage(ctx context.Context, access store.Access) (Stor
 	storage.OtherBytes = used
 
 	for _, project := range service.Visible(access) {
+		if only != nil && !slices.Contains(only, project.ID) {
+			continue
+		}
+
 		part := ProjectStorage{ID: project.ID, Name: project.Name, Oldest: usage.Oldest[project.ID]}
 
 		part.LimitBytes = store.ShareLimit(storage.LimitBytes, project.DiskShare)
@@ -339,7 +371,7 @@ func (service *Projects) Contact(ctx context.Context, access store.Access, proje
 		return Contact{}, err
 	}
 
-	usage, err := service.store.ProjectUsage(ctx)
+	usage, err := service.store.ProjectUsage(ctx, []int{projectID})
 	receivedAt, received := usage.LastReceived[projectID]
 	// Data stored before a DSN reset tells nothing of the new key.
 	contact := Contact{Received: received, Connected: received && (stored.KeyChangedAt == nil || receivedAt.After(*stored.KeyChangedAt))}

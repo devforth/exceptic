@@ -26,6 +26,9 @@ type Definition[T any] struct {
 	// (such as the record's project), apart from Counter's: groups add up
 	// to no total of the database (DB.Groups).
 	Group func(T) Key
+	// StaleDeletesOnly: only deletes add to Stale, not rewrites, for records
+	// rewritten so often that the engine frees their old versions on its own.
+	StaleDeletesOnly bool
 	// Backfills name what the collection gained after records were stored,
 	// each in turn (backfill.go); a later gain is one more Backfill.
 	Backfills []Backfill
@@ -342,8 +345,21 @@ func (collection *Collection[T]) Write(batch *Batch, record T, old *Entry[T]) (E
 
 	keys := collection.indexKeys(record)
 
+	var oldKeys []indexKey
+
+	if old != nil {
+		oldKeys = collection.indexKeys(old.Record)
+	}
+
+	held := map[string]bool{}
+
+	for _, entry := range oldKeys {
+		held[string(entry.key)] = true
+	}
+
 	for _, entry := range keys {
-		if !entry.unique {
+		// A unique key the old record held is this record's: no read (an issue's fingerprint at every rewrite).
+		if !entry.unique || held[string(entry.key)] {
 			continue
 		}
 
@@ -362,7 +378,7 @@ func (collection *Collection[T]) Write(batch *Batch, record T, old *Entry[T]) (E
 	unchanged := map[string]bool{}
 
 	if old != nil {
-		collection.tally(batch, old.Record, key, old.Size, -1)
+		collection.tally(batch, old.Record, key, old.Size, -1, !collection.definition.StaleDeletesOnly)
 		collection.countRecord(batch, old.Record, -1)
 
 		current := map[string]bool{}
@@ -371,12 +387,12 @@ func (collection *Collection[T]) Write(batch *Batch, record T, old *Entry[T]) (E
 			current[string(entry.key)] = true
 		}
 
-		for _, entry := range collection.indexKeys(old.Record) {
+		for _, entry := range oldKeys {
 			if current[string(entry.key)] {
 				unchanged[string(entry.key)] = true
 
 				// A key not written again leaves nothing stale in the files.
-				if collection.counted() && collection.holds(entry, key) {
+				if collection.counted() && !collection.definition.StaleDeletesOnly && collection.holds(entry, key) {
 					batch.addStale(collection.name, -int64(len(entry.key)+len(key)))
 				}
 			} else {
@@ -393,7 +409,7 @@ func (collection *Collection[T]) Write(batch *Batch, record T, old *Entry[T]) (E
 		}
 	}
 
-	collection.tally(batch, record, key, len(value), 1)
+	collection.tally(batch, record, key, len(value), 1, false)
 	collection.countRecord(batch, record, 1)
 
 	return Entry[T]{Key: key[len(collection.prefix):], Record: record, Size: len(value)}, nil
@@ -441,7 +457,7 @@ func (collection *Collection[T]) remove(batch *Batch, record T, valueSize int) {
 		batch.Delete(entry.key)
 	}
 
-	collection.tally(batch, record, key, valueSize, -1)
+	collection.tally(batch, record, key, valueSize, -1, true)
 	collection.countRecord(batch, record, -1)
 }
 
@@ -513,11 +529,9 @@ func (collection *Collection[T]) counted() bool {
 	return collection.definition.Counter != nil || collection.definition.Group != nil
 }
 
-// tally adds (sign 1) or takes away (-1) the bytes of the record stored
-// under primary to its counters. A record the backfill has not reached is
-// counted as before it: without the backfilled indexes, in no group the
-// backfill adds.
-func (collection *Collection[T]) tally(batch *Batch, record T, primary []byte, valueSize int, sign int64) {
+// tally adds (sign 1) or takes away (-1) the record's bytes, what it took away to Stale when
+// stale; a record the backfill has not reached counts as before it.
+func (collection *Collection[T]) tally(batch *Batch, record T, primary []byte, valueSize int, sign int64, stale bool) {
 	if !collection.counted() {
 		return
 	}
@@ -525,7 +539,7 @@ func (collection *Collection[T]) tally(batch *Batch, record T, primary []byte, v
 	keys := slices.DeleteFunc(collection.indexKeys(record), func(entry indexKey) bool { return !collection.holds(entry, primary) })
 	size := sign * int64(recordSize(len(primary), valueSize, keys))
 
-	if sign < 0 {
+	if sign < 0 && stale {
 		batch.addStale(collection.name, -size)
 	}
 

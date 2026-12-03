@@ -95,7 +95,16 @@ func (database *Store) Lane(maxBytes int64, logger *slog.Logger) background.Lane
 		{Name: "project purge", AtStart: true, First: config.ProjectPurgeAt, Every: config.ProjectPurgeInterval, Timeout: config.ProjectPurgeTimeout,
 			Note: "the data of deleted projects", Run: database.PurgeProjects},
 		{Name: "project sizes", AtStart: true, First: config.BackfillAt, Every: config.CleanupInterval, Timeout: config.BackfillTimeout,
-			Note: "counts data stored before them, once", Run: database.Backfill},
+			Note: "counts data stored before them, once", Run: func(ctx context.Context) error {
+				filled := database.olderReady.Load()
+				err := database.Backfill(ctx)
+
+				if !filled && database.olderReady.Load() {
+					logger.Info("older events marked: the event steps of the cleanup walk them now")
+				}
+
+				return err
+			}},
 		{Name: "orphan sweep", First: config.OrphanSweepAt, Every: config.OrphanSweepInterval, Timeout: config.OrphanSweepTimeout,
 			Note: "what deleted issues left, which only a bug leaves", Run: func(ctx context.Context) error { return database.SweepOrphans(ctx, logger) }},
 	}}
@@ -104,27 +113,11 @@ func (database *Store) Lane(maxBytes int64, logger *slog.Logger) background.Lane
 // AllProjects is the scope of the cleanup over the whole database; any other is a project's ID.
 const AllProjects = 0
 
-// CheckSize stores the ignores whose time has passed (ExpireIgnores), thins
-// the events that turned a month old and runs the cleanups due (cleanupPass).
+// CheckSize stores the ignores whose time has passed (ExpireIgnores), runs
+// the cleanups due (cleanupPass), then thins old events in what is left.
 func (database *Store) CheckSize(ctx context.Context, maxBytes int64, logger *slog.Logger) error {
 	if err := database.ExpireIgnores(ctx); err != nil {
 		return fmt.Errorf("storing ended ignores: %w", err)
-	}
-
-	if maxBytes > 0 {
-		thinning, cancel := thinningTime(ctx)
-		reduced, err := database.ReduceAging(thinning)
-
-		cancel()
-
-		// A backlog left at its time goes on at the next pass.
-		if err != nil && (ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded)) {
-			return fmt.Errorf("thinning old events: %w", err)
-		}
-
-		if len(reduced) > 0 {
-			logger.Debug("old events thinned", "step", stepLine(reduced[0], reduced[0].Duration))
-		}
 	}
 
 	runs, err := database.cleanupPass(ctx, maxBytes)
@@ -135,11 +128,32 @@ func (database *Store) CheckSize(ctx context.Context, maxBytes int64, logger *sl
 		}
 	}
 
-	return err
+	if err != nil || maxBytes <= 0 || ctx.Err() != nil {
+		return err
+	}
+
+	thinning, cancel := thinningTime(ctx)
+	reduced, err := database.ReduceAging(thinning)
+
+	cancel()
+
+	// A backlog left at its time goes on at the next pass.
+	if err != nil && (ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded)) {
+		return fmt.Errorf("thinning old events: %w", err)
+	}
+
+	if len(reduced) > 0 {
+		logger.Debug("old events thinned", "step", stepLine(reduced[0], reduced[0].Duration))
+
+		// What thinning left stale is compacted now, as the pass's start would.
+		return database.compactStaleUnlessPending()
+	}
+
+	return nil
 }
 
 // thinningTime is half the time left to ctx: a backlog of events to thin
-// never keeps the cleanup by size from its pass.
+// holds the lane at most that long, as ReduceAging never yields.
 func thinningTime(ctx context.Context) (context.Context, context.CancelFunc) {
 	deadline, ok := ctx.Deadline()
 
@@ -222,14 +236,8 @@ func (database *Store) noteWritten() {
 func (database *Store) cleanupPass(ctx context.Context, maxBytes int64) ([]CleanupRun, error) {
 	// Deleted issues, a purge or thinned events since the last pass; a run's
 	// deleted records are left to its compaction, which records them.
-	pending, err := database.pendingCompactions()
-
-	if err == nil && len(pending) == 0 {
-		err = database.compactStale()
-	}
-
-	if err != nil {
-		return nil, fmt.Errorf("cleanup: %w", err)
+	if err := database.compactStaleUnlessPending(); err != nil {
+		return nil, err
 	}
 
 	runs, err := database.resumeCleanup(ctx, maxBytes)
@@ -261,6 +269,22 @@ func (database *Store) cleanupPass(ctx context.Context, maxBytes int64) ([]Clean
 	}
 
 	return runs, nil
+}
+
+// compactStaleUnlessPending runs compactStale unless a run's compaction is
+// pending, which would then find nothing to record.
+func (database *Store) compactStaleUnlessPending() error {
+	pending, err := database.pendingCompactions()
+
+	if err == nil && len(pending) == 0 {
+		err = database.compactStale()
+	}
+
+	if err != nil {
+		return fmt.Errorf("cleanup: %w", err)
+	}
+
+	return nil
 }
 
 // resumeCleanup goes on with the run a restart or the pass's time limit
@@ -499,6 +523,19 @@ func (database *Store) CleanupHistory(_ context.Context, limit int) ([]CleanupRu
 	return runs[:min(limit, len(runs))], err
 }
 
+// kindSize is the bytes counted of the logs, events or issues (kindLog, kindEvent, kindIssue).
+func (database *Store) kindSize(kind byte) int64 {
+	var total int64
+
+	for counter, size := range database.db.Counters() {
+		if counter != "" && counter[0] == kind {
+			total += size
+		}
+	}
+
+	return total
+}
+
 func (database *Store) logicalSize() int64 {
 	var total int64
 
@@ -704,13 +741,14 @@ func (scope cleanupScope) compactBefore() (bool, error) {
 	return database.compact(true, collections...)
 }
 
-// logs walks the logs of a level by arrival.
+// logs walks the logs of a level by arrival, each without its body and
+// attributes (decodeLogHead): to delete or date them, never to write back.
 func (scope cleanupScope) logs(rank byte) kv.Query[logRecord] {
 	if scope.project == AllProjects {
-		return scope.database.logs.Primary(kv.U8(rank))
+		return scope.database.logs.Primary(kv.U8(rank)).Head()
 	}
 
-	return scope.database.logs.By("project", kv.U32(uint32(scope.project)), kv.U8(rank))
+	return scope.database.logs.By("project", kv.U32(uint32(scope.project)), kv.U8(rank)).Head()
 }
 
 // events walks the events of a level by arrival.
@@ -782,18 +820,18 @@ func (database *Store) ReduceAging(ctx context.Context) ([]CleanupStep, error) {
 	return done, ctx.Err()
 }
 
+// Cleaning says whether a cleanup run deletes now: its batches wait for the write lock between ingest's.
+func (database *Store) Cleaning() bool { return database.cleaning.Load() > 0 }
+
 // advance runs the run's steps batch by batch from where it is; each batch
 // saves the run with it, so the progress and the deletes are written together.
 func (database *Store) advance(ctx context.Context, run *CleanupRun) error {
 	scope := database.scope(run.Project)
 	steps := database.cleanupSteps(run.Project)
 
-	// Ingest waits only for a run over the database its data started (at
-	// cleanupStart of the limit): not a project's share, nor the files alone.
-	if database.HoldsIngest && run.Project == AllProjects && float64(run.Compacted) >= cleanupStart*float64(run.Limit) {
-		database.cleanupHold.Lock()
-		defer database.cleanupHold.Unlock()
-	}
+	database.cleaning.Add(1)
+
+	defer database.cleaning.Add(-1)
 
 	for ctx.Err() == nil {
 		if run.Reached > len(steps) {
@@ -1029,6 +1067,7 @@ func (scope cleanupScope) eachIndexed(index string, statuses []string, beyond, a
 				return false, nil
 			}
 
+			writer.walkedIssue(entry)
 			stored, ok := writer.peekIssue(entry.Record.ID)
 			wanted := ok && wants(stored)
 
@@ -1117,6 +1156,7 @@ func (scope cleanupScope) trimCopies() cleanupBatch {
 				return false, nil
 			}
 
+			writer.walkedIssue(entry)
 			issue, ok := writer.issue(entry.Record.ID)
 
 			if !ok || issue.Stored <= config.OldEventsPerIssue {
@@ -1179,6 +1219,10 @@ func (scope cleanupScope) deleteOldestEvents(cutoff time.Time, ranks []byte) cle
 	database := scope.database
 
 	return func(writer *batchWriter, cursor *cleanupCursor) (bool, error) {
+		if database.olderReady.Load() {
+			return scope.deleteOlderEvents(writer, cursor, cutoff, ranks)
+		}
+
 		from := cursor.number(0)
 		several := func(key kv.Key) bool { return writer.storesSeveral(kv.Decode(key, 0).Text()) }
 		queries := make([]kv.Query[eventRecord], 0, len(ranks))
@@ -1244,6 +1288,84 @@ func (scope cleanupScope) deleteOldestEvents(cutoff time.Time, ranks []byte) cle
 
 		return !full, err
 	}
+}
+
+// deleteOlderEvents is deleteOldestEvents through older_event, which holds
+// only the events an issue has newer ones of: no event is passed over.
+func (scope cleanupScope) deleteOlderEvents(writer *batchWriter, cursor *cleanupCursor, cutoff time.Time, ranks []byte) (bool, error) {
+	database := scope.database
+	from := cursor.number(0)
+	queries := make([]kv.Query[olderEvent], 0, len(ranks))
+
+	for _, rank := range ranks {
+		queries = append(queries, scope.older(rank).From(kv.U64(from)))
+	}
+
+	var (
+		stopAt  uint64
+		full    bool
+		readErr error
+	)
+
+	if !cutoff.IsZero() {
+		stopAt = database.sequenceFrom(cutoff)
+	}
+
+	err := oldestFirst(database.db, queries, func(entry kv.Entry[olderEvent]) bool {
+		older := entry.Record
+
+		if stopAt > 0 && older.Sequence >= stopAt {
+			return false
+		}
+
+		if full = cursor.full(); full {
+			return false
+		}
+
+		// A point read: under a flood an iterator's seek reads a block of every level-0 table, a Get only those its filter lets.
+		key := kv.K(kv.Text(older.IssueID), kv.U64(older.Sequence))
+		value, err := database.events.GetValue(writer.batch, key)
+
+		var event kv.Entry[eventRecord]
+
+		if err == nil {
+			event = kv.Entry[eventRecord]{Key: key, Size: len(value)}
+			event.Record, err = decodeEventHead(value)
+		}
+
+		switch {
+		case errors.Is(err, kv.ErrNotFound):
+			readErr = fmt.Errorf("older event %d of issue %s is not stored", older.Sequence, older.IssueID)
+
+			return false
+		case err != nil:
+			readErr = err
+
+			return false
+		case !cutoff.IsZero() && !event.Record.ReceivedAt.Before(cutoff):
+			return false
+		}
+
+		from = older.Sequence + 1
+		cursor.records++
+
+		writer.deleteMarkedEvent(event, &entry)
+
+		return true
+	})
+
+	cursor.position = kv.K(kv.U64(from))
+
+	return !full, errors.Join(err, readErr)
+}
+
+// older walks older_event of a level, of the scope's project or all.
+func (scope cleanupScope) older(rank byte) kv.Query[olderEvent] {
+	if scope.all() {
+		return scope.database.olderEvents.Primary(kv.U8(rank))
+	}
+
+	return scope.database.olderEvents.By("project", kv.U32(uint32(scope.project)), kv.U8(rank))
 }
 
 // newestEvent is the sequence of an issue's newest stored event, 0 without one.
@@ -1333,6 +1455,7 @@ func (scope cleanupScope) deleteUnseen(seenBefore time.Time, whole bool) cleanup
 				return false, nil
 			}
 
+			writer.walkedIssue(entry)
 			stored, ok := writer.peekIssue(candidate.id)
 			wanted := ok && wants(stored)
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"slices"
 	"strings"
@@ -17,14 +18,16 @@ import (
 // The records and collections of the store: the one place where keys are declared.
 
 type collections struct {
-	inbox     *kv.Collection[inboxRecord]
-	issues    *kv.Collection[issueRecord]
-	status    *kv.Collection[statusRecord]
-	events    *kv.Collection[eventRecord]
-	logs      *kv.Collection[logRecord]
-	timeMarks *kv.Collection[timeMark]
-	thin      *kv.Collection[thinProgress]
-	cleanups  *kv.Collection[CleanupRun]
+	inbox  *kv.Collection[inboxRecord]
+	issues *kv.Collection[issueRecord]
+	status *kv.Collection[statusRecord]
+	events *kv.Collection[eventRecord]
+	// olderEvents are the events the steps keeping each issue's newest may delete.
+	olderEvents *kv.Collection[olderEvent]
+	logs        *kv.Collection[logRecord]
+	timeMarks   *kv.Collection[timeMark]
+	thin        *kv.Collection[thinProgress]
+	cleanups    *kv.Collection[CleanupRun]
 
 	users        *kv.Collection[userRecord]
 	sessions     *kv.Collection[sessionRecord]
@@ -38,6 +41,7 @@ type collections struct {
 	purges       *kv.Collection[projectPurge]
 	contacts     *kv.Collection[projectContact]
 	dropNotices  *kv.Collection[dropNotice]
+	dropped      *kv.Collection[store.DroppedTotal]
 	goneIssues   *kv.Collection[goneIssue]
 	destinations *kv.Collection[destinationRecord]
 	connections  *kv.Collection[connectionRecord]
@@ -97,8 +101,10 @@ func defineCollections(schema *kv.Schema) collections {
 				{Name: "several", Key: func(issue issueRecord) kv.Key { return kv.KIf(issue.Stored > 1, kv.Text(issue.ID)) }},
 			},
 			Backfills: []kv.Backfill{{Name: "trim", Indexes: []string{"trim"}}, {Name: "several", Indexes: []string{"several"}}},
-			Counter:   func(issueRecord) kv.Key { return sizeCounter(kindIssue, 0, 0) },
-			Group:     func(issue issueRecord) kv.Key { return projectCounter(issue.ProjectID) },
+			// Rewritten with every event: only a deleted issue counts as stale.
+			StaleDeletesOnly: true,
+			Counter:          func(issueRecord) kv.Key { return sizeCounter(kindIssue, 0, 0) },
+			Group:            func(issue issueRecord) kv.Key { return projectCounter(issue.ProjectID) },
 			Tally: func(issue issueRecord) []kv.Key {
 				return []kv.Key{issueTally(issue.ProjectID, issue.Status, issue.Level)}
 			},
@@ -145,6 +151,20 @@ func defineCollections(schema *kv.Schema) collections {
 			},
 			Group: func(event eventRecord) kv.Key { return projectCounter(event.ProjectID) },
 		}),
+		// older_event/<level>/<seq>: an event that is not its issue's newest
+		// stored one, the only ones deleteOldestEvents deletes (olderevents.go).
+		olderEvents: kv.Define(schema, kv.Definition[olderEvent]{
+			Name: "older_event",
+			Key:  func(older olderEvent) kv.Key { return kv.K(kv.U8(older.Rank), kv.U64(older.Sequence)) },
+			Indexes: []kv.Index[olderEvent]{
+				{Name: "project", Key: func(older olderEvent) kv.Key {
+					return kv.K(kv.U32(uint32(older.ProjectID)), kv.U8(older.Rank), kv.U64(older.Sequence))
+				}},
+			},
+			// Counted with the events it marks, so deleting one frees both at once.
+			Counter: func(older olderEvent) kv.Key { return sizeCounter(kindEvent, older.Rank, older.Day) },
+			Group:   func(older olderEvent) kv.Key { return projectCounter(older.ProjectID) },
+		}),
 		// log/<level>/<seq>: logs by level, then arrival.
 		logs: kv.Define(schema, kv.Definition[logRecord]{
 			Name: "log",
@@ -164,8 +184,9 @@ func defineCollections(schema *kv.Schema) collections {
 					return kv.KIf(record.Fingerprint != "", append(messageParts(record.ProjectID, record.Fingerprint), kv.U64(record.Sequence))...)
 				}},
 			},
-			Encode: encodeLog,
-			Decode: decodeLog,
+			Encode:     encodeLog,
+			Decode:     decodeLog,
+			DecodeHead: decodeLogHead,
 			Counter: func(record logRecord) kv.Key {
 				return sizeCounter(kindLog, levelRank(record.Level), record.ReceivedDay)
 			},
@@ -275,6 +296,11 @@ func defineCollections(schema *kv.Schema) collections {
 		dropNotices: kv.Define(schema, kv.Definition[dropNotice]{
 			Name: "drop_notice",
 			Key:  func(notice dropNotice) kv.Key { return projectKey(notice.ProjectID) },
+		}),
+		// dropped/<id>: what ingest dropped of a project in its current streak.
+		dropped: kv.Define(schema, kv.Definition[store.DroppedTotal]{
+			Name: "dropped",
+			Key:  func(total store.DroppedTotal) kv.Key { return projectKey(total.ProjectID) },
 		}),
 		// gone_issue/<id>: an issue deleted since the cleanup's orphan step last ran (orphans.go).
 		goneIssues: kv.Define(schema, kv.Definition[goneIssue]{
@@ -466,8 +492,11 @@ func decodeEventHead(value []byte) (eventRecord, error) {
 type logRecord struct {
 	logMeta
 	Attributes []byte
+	head       bool // decoded by decodeLogHead: without body and attributes, never written back
 }
 
+// logMeta is written in its fields' order with Body last, so decodeLogHead
+// stops before it; a new field goes before Body.
 type logMeta struct {
 	Sequence       uint64    `json:"seq"`
 	ReceivedDay    int32     `json:"day"` // for the byte counters
@@ -475,13 +504,21 @@ type logMeta struct {
 	Timestamp      time.Time `json:"timestamp"`
 	Level          string    `json:"level"`
 	SeverityNumber int       `json:"severity_number,omitempty"`
-	Body           string    `json:"body"`
 	TraceID        string    `json:"trace_id,omitempty"`
 	SpanID         string    `json:"span_id,omitempty"`
 	Fingerprint    string    `json:"fingerprint,omitempty"`
+	Body           string    `json:"body"`
 }
 
-func encodeLog(record logRecord) ([]byte, error) { return withTail(record.logMeta, record.Attributes) }
+var errLogHead = errors.New("database: a log decoded without its body cannot be written")
+
+func encodeLog(record logRecord) ([]byte, error) {
+	if record.head {
+		return nil, errLogHead
+	}
+
+	return withTail(record.logMeta, record.Attributes)
+}
 
 func decodeLog(value []byte) (logRecord, error) {
 	var record logRecord
@@ -490,6 +527,94 @@ func decodeLog(value []byte) (logRecord, error) {
 	record.Attributes = tail
 
 	return record, err
+}
+
+// decodeLogHead decodes a log without its body and attributes; it stops at
+// the body once a field older logs put after it came first.
+func decodeLogHead(value []byte) (logRecord, error) {
+	record := logRecord{head: true}
+
+	if len(value) < 4 || int(binary.BigEndian.Uint32(value)) > len(value)-4 {
+		return record, errShortRecord
+	}
+
+	decoder := jsontext.NewDecoder(bytes.NewReader(value[4 : 4+int(binary.BigEndian.Uint32(value))]))
+
+	if _, err := decoder.ReadToken(); err != nil {
+		return record, err
+	}
+
+	bodyLast := false
+
+	for decoder.PeekKind() == '"' {
+		token, err := decoder.ReadToken()
+
+		if err != nil {
+			return record, err
+		}
+
+		name := token.String()
+
+		if name == "body" {
+			if bodyLast {
+				return record, nil
+			}
+
+			if err := decoder.SkipValue(); err != nil {
+				return record, err
+			}
+
+			continue
+		}
+
+		field, err := decoder.ReadValue()
+
+		if err != nil {
+			return record, err
+		}
+
+		target, afterBody := record.headField(name)
+		bodyLast = bodyLast || afterBody
+
+		if target == nil {
+			continue
+		}
+
+		if err := json.Unmarshal(field, target); err != nil {
+			return record, err
+		}
+	}
+
+	_, err := decoder.ReadToken()
+
+	return record, err
+}
+
+// headField is where decodeLogHead puts the field of a name (nil: skipped)
+// and whether older logs had it after the body.
+func (record *logRecord) headField(name string) (target any, afterBody bool) {
+	switch name {
+	case "seq":
+		return &record.Sequence, false
+	case "day":
+		return &record.ReceivedDay, false
+	case "project_id":
+		return &record.ProjectID, false
+	case "timestamp":
+		return &record.Timestamp, false
+	case "level":
+		return &record.Level, false
+	case "severity_number":
+		return &record.SeverityNumber, false
+	case "trace_id":
+		return &record.TraceID, true
+	case "span_id":
+		return &record.SpanID, true
+	case "fingerprint":
+		return &record.Fingerprint, true
+	}
+
+	return nil, false
 }
 
 // thinProgress is the last event of a level the cleanup has thinned.

@@ -1,110 +1,343 @@
 package database
 
 import (
-	"context"
 	"errors"
+	"fmt"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/devforth/exceptic/internal/storage/kv"
 )
 
-// ErrCompacting: the envelope could not wait out a compaction part; ingest answers 429.
-var ErrCompacting = errors.New("the database is compacting its files")
-
-// ErrInboxFull and ErrOverShare: AppendWithin refused the envelope by its InboxLimit.
+// ErrInboxFull and ErrOverShare: AppendWithin refused the envelope by its
+// InboxLimit; ErrInboxClosed: the server is stopping (CloseInbox).
 var (
-	ErrInboxFull = errors.New("the inbox is full")
-	ErrOverShare = errors.New("the project holds its share of the inbox")
+	ErrInboxFull   = errors.New("the inbox is full")
+	ErrOverShare   = errors.New("the project holds its share of the inbox")
+	ErrInboxClosed = errors.New("the inbox is closed: the server is stopping")
+	// ErrInboxHeld is an ErrInboxFull of memory while a compaction holds writes.
+	ErrInboxHeld = fmt.Errorf("%w while a compaction holds writes", ErrInboxFull)
 )
 
-// InboxLimit bounds what AppendWithin accepts: the inbox already holding
-// more than Total, or a project holding something going over Own, refuses it.
-// Own holds only once the inbox holds SharedFrom; Holds: what the request
-// holds while it waits for a part (0: the body).
+// ShareError is an ErrOverShare: the project holds Queued of the Counted
+// bytes, over its part Own; while Held, of memory alone.
+type ShareError struct {
+	Queued, Own, Counted int64
+	Held                 bool
+}
+
+func (err *ShareError) Error() string { return ErrOverShare.Error() }
+
+func (err *ShareError) Unwrap() error { return ErrOverShare }
+
+// InboxLimit: memory up to Total, then the inbox collection up to Disk (0: never); once
+// both hold SharedFrom, a project going over Own is refused (both scaled to memory during a hold).
 type InboxLimit struct {
-	Total, Own, SharedFrom, Holds int64
+	Total, Disk, Own, SharedFrom int64
 }
 
-// Append writes an entry without a bound (AppendWithin).
+// memoryInbox holds the envelopes accepted and not stored yet, in arrival order
+// (TakeInbox); what does not fit, or a stop spills, goes to the inbox collection.
+type memoryInbox struct {
+	mutex   sync.Mutex
+	entries map[uint64]inboxRecord
+	queue   []uint64
+	ready   chan struct{}
+	closed  bool
+}
+
+// Append keeps an entry without a bound (AppendWithin).
 func (database *Store) Append(projectID int, received time.Time, body []byte) (InboxEntry, error) {
-	return database.AppendWithin(context.Background(), projectID, received, body, InboxLimit{Total: math.MaxInt64, Own: math.MaxInt64})
+	return database.AppendWithin(projectID, received, body, InboxLimit{Total: math.MaxInt64, Own: math.MaxInt64})
 }
 
-// AppendWithin writes without a sync: the writer's next synced batch takes it to disk.
-// While a compaction part runs it waits for its end (waitForPart). Its bytes
-// are counted before the write, checked against limit under one lock, so
-// concurrent requests never all pass on one count.
-func (database *Store) AppendWithin(ctx context.Context, projectID int, received time.Time, body []byte, limit InboxLimit) (entry InboxEntry, err error) {
-	holds := limit.Holds
-
-	if holds == 0 {
-		holds = int64(len(body))
+// AppendWithin keeps body in memory, or in the inbox collection once memory is full, until
+// Write stores it; counted against limit under one lock, so concurrent requests never all pass.
+func (database *Store) AppendWithin(projectID int, received time.Time, body []byte, limit InboxLimit) (InboxEntry, error) {
+	if database.inboxClosed() {
+		return InboxEntry{}, ErrInboxClosed
 	}
 
-	if err := database.waitForPart(ctx, projectID, holds); err != nil {
-		return InboxEntry{}, err
-	}
-
-	defer database.ingestWrites.RUnlock()
-
-	size := int64(inboxHeader + len(body))
-
-	if err := database.reserveInbox(projectID, size, limit); err != nil {
-		return InboxEntry{}, err
-	}
-
-	defer func() {
-		if err != nil {
-			database.addInbox(projectID, -size)
-		}
-	}()
-
-	sequence, err := database.db.Next()
+	size, disk, err := database.reserveInbox(projectID, MemorySize(body), InboxSize(body), limit)
 
 	if err != nil {
 		return InboxEntry{}, err
 	}
 
-	entry = InboxEntry{Sequence: sequence, ProjectID: projectID, Received: received.UTC(), Size: int(size)}
-	batch := kv.NewBatch(database.db.Engine)
+	sequence, err := database.db.Next()
 
-	if err := database.inbox.Insert(batch, inboxRecord{InboxEntry: entry, Body: body}); err != nil {
+	if err != nil {
+		database.addInbox(projectID, -size, disk)
+
 		return InboxEntry{}, err
 	}
 
-	if err := database.db.Write(batch, false); err != nil {
+	entry := InboxEntry{Sequence: sequence, ProjectID: projectID, Received: received.UTC(), Size: int(size)}
+
+	if disk {
+		err = database.writeInbox([]inboxRecord{{InboxEntry: entry, Body: body}})
+	} else {
+		err = database.keepInbox(entry, body)
+	}
+
+	if err != nil {
+		database.addInbox(projectID, -size, disk)
+
 		return InboxEntry{}, err
 	}
 
 	database.lastAppend.Store(time.Now().UnixNano())
 
+	select {
+	case database.memory.ready <- struct{}{}:
+	default:
+	}
+
 	return entry, nil
 }
 
-// reserveInbox counts size bytes of the project's next entry unless limit refuses them.
-func (database *Store) reserveInbox(projectID int, size int64, limit InboxLimit) error {
-	database.inboxMutex.Lock()
+// InboxSize is the bytes an entry of body counts in the inbox collection, as decodeInboxHead reads it.
+func InboxSize(body []byte) int64 { return int64(inboxHeader + len(body)) }
 
-	defer database.inboxMutex.Unlock()
+// MemoryEntryOverhead is what an entry in memory holds besides its body: its map entry and queue slot (150 B measured).
+const MemoryEntryOverhead = 160
 
-	queued := database.inboxProjects[projectID]
-
-	switch {
-	case database.inboxBytes.Load() > limit.Total:
-		return ErrInboxFull
-	case queued > 0 && database.inboxBytes.Load() >= limit.SharedFrom && queued+size > limit.Own:
-		return ErrOverShare
+// MemorySize is the bytes an entry of body counts in memory: the buffer keepInbox keeps and its overhead.
+func MemorySize(body []byte) int64 {
+	if copied(body) {
+		return int64(len(body)) + MemoryEntryOverhead
 	}
 
-	database.inboxBytes.Add(size)
-	database.inboxProjects[projectID] = queued + size
+	return int64(cap(body)) + MemoryEntryOverhead
+}
+
+// copied says whether keepInbox keeps a copy of body: its buffer is much larger than it is.
+func copied(body []byte) bool { return cap(body) > len(body)+len(body)/4 }
+
+// keepInbox puts an entry in memory (a copy of body when copied).
+func (database *Store) keepInbox(entry InboxEntry, body []byte) error {
+	if copied(body) {
+		body = append(make([]byte, 0, len(body)), body...)
+	}
+
+	database.memory.mutex.Lock()
+	defer database.memory.mutex.Unlock()
+
+	if database.memory.closed {
+		return ErrInboxClosed
+	}
+
+	database.memory.entries[entry.Sequence] = inboxRecord{InboxEntry: entry, Body: body}
+	database.memory.queue = append(database.memory.queue, entry.Sequence)
 
 	return nil
 }
 
+// writeInbox writes entries to the inbox collection, without a sync (wroteUnsynced).
+func (database *Store) writeInbox(records []inboxRecord) error {
+	batch := kv.NewBatch(database.db.Engine)
+
+	for _, record := range records {
+		if err := database.inbox.Insert(batch, record); err != nil {
+			return err
+		}
+	}
+
+	if err := database.db.Write(batch, false); err != nil {
+		return err
+	}
+
+	database.wroteUnsynced()
+
+	return nil
+}
+
+// TakeInbox takes up to most entries of the memory inbox, oldest first, for
+// storing; they stay readable (InboxBody) until Write stores them.
+func (database *Store) TakeInbox(most int) []InboxEntry {
+	database.memory.mutex.Lock()
+	defer database.memory.mutex.Unlock()
+
+	count := min(most, len(database.memory.queue))
+	entries := make([]InboxEntry, 0, count)
+
+	for _, sequence := range database.memory.queue[:count] {
+		entries = append(entries, database.memory.entries[sequence].InboxEntry)
+	}
+
+	database.memory.queue = database.memory.queue[count:]
+
+	if len(database.memory.queue) == 0 {
+		database.memory.queue = nil
+	}
+
+	return entries
+}
+
+// ReturnInbox puts entries TakeInbox took and nobody stored back at the front, in their order.
+func (database *Store) ReturnInbox(entries []InboxEntry) {
+	if len(entries) == 0 {
+		return
+	}
+
+	database.memory.mutex.Lock()
+	defer database.memory.mutex.Unlock()
+
+	queue := make([]uint64, 0, len(entries)+len(database.memory.queue))
+
+	for _, entry := range entries {
+		queue = append(queue, entry.Sequence)
+	}
+
+	database.memory.queue = append(queue, database.memory.queue...)
+}
+
+// InboxReady receives after an append, when TakeInbox or Pending may find something.
+func (database *Store) InboxReady() <-chan struct{} { return database.memory.ready }
+
+// CloseInbox refuses every append from now on (ErrInboxClosed): the server is stopping.
+func (database *Store) CloseInbox() {
+	database.memory.mutex.Lock()
+	defer database.memory.mutex.Unlock()
+
+	database.memory.closed = true
+}
+
+func (database *Store) inboxClosed() bool {
+	database.memory.mutex.Lock()
+	defer database.memory.mutex.Unlock()
+
+	return database.memory.closed
+}
+
+// SpillInbox writes the memory inbox's entries not taken yet to the inbox
+// collection, so a stop loses none; it returns their bytes there (InboxSize).
+func (database *Store) SpillInbox() (int64, error) {
+	database.memory.mutex.Lock()
+
+	records := make([]inboxRecord, 0, len(database.memory.queue))
+
+	for _, sequence := range database.memory.queue {
+		records = append(records, database.memory.entries[sequence])
+	}
+
+	database.memory.mutex.Unlock()
+
+	if len(records) == 0 {
+		return 0, nil
+	}
+
+	if err := database.writeInbox(records); err != nil {
+		return 0, err
+	}
+
+	var spilled int64
+
+	database.memory.mutex.Lock()
+
+	for _, record := range records {
+		delete(database.memory.entries, record.Sequence)
+	}
+
+	database.memory.queue = nil
+	database.memory.mutex.Unlock()
+
+	for _, record := range records {
+		onDisk := InboxSize(record.Body)
+		database.addInbox(record.ProjectID, -int64(record.Size), false)
+		database.addInbox(record.ProjectID, onDisk, true)
+		spilled += onDisk
+	}
+
+	return spilled, nil
+}
+
+// reserveInbox counts the project's next entry in memory, or on disk once memory is full (not
+// during a hold, whose compaction new files would prolong: the parts are then of memory).
+func (database *Store) reserveInbox(projectID int, memorySize, diskSize int64, limit InboxLimit) (size int64, disk bool, err error) {
+	database.inboxMutex.Lock()
+
+	defer database.inboxMutex.Unlock()
+
+	memory, onDisk, held := database.inboxBytes.Load(), database.diskInbox.Load(), database.holding()
+	queued, counted, room := database.inboxProjects[projectID], memory+onDisk, saturatedSum(limit.Total, limit.Disk)
+	own, sharedFrom := limit.Own, limit.SharedFrom
+
+	if held {
+		whole := room
+		queued, counted, room = database.inboxMemory[projectID], memory, limit.Total
+		own, sharedFrom = partOf(own, room, whole), partOf(sharedFrom, room, whole)
+	}
+
+	toMemory := memory <= limit.Total
+	size = diskSize
+
+	if toMemory {
+		size = memorySize
+	}
+
+	switch {
+	case queued > 0 && own < room && counted >= sharedFrom && queued+size > own:
+		return 0, false, &ShareError{Queued: queued, Own: own, Counted: counted, Held: held}
+	case toMemory:
+		database.inboxBytes.Add(size)
+		database.inboxMemory[projectID] += size
+	case onDisk < limit.Disk && !held:
+		database.diskInbox.Add(size)
+
+		disk = true
+	case held:
+		return 0, false, ErrInboxHeld
+	default:
+		return 0, false, ErrInboxFull
+	}
+
+	database.inboxProjects[projectID] += size
+
+	return size, disk, nil
+}
+
+// partOf is value scaled from whole bytes to room.
+func partOf(value, room, whole int64) int64 {
+	if room <= 0 || room >= whole {
+		return value
+	}
+
+	return int64(float64(value) * float64(room) / float64(whole))
+}
+
+// saturatedSum is a+b, or math.MaxInt64 past it.
+func saturatedSum(a, b int64) int64 {
+	if b > 0 && a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+
+	return a + b
+}
+
+// holding says whether a compaction holds ingest's writes now.
+func (database *Store) holding() bool {
+	database.heldMutex.Lock()
+	defer database.heldMutex.Unlock()
+
+	return database.heldParts > 0
+}
+
 // InboxBody returns the body of an entry; found is false once it is stored.
 func (database *Store) InboxBody(sequence uint64) (body []byte, found bool, err error) {
+	database.memory.mutex.Lock()
+	record, inMemory := database.memory.entries[sequence]
+	database.memory.mutex.Unlock()
+
+	if inMemory {
+		return record.Body, true, nil
+	}
+
+	if database.diskInbox.Load() == 0 {
+		return nil, false, nil
+	}
+
 	value, err := database.inbox.GetValue(database.db, sequenceKey(sequence))
 
 	switch {
@@ -119,12 +352,102 @@ func (database *Store) InboxBody(sequence uint64) (body []byte, found bool, err 
 	return body, err == nil, err
 }
 
-// InboxBytes returns the size of the waiting envelopes.
-func (database *Store) InboxBytes() int64 {
-	return database.inboxBytes.Load()
+// onDisk says of each envelope whether its entry is in the inbox collection, not in memory.
+func (database *Store) onDisk(envelopes []Envelope) []bool {
+	onDisk := make([]bool, len(envelopes))
+
+	if database.diskInbox.Load() == 0 {
+		return onDisk
+	}
+
+	database.memory.mutex.Lock()
+	defer database.memory.mutex.Unlock()
+
+	for index, envelope := range envelopes {
+		_, inMemory := database.memory.entries[envelope.Sequence]
+		onDisk[index] = envelope.Sequence != 0 && !inMemory
+	}
+
+	return onDisk
 }
 
-// InboxBytesOf returns the size of a project's waiting envelopes.
+// SyncEvery is how often ingest's writes reach the disk (syncDue, wroteUnsynced).
+const SyncEvery = time.Second
+
+// syncDue says whether a write should wait for the disk: at most once every SyncEvery.
+func (database *Store) syncDue() bool {
+	now := time.Now().UnixNano()
+	last := database.lastSync.Load()
+
+	return now-last >= int64(SyncEvery) && database.lastSync.CompareAndSwap(last, now)
+}
+
+// wroteUnsynced arms one timer after a batch written without a sync: unless
+// a synced write comes first, syncPending brings it to disk within about a second.
+func (database *Store) wroteUnsynced() {
+	database.unsyncedAt.Store(time.Now().UnixNano())
+
+	database.syncMutex.Lock()
+	defer database.syncMutex.Unlock()
+
+	if database.syncTimer == nil && !database.closed.Load() {
+		database.syncTimer = time.AfterFunc(SyncEvery, database.syncPending)
+	}
+}
+
+// syncPending writes with a sync when a batch went without one since the last
+// sync; one less than a second ago arms the timer again for the rest of the second.
+func (database *Store) syncPending() {
+	database.syncMutex.Lock()
+	defer database.syncMutex.Unlock()
+
+	database.syncTimer = nil
+	last := database.lastSync.Load()
+
+	switch {
+	case database.closed.Load() || database.unsyncedAt.Load() < last:
+		return
+	case !database.syncDue():
+		database.syncTimer = time.AfterFunc(time.Duration(last+int64(SyncEvery)-time.Now().UnixNano()), database.syncPending)
+
+		return
+	}
+
+	_ = database.syncToDisk() // a failure leaves it to the next batch's sync
+}
+
+// stopSyncTimer stops the timer of wroteUnsynced, waiting for a sync it runs; Close syncs itself.
+func (database *Store) stopSyncTimer() {
+	database.syncMutex.Lock()
+	defer database.syncMutex.Unlock()
+
+	if database.syncTimer != nil {
+		database.syncTimer.Stop()
+		database.syncTimer = nil
+	}
+}
+
+// stored forgets the memory entries Write stored.
+func (database *Store) stored(sequences []uint64) {
+	database.memory.mutex.Lock()
+	defer database.memory.mutex.Unlock()
+
+	for _, sequence := range sequences {
+		delete(database.memory.entries, sequence)
+	}
+}
+
+// InboxBytes returns the size of the waiting envelopes, in memory and on disk.
+func (database *Store) InboxBytes() int64 {
+	return database.inboxBytes.Load() + database.diskInbox.Load()
+}
+
+// MemoryInboxBytes and DiskInboxBytes return the parts of InboxBytes.
+func (database *Store) MemoryInboxBytes() int64 { return database.inboxBytes.Load() }
+
+func (database *Store) DiskInboxBytes() int64 { return database.diskInbox.Load() }
+
+// InboxBytesOf returns the size of a project's waiting envelopes, in memory and on disk.
 func (database *Store) InboxBytesOf(projectID int) int64 {
 	database.inboxMutex.Lock()
 
@@ -133,30 +456,47 @@ func (database *Store) InboxBytesOf(projectID int) int64 {
 	return database.inboxProjects[projectID]
 }
 
-// addInbox counts bytes of a project's entries entering (size > 0) or leaving the inbox.
-func (database *Store) addInbox(projectID int, size int64) {
-	database.inboxBytes.Add(size)
+// addInbox counts bytes of a project's entries entering (size > 0) or leaving memory or the disk.
+func (database *Store) addInbox(projectID int, size int64, disk bool) {
+	if disk {
+		database.diskInbox.Add(size)
+	} else {
+		database.inboxBytes.Add(size)
+	}
+
 	database.inboxMutex.Lock()
 
 	defer database.inboxMutex.Unlock()
 
-	if left := database.inboxProjects[projectID] + size; left != 0 {
-		database.inboxProjects[projectID] = left
-	} else {
-		delete(database.inboxProjects, projectID)
+	addTo(database.inboxProjects, projectID, size)
+
+	if !disk {
+		addTo(database.inboxMemory, projectID, size)
 	}
 }
 
-// Pending returns up to limit entries after the sequence number, oldest first, except skipped ones; bodies are not read.
-func (database *Store) Pending(after uint64, limit int, skip func(sequence uint64) bool) ([]InboxEntry, error) {
+// addTo adds size to a project's count, dropping it at zero.
+func addTo(counts map[int]int64, projectID int, size int64) {
+	if left := counts[projectID] + size; left != 0 {
+		counts[projectID] = left
+	} else {
+		delete(counts, projectID)
+	}
+}
+
+// Pending returns up to limit entries of the inbox collection after the
+// sequence number, oldest first: what did not fit in memory, or a stop spilled.
+func (database *Store) Pending(after uint64, limit int) ([]InboxEntry, error) {
 	var entries []InboxEntry
+
+	if database.diskInbox.Load() == 0 {
+		return nil, nil
+	}
 
 	query := database.inbox.Primary().From(kv.U64(after + 1)).Head()
 
 	err := query.Each(database.db, func(entry kv.Entry[inboxRecord]) (bool, error) {
-		if skip == nil || !skip(entry.Record.Sequence) {
-			entries = append(entries, entry.Record.InboxEntry)
-		}
+		entries = append(entries, entry.Record.InboxEntry)
 
 		return len(entries) < limit, nil
 	})
@@ -166,123 +506,15 @@ func (database *Store) Pending(after uint64, limit int, skip func(sequence uint6
 
 func (database *Store) loadInboxSize() error {
 	return database.inbox.Primary().Head().Each(database.db, func(entry kv.Entry[inboxRecord]) (bool, error) {
-		database.addInbox(entry.Record.ProjectID, int64(entry.Record.Size))
+		database.addInbox(entry.Record.ProjectID, int64(entry.Record.Size), true)
 
 		return true, nil
 	})
 }
 
-// waitForPart takes ingestWrites for reading, waiting out a part at most
-// AppendWait (startWaiting's bounds), else ErrCompacting or ctx's error.
-func (database *Store) waitForPart(ctx context.Context, projectID int, size int64) error {
-	if database.ingestWrites.TryRLock() {
-		return nil
-	}
-
-	// A waiting envelope counts as ingest: the next part waits for quiet.
-	database.lastAppend.Store(time.Now().UnixNano())
-
-	ended, ok := database.startWaiting(projectID, size)
-
-	if !ok {
-		return ErrCompacting
-	}
-
-	defer database.stopWaiting(projectID, size)
-
-	timer := time.NewTimer(database.AppendWait)
-
-	defer timer.Stop()
-
-	for !database.ingestWrites.TryRLock() {
-		select {
-		case <-ended:
-			ended = database.partEnd()
-		case <-timer.C:
-			return ErrCompacting
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-
-	return nil
-}
-
-// startWaiting counts an envelope waiting within AppendWaiters and
-// AppendWaitBytes, a project at most half unless alone; ended closes when the parts end.
-func (database *Store) startWaiting(projectID int, size int64) (ended <-chan struct{}, ok bool) {
-	database.heldMutex.Lock()
-	defer database.heldMutex.Unlock()
-
-	own := database.waitingBy[projectID]
-
-	if database.waiting >= database.AppendWaiters || database.waitingSize+size > database.AppendWaitBytes ||
-		own > 0 && own+size > database.AppendWaitBytes/2 {
-		return nil, false
-	}
-
-	database.waiting++
-	database.waitingSize += size
-	database.waitingBy[projectID] = own + size
-
-	return database.partEndLocked(), true
-}
-
-// waitingBytes are the bodies waiting for a part.
-func (database *Store) waitingBytes() int64 {
-	database.heldMutex.Lock()
-	defer database.heldMutex.Unlock()
-
-	return database.waitingSize
-}
-
-func (database *Store) stopWaiting(projectID int, size int64) {
-	database.heldMutex.Lock()
-	defer database.heldMutex.Unlock()
-
-	database.waiting--
-	database.waitingSize -= size
-
-	if database.waitingBy[projectID] -= size; database.waitingBy[projectID] == 0 {
-		delete(database.waitingBy, projectID)
-	}
-
-	if database.waiting == 0 {
-		database.heldDrained.Broadcast()
-	}
-}
-
-// partEnd closes when the parts running now end; closed already when none runs.
-func (database *Store) partEnd() <-chan struct{} {
-	database.heldMutex.Lock()
-	defer database.heldMutex.Unlock()
-
-	return database.partEndLocked()
-}
-
-func (database *Store) partEndLocked() <-chan struct{} {
-	if database.heldEnd == nil {
-		return closedChannel
-	}
-
-	return database.heldEnd
-}
-
-var closedChannel = func() chan struct{} {
-	channel := make(chan struct{})
-	close(channel)
-
-	return channel
-}()
-
-// holdIngest holds ingest's writes for a compaction part until release,
-// first letting in the envelopes that waited for the part before.
+// holdIngest holds ingest's writes for a compaction until release.
 func (database *Store) holdIngest() (release func()) {
 	database.heldMutex.Lock()
-
-	for database.waiting > 0 && database.heldParts == 0 {
-		database.heldDrained.Wait()
-	}
 
 	if database.heldParts == 0 {
 		database.heldEnd = make(chan struct{})
@@ -306,5 +538,44 @@ func (database *Store) holdIngest() (release func()) {
 	}
 }
 
-// HoldIngest holds ingest's writes as a compaction part does, until release (tests).
+// HoldIngest holds ingest's writes as a compaction does, until release (tests).
 func (database *Store) HoldIngest() (release func()) { return database.holdIngest() }
+
+// waitForWrites takes ingestWrites for reading, waiting out a compaction
+// unless EndHolds was called; release is a no-op when it went past one.
+func (database *Store) waitForWrites() (release func()) {
+	for !database.ingestWrites.TryRLock() {
+		select {
+		case <-database.holdEnd():
+		case <-database.ending:
+			return func() {}
+		}
+	}
+
+	return database.ingestWrites.RUnlock
+}
+
+// holdEnd closes when the compaction holding ingest now ends; closed already when none does.
+func (database *Store) holdEnd() <-chan struct{} {
+	database.heldMutex.Lock()
+	defer database.heldMutex.Unlock()
+
+	if database.heldEnd == nil {
+		return closedChannel
+	}
+
+	return database.heldEnd
+}
+
+var closedChannel = func() chan struct{} {
+	channel := make(chan struct{})
+	close(channel)
+
+	return channel
+}()
+
+// EndHolds lets ingest's writes past a compaction from now on: the queue in
+// memory is stored at shutdown instead of waiting for a compaction that cannot be cut short.
+func (database *Store) EndHolds() {
+	database.endOnce.Do(func() { close(database.ending) })
+}

@@ -40,6 +40,7 @@ func TestDocsInputs(t *testing.T) {
 	fixtures.DocValues(t, "docs/api.md",
 		fixtures.DocValue{Phrase: "`limit` is 1–{}, ", Value: MaxLimit},
 		fixtures.DocValue{Phrase: "`limit` is 1–100, {} by default", Value: DefaultLimit},
+		fixtures.DocValue{Phrase: "413 a body over {} KiB", Value: maxBody >> 10},
 	)
 }
 
