@@ -26,7 +26,7 @@ Image tags: `latest` (newest release), `X.Y` (newest patch of a minor version), 
 
 The container runs as an unprivileged user (uid 65534). A bind-mounted data folder must be writable by it: `sudo chown 65534:65534 ./data`. A named volume, as in the example, needs nothing.
 
-`GET /health` answers 200 while the server works; Docker uses it too (`docker ps` shows `healthy`).
+`GET /health` answers 200 while the server works, and 503 once the database cannot be read or its writes fail (a full disk); Docker uses it too (`docker ps` shows `healthy`).
 
 ## HTTPS and a reverse proxy
 
