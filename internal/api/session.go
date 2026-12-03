@@ -37,12 +37,10 @@ type storageOutput struct {
 	// The cleanup starts at CleanupStartPercent of the limit and deletes down to CleanupStopPercent.
 	CleanupStartPercent int `json:"cleanup_start_percent"`
 	CleanupStopPercent  int `json:"cleanup_stop_percent"`
-	// Projects are each project's part of Used, in list order; Other is the
-	// rest. No parts while Counting (data stored before is counted once).
+	// Projects are each project's part of Used, in list order; Other is the rest.
 	Projects   []projectStorage `json:"projects"`
 	OtherBytes int64            `json:"other_bytes"`
 	Other      string           `json:"other"`
-	Counting   bool             `json:"counting,omitempty"`
 }
 
 type projectStorage struct {
@@ -117,7 +115,7 @@ func (handler *handlers) getStorage(ctx context.Context, call Call, input storag
 		UsedBytes: storage.UsedBytes, Used: storage.Used, LimitBytes: storage.LimitBytes, Limit: storage.Limit,
 		Percent: storage.Percent, FilesBytes: storage.FilesBytes, Files: storage.Files,
 		CleanupStartPercent: storage.CleanupStartPercent, CleanupStopPercent: storage.CleanupStopPercent,
-		Projects: []projectStorage{}, OtherBytes: storage.OtherBytes, Other: storage.Other, Counting: storage.Counting,
+		Projects: []projectStorage{}, OtherBytes: storage.OtherBytes, Other: storage.Other,
 	}
 
 	for _, project := range storage.Projects {

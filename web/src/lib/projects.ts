@@ -145,13 +145,13 @@ export function bySize<Project extends { id: number }>(
 
 /**
  * The storage bar's segments: each project's part of the database in its color, then the rest,
- * in percent of the limit. None while the sizes are counted.
+ * in percent of the limit.
  */
 export function usageSegments(
 	storage: Out<'get_storage'>,
 	colorOf: (name: string) => string | undefined
 ): UsageSegment[] {
-	if (storage.counting || !storage.limit_bytes) return [];
+	if (!storage.limit_bytes) return [];
 
 	const percent = (bytes: number) => (bytes * 100) / storage.limit_bytes;
 	const segments: UsageSegment[] = partsBySize(storage)

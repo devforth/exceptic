@@ -641,7 +641,6 @@ export interface Endpoints {
 			})[] | null;
 			other_bytes: number;
 			other: string;
-			counting?: boolean;
 		};
 	};
 	get_user: {

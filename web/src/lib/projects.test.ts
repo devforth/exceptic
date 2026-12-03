@@ -145,10 +145,6 @@ describe('usageSegments', () => {
 			{ label: 'Other: 100 B', percent: 10 }
 		]);
 	});
-
-	it('shows nothing while counting', () => {
-		expect(usageSegments({ ...storage, counting: true }, () => undefined)).toEqual([]);
-	});
 });
 
 describe('errorsKept', () => {
