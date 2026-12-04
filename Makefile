@@ -40,22 +40,21 @@ web-deps:
 web-check: web-deps
 	cd web && pnpm check && pnpm lint && pnpm test
 
-# Development in one terminal, everything at http://localhost:8000 (PORT): the web app with hot
-# reload, the Go server (built once, as `make run`) behind it on the next port. Ctrl+C stops both.
-dev: web-deps
-	@tools/dev.sh
-
-# Loads .env and then .env.local (both optional, gitignored; see .env.example).
+# Loads .env and then .env.local (both optional, gitignored; see .env.example) for run, backup and dev.
 # Values from the files override the shell, so one-off variables like
 # `LOG_LEVEL=debug make run` work only for keys the files don't set.
+LOAD_ENV = set -a; [ -f .env ] && . ./.env; [ -f .env.local ] && . ./.env.local; set +a;
+
+# Development at http://localhost:8000: tools/dev.sh.
+dev: web-deps
+	@$(LOAD_ENV) tools/dev.sh
+
 run:
-	@set -a; [ -f .env ] && . ./.env; [ -f .env.local ] && . ./.env.local; set +a; \
-	go run ./cmd/exceptic
+	@$(LOAD_ENV) go run ./cmd/exceptic
 
 # A backup through the running server (or of the stopped database): DIR=/abs/path, by default DATA_DIR/backups/<time>.
 backup:
-	@set -a; [ -f .env ] && . ./.env; [ -f .env.local ] && . ./.env.local; set +a; \
-	go run ./cmd/exceptic backup $(DIR)
+	@$(LOAD_ENV) go run ./cmd/exceptic backup $(DIR)
 
 docker:
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE):$(VERSION) .
@@ -67,7 +66,6 @@ image-size:
 	echo "image $(IMAGE):$(VERSION): $${mb} MB (limit $(MAX_IMAGE_MB) MB)"; \
 	test $$mb -le $(MAX_IMAGE_MB)
 
-# Publishes devforth/exceptic for amd64 and arm64 from main once CI passed, tags it and makes the GitHub
-# release (tools/release.sh): the next version from the feat/fix commits, or VERSION=X.Y.Z.
+# Publishes a release: tools/release.sh.
 release:
-	tools/release.sh $(filter-out dev,$(VERSION))
+	IMAGE=$(IMAGE) tools/release.sh $(filter-out dev,$(VERSION))

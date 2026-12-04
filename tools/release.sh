@@ -5,15 +5,15 @@
 # reads them (AdminForth): a breaking change ("feat!:", "BREAKING CHANGE") the major, a "feat:"
 # the minor, a "fix:" or "perf:" the patch; with none of them there is nothing to release.
 # Checks that main is clean, pushed and green on CI, that the image keeps its size, then builds
-# devforth/exceptic for amd64 and arm64 and pushes :1.2.3, :1.2 and :latest (a pre-release only
-# its own tag) with the docker login of this machine, tags the commit v1.2.3 and makes its GitHub
-# release (the commits since the previous tag).
+# the image (IMAGE of the Makefile) for amd64 and arm64 and pushes :1.2.3, :1.2 and :latest (a
+# pre-release only its own tag) with the docker login of this machine, tags the commit v1.2.3 and
+# makes its GitHub release (the commits since the previous tag).
 # With DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (a token with Read, Write & Delete) in the
 # environment or .env.local, a release also replaces the repository's description on Docker Hub
 # with docs/dockerhub.md.
 set -eu
 
-image=devforth/exceptic
+image=${IMAGE:?run it with make release}
 version=${1:-}
 cd "$(dirname "$0")/.."
 fail() { echo "release: $*" >&2 && exit 1; }
@@ -63,7 +63,7 @@ commit=$(git rev-parse HEAD)
 ci=$(gh run list --workflow CI --commit "$commit" --json conclusion,status --jq '.[0] | "\(.status) \(.conclusion)"' 2>/dev/null || true)
 [ "$ci" = "completed success" ] || fail "CI of $(git rev-parse --short HEAD) is '${ci:-not found}': wait for it to pass"
 
-make docker image-size VERSION="$version"
+make docker image-size VERSION="$version" IMAGE="$image"
 
 tags="--tag $image:$version"
 
