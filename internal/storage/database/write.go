@@ -433,7 +433,7 @@ func (writer *batchWriter) overCap(issueID string, received time.Time, limit int
 
 	before := 0
 
-	if minute == writer.database.minute.minute {
+	if minute == writer.database.minute.minute && writer.database.minute.current() {
 		before = writer.database.minute.stored[issueID]
 	}
 
