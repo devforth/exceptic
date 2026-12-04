@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -356,7 +355,7 @@ func TestNewProjectKeepsTheShownColor(t *testing.T) {
 
 	service := newProjects(database, registry, &config.Config{}, nil)
 	shown := service.Color(store.Project{})
-	saved, problems, err := service.Save(ctx, store.User{}, url.Values{"name": {"worker"}, "color": {shown}}, store.Project{})
+	saved, problems, err := service.Save(ctx, store.User{}, ProjectChange{Name: new("worker"), Color: &shown}, store.Project{})
 
 	if err != nil || len(problems) > 0 {
 		t.Fatal(err, problems)

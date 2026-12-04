@@ -146,7 +146,7 @@ func LoginRequests(logger *slog.Logger, auth *session.Auth, appName string) map[
 			if errors.Is(err, session.ErrTooManyAttempts) {
 				err = tooManyAttempts(nil)
 			} else if err == nil {
-				err = problemsError(problems, nil)
+				err = problemsError(problems)
 			}
 
 			if err != nil {
@@ -194,7 +194,7 @@ func answerPasswordChecked(w http.ResponseWriter, r *http.Request, name string, 
 	case errors.Is(err, session.ErrTooManyAttempts):
 		err = tooManyAttempts(map[string]string{"current_password": session.TooManyAttempts})
 	case err == nil:
-		err = problemsError(problems, nil)
+		err = problemsError(problems)
 	}
 
 	if err != nil {

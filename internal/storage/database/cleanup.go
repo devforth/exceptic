@@ -93,7 +93,7 @@ func (database *Store) Lane(maxBytes int64, logger *slog.Logger) background.Lane
 			Wake: database.compactionWake, Note: "after every cleanup that deleted something",
 			Run: func(ctx context.Context) error { return database.CompactCleanups(ctx, logger) }},
 		{Name: "project purge", AtStart: true, First: config.ProjectPurgeAt, Every: config.ProjectPurgeInterval, Timeout: config.ProjectPurgeTimeout,
-			Note: "the data of deleted projects", Run: database.PurgeProjects},
+			Wake: database.purgeWake, Note: "the data of deleted projects, woken by a deletion", Run: database.PurgeProjects},
 		{Name: "project sizes", AtStart: true, First: config.BackfillAt, Every: config.CleanupInterval, Timeout: config.BackfillTimeout,
 			Note: "counts data stored before them, once", Run: func(ctx context.Context) error {
 				filled := database.olderReady.Load()

@@ -292,6 +292,34 @@ describe('ConnectionForm', () => {
 		await waitFor(() => expect(save().getAttribute('aria-disabled')).toBe('true'));
 	});
 
+	it('shows the connection as stored once the page has loaded it again after a save', async () => {
+		const user = userEvent.setup();
+		const save = () => screen.getByRole('button', { name: 'Save' });
+
+		api.post.mockResolvedValue({});
+		const { rerender } = render(ConnectionForm, {
+			defaults: defaults(true),
+			projects,
+			viewerAll: true,
+			connection: savedSlack
+		});
+
+		await user.clear(field(/^Name/));
+		await user.type(field(/^Name/), 'Ops');
+		await user.click(screen.getByRole('checkbox', { name: /^Active/ }));
+		await user.click(save());
+		await waitFor(() =>
+			expect(api.post).toHaveBeenCalledWith('update_connection', expect.anything())
+		);
+
+		// The new data comes after invalidateAll has returned, as the page's deferred load sends it.
+		await rerender({ connection: { ...savedSlack, name: 'Ops', active: false } });
+
+		await waitFor(() => expect(field(/^Name/).value).toBe('Ops'));
+		expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /^Active/ }).checked).toBe(false);
+		expect(save().title).toBe('Nothing changed');
+	});
+
 	it('counts projects saved in another order as unchanged once a project is checked again', async () => {
 		const user = userEvent.setup();
 		const save = () => screen.getByRole('button', { name: 'Save' });

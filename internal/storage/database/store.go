@@ -62,7 +62,9 @@ type Store struct {
 	cleanupWake chan struct{}
 	// compactionWake ticks when a run ends that waits for its compaction.
 	compactionWake chan struct{}
-	checkedAt      atomic.Int64
+	// purgeWake ticks when a project is deleted, for the purge of its data.
+	purgeWake chan struct{}
+	checkedAt atomic.Int64
 	// lastAppend is when the newest envelope came or a batch was stored, in
 	// Unix nanoseconds; zero before the first.
 	lastAppend atomic.Int64
@@ -157,7 +159,7 @@ func open(engine kv.Engine) (*Store, error) {
 	formatKey := schema.Reserve(formatName)
 	database := &Store{schema: schema, collections: defineCollections(schema), formatKey: formatKey, closedKey: schema.Reserve("closed"), olderKey: schema.Reserve("older_events"), issueStaleKey: schema.Reserve(issueStaleName), now: time.Now, messageStart: map[string]uint64{},
 		goneProjects: map[int]bool{}, contacted: map[int]time.Time{}, inboxProjects: map[int]int64{}, inboxMemory: map[int]int64{}, cleanupWake: make(chan struct{}, 1),
-		compactionWake: make(chan struct{}, 1), ending: make(chan struct{}), memory: memoryInbox{entries: map[uint64]inboxRecord{}, ready: make(chan struct{}, 1)}}
+		compactionWake: make(chan struct{}, 1), purgeWake: make(chan struct{}, 1), ending: make(chan struct{}), memory: memoryInbox{entries: map[uint64]inboxRecord{}, ready: make(chan struct{}, 1)}}
 	database.orphansSweptAt.Store(database.now().UnixNano())
 
 	db, err := kv.OpenDB(engine, schema)

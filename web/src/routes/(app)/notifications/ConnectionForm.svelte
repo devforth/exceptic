@@ -98,6 +98,18 @@ is confirmed. Saved tokens are never in the page: their fields stay empty to kee
 		botToken = webhookURL = slackBotToken = '';
 	}
 
+	// The connection a save was made from: the page loads it again, and its new data reaches
+	// the form only after invalidateAll has returned, so the form takes it as it arrives.
+	let savedFrom: Out<'get_connection'> | undefined = $state.raw();
+
+	$effect(() => {
+		if (!savedFrom || connection === savedFrom) return;
+
+		savedFrom = undefined;
+		reload();
+		form.reset();
+	});
+
 	const typeChoices = $derived(defaults.types ?? []);
 	const chosenType = $derived(typeChoices.find((choice) => choice.type === type));
 	// A new email connection is filled in once its address is confirmed.
@@ -187,9 +199,8 @@ is confirmed. Saved tokens are never in the page: their fields stay empty to kee
 				)
 			) {
 				toast.show('Saved.');
+				savedFrom = connection;
 				await invalidateAll();
-				reload();
-				form.reset();
 			}
 
 			return;

@@ -641,6 +641,19 @@ func TestUIConnectionFieldErrors(t *testing.T) {
 		t.Errorf("projects: %+v", details)
 	}
 
+	// Levels alone keep the projects; an empty project list alone is every project.
+	server.must("update_connection", map[string]any{"connection_id": id, "levels": []string{"fatal"}}, nil)
+
+	if details, _ := server.details(id); details.AllProjects || len(details.ProjectIDs) != 2 || details.Name != "Chat" {
+		t.Errorf("levels alone: %+v", details)
+	}
+
+	server.must("update_connection", map[string]any{"connection_id": id, "projects": []string{}}, nil)
+
+	if details, _ := server.details(id); !details.AllProjects || len(details.ProjectIDs) != 0 || !slices.Equal(details.Levels, []string{"fatal"}) {
+		t.Errorf("an empty project list: %+v", details)
+	}
+
 	if body := server.refusedWith(http.StatusConflict, "create_connection", map[string]any{"type": "slack", "webhook_url": hook.url}); body.Duplicate == nil || body.Duplicate.ID != id || body.Duplicate.Name != "Chat" {
 		t.Errorf("the same webhook again: %+v", body)
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 	"time"
 
@@ -409,86 +408,47 @@ func (chat chatFields) replaced() []string {
 	return nil
 }
 
-// set writes the filled chat fields over the form.
-func (chat chatFields) set(form url.Values) {
-	for name, value := range map[string]string{
-		"bot_token": chat.BotToken, "chat_id": chat.ChatID, "webhook_url": chat.WebhookURL,
-		"slack_bot_token": chat.SlackBotToken, "slack_channel": chat.SlackChannel,
-	} {
-		if value != "" {
-			form.Set(name, value)
-		}
+// tokens are the services' chat tokens of these fields.
+func (chat chatFields) tokens() services.ChatTokens {
+	return services.ChatTokens{
+		BotToken: chat.BotToken, ChatID: chat.ChatID, WebhookURL: chat.WebhookURL, SlackBotToken: chat.SlackBotToken, SlackChannel: chat.SlackChannel,
 	}
 }
 
-// setCheckbox: a checkbox of the form as given; nil keeps it.
-func setCheckbox(form url.Values, name string, value *bool) {
-	switch {
-	case value == nil:
-	case *value:
-		form.Set(name, "on")
-	default:
-		form.Del(name)
-	}
-}
-
-// applyConnection writes the given fields over the form (projects:
+// connectionPatch is the services' change of the given fields (projects:
 // projectsField's refusals).
-func (handler *handlers) applyConnection(call Call, form url.Values, fields connectionFields, chat chatFields) error {
-	if fields.Name != nil {
-		form.Set("name", *fields.Name)
+func (handler *handlers) connectionPatch(call Call, fields connectionFields, chat chatFields) (services.ConnectionChange, error) {
+	change := services.ConnectionChange{
+		Name: fields.Name, AllProjects: fields.AllProjects, Levels: fields.Levels, Active: fields.Active, IncludeIssueLink: fields.IncludeIssueLink, Chat: chat.tokens(),
 	}
 
 	if fields.Projects != nil {
 		ids, err := handler.projectsField(call, "projects", *fields.Projects)
 
 		if err != nil {
-			return err
+			return change, err
 		}
 
-		form.Del("project")
-
-		for _, id := range ids {
-			form.Add("project", strconv.Itoa(id))
-		}
+		change.ProjectIDs = &ids
 	}
 
-	switch {
-	case fields.AllProjects != nil:
-		setCheckbox(form, "all_projects", fields.AllProjects)
-	case fields.Projects != nil:
-		all := len(*fields.Projects) == 0
-		setCheckbox(form, "all_projects", &all)
-	}
-
-	if fields.Levels != nil {
-		form["level"] = *fields.Levels
-	}
-
-	setCheckbox(form, "active", fields.Active)
-	setCheckbox(form, "include_issue_link", fields.IncludeIssueLink)
-	chat.set(form)
-
-	return nil
+	return change, nil
 }
 
-// connectionFormFields names the form's fields as the tools do.
-var connectionFormFields = map[string]string{"address": "email"}
-
-// saveConnection saves the form over connection (none: a new one); replaced
-// names the secrets the form replaces, for the audit log.
-func (handler *handlers) saveConnection(ctx context.Context, call Call, form url.Values, connection store.Connection, replaced []string) (connectionOutput, error) {
-	saved, err := handler.services.Connections.Save(ctx, call.Access(), form, connection)
+// saveConnection saves change over connection (none: a new one); replaced
+// names the secrets it replaces, for the audit log.
+func (handler *handlers) saveConnection(ctx context.Context, call Call, change services.ConnectionChange, connection store.Connection, replaced []string) (connectionOutput, error) {
+	saved, err := handler.services.Connections.Save(ctx, call.Access(), change, connection)
 
 	if err != nil {
-		return connectionOutput{}, formError(err, connectionFormFields)
+		return connectionOutput{}, formError(err)
 	}
 
 	if saved.Duplicate != nil {
 		return connectionOutput{}, duplicateError(*saved.Duplicate, "sends there")
 	}
 
-	if err := problemsError(saved.Problems, connectionFormFields); err != nil {
+	if err := problemsError(saved.Problems); err != nil {
 		return connectionOutput{}, err
 	}
 
@@ -518,9 +478,7 @@ type createConnectionInput struct {
 }
 
 func (handler *handlers) createConnection(ctx context.Context, call Call, input createConnectionInput) (connectionOutput, error) {
-	// A new connection starts as in the UI (store.NewConnection).
-	form := handler.services.Connections.FormValues(handler.services.Connections.New(input.Type, call.Access()))
-	form.Set("type", input.Type)
+	destinationID := ""
 
 	if input.Type == config.ChannelEmail {
 		destination, ok, err := handler.services.Verification.FindDestination(ctx, input.Email)
@@ -533,14 +491,19 @@ func (handler *handlers) createConnection(ctx context.Context, call Call, input 
 			return connectionOutput{}, unconfirmed("email", "confirm "+strconv.Quote(input.Email)+" first with start_email_verification and confirm_email")
 		}
 
-		form.Set("destination_id", destination.ID)
+		destinationID = destination.ID
 	}
 
-	if err := handler.applyConnection(call, form, input.connectionFields, input.chatFields); err != nil {
+	// A new connection starts from Connections.New, as in the UI.
+	change, err := handler.connectionPatch(call, input.connectionFields, input.chatFields)
+
+	if err != nil {
 		return connectionOutput{}, err
 	}
 
-	return handler.saveConnection(ctx, call, form, store.Connection{}, nil)
+	change.Type, change.DestinationID = input.Type, destinationID
+
+	return handler.saveConnection(ctx, call, change, store.Connection{}, nil)
 }
 
 type connectionInput struct {
@@ -560,13 +523,13 @@ func (handler *handlers) updateConnection(ctx context.Context, call Call, input 
 		return connectionOutput{}, err
 	}
 
-	form := handler.services.Connections.FormValues(connection)
+	change, err := handler.connectionPatch(call, input.connectionFields, input.chatFields)
 
-	if err := handler.applyConnection(call, form, input.connectionFields, input.chatFields); err != nil {
+	if err != nil {
 		return connectionOutput{}, err
 	}
 
-	return handler.saveConnection(ctx, call, form, connection, input.replaced())
+	return handler.saveConnection(ctx, call, change, connection, input.replaced())
 }
 
 type setConnectionActiveInput struct {
@@ -632,11 +595,8 @@ func (handler *handlers) testChat(ctx context.Context, call Call, input testChat
 		existing, channelType = connection, connection.Type
 	}
 
-	form := url.Values{"name": {input.Name}}
-	setCheckbox(form, "include_issue_link", &input.IncludeIssueLink)
-	input.set(form)
-
-	result := handler.services.Connections.TestChat(ctx, form, channelType, existing)
+	settings := services.ChatSettings{Type: channelType, Name: input.Name, IncludeIssueLink: input.IncludeIssueLink, Chat: input.tokens()}
+	result := handler.services.Connections.TestChat(ctx, settings, existing)
 
 	return chatTestOutput{Sent: result.Sent, Message: result.Message}, nil
 }
@@ -664,7 +624,7 @@ func (handler *handlers) sendTestMessage(ctx context.Context, call Call, input c
 
 // unconfirmed refuses at field what an unconfirmed address may not do (409).
 func unconfirmed(field, problem string) error {
-	input, _ := problemsError(map[string]string{field: problem}, nil).(InputError)
+	input, _ := problemsError(map[string]string{field: problem}).(InputError)
 	input.status = http.StatusConflict
 
 	return input

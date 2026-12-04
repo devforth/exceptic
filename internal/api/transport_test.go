@@ -226,7 +226,7 @@ func TestInputErrorBody(t *testing.T) {
 		text   string
 	}{
 		"fields": {
-			problemsError(map[string]string{"name": "taken", "log_level": "unknown level"}, projectFormFields), http.StatusBadRequest,
+			problemsError(map[string]string{"name": "taken", "log_levels": "unknown level"}), http.StatusBadRequest,
 			ErrorBody{Error: "log_levels: unknown level; name: taken", Fields: map[string]string{"name": "taken", "log_levels": "unknown level"}},
 			"invalid: log_levels: unknown level; name: taken",
 		},
