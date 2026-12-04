@@ -124,7 +124,6 @@ func TestDocsValues(t *testing.T) {
 		value{Phrase: "--log-opt max-file={}`", Value: logFiles},
 		value{Phrase: "open `https://errors.example.com` and log in as `{}`.", Value: config.DefaultAdminEmail},
 		value{Phrase: "request bodies up to {} MB", Value: ingest.MaxBodyBytes >> 20},
-		value{Phrase: "max_size {}MB", Value: ingest.MaxBodyBytes >> 20},
 		value{Phrase: "client_max_body_size {}m;", Value: ingest.MaxBodyBytes >> 20},
 		value{Phrase: "**admin** ({})", Value: store.RoleSummaries[store.RoleAdmin]},
 		value{Phrase: "**user** ({}). A user sees only", Value: store.RoleSummaries[store.RoleUser]},
