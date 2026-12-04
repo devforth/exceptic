@@ -19,10 +19,12 @@
 		pauseConnectionConfirmation,
 		deleteConnection,
 		deliveryHealth,
+		retriedMessage,
+		retryNow,
 		shortError,
-		typeLabel
+		typeLabel,
+		waitingRetry
 	} from '#lib/notifications.ts';
-	import RetryNowButton from './RetryNowButton.svelte';
 	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 
@@ -56,11 +58,25 @@
 
 	function menuOf(connection: Connection): MenuItem[] {
 		const items: MenuItem[] = [{ label: 'Edit', icon: 'edit', href: page(connection) }];
+		const waiting = waitingRetry(connection.delivery);
+
+		if (waiting > 0) {
+			items.push({
+				label: `Retry now (${waiting})`,
+				icon: 'retry',
+				separatorBefore: true,
+				action: async () => {
+					await retryNow([connection.id]);
+					reloadAfter(retriedMessage);
+				}
+			});
+		}
 
 		if (connection.active) {
 			items.push({
 				label: 'Pause notifications',
 				icon: 'pause',
+				separatorBefore: waiting === 0,
 				confirm: pauseConnectionConfirmation(connection.name),
 				action: () => setActive(connection, false)
 			});
@@ -68,6 +84,7 @@
 			items.push({
 				label: 'Resume notifications',
 				icon: 'resume',
+				separatorBefore: waiting === 0,
 				action: () => setActive(connection, true)
 			});
 		}
@@ -131,9 +148,6 @@
 					<a href={log(connection)} title={health.error} class="text-error">
 						failing: {shortError(health.error)}
 					</a>
-					{#if health.retrying > 0}
-						<RetryNowButton connectionId={connection.id} waiting={health.retrying} />
-					{/if}
 				{:else if health.kind === 'sent'}
 					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, with its query -->
 					<a href={log(connection)} class="text-muted">ok · <Time at={health.at} /></a>
