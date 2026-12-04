@@ -30,7 +30,7 @@ func TestToolPanicIsRecovered(t *testing.T) {
 // Every tool that changes something tells the agent to ask the user first;
 // only reading needs no confirmation.
 func TestChangingToolsAskForConfirmation(t *testing.T) {
-	for _, endpoint := range Endpoints(nil, nil) {
+	for _, endpoint := range Endpoints(nil) {
 		asks := strings.Contains(endpoint.ToolDescription(), confirmAsk)
 
 		if asks == endpoint.ReadOnly {

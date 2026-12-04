@@ -30,7 +30,7 @@ const typescriptFile = "../../web/src/lib/api/catalog.gen.ts"
 // the Go types, and the values the app shows (choices, levels). With
 // UPDATE_API_TYPES=1 (make api-types) it writes the file.
 func TestTypeScriptCatalog(t *testing.T) {
-	generated, err := typescriptCatalog(Endpoints(nil, nil))
+	generated, err := typescriptCatalog(Endpoints(nil))
 
 	if err != nil {
 		t.Fatal(err)

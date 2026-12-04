@@ -201,13 +201,7 @@ func (database *Store) LinkGoogle(_ context.Context, userID, email, sub string, 
 
 func (database *Store) UnlinkGoogle(_ context.Context, userID, keepSession string, by store.User) error {
 	return database.changeUser(userID, func(batch *kv.Batch, user *userRecord) error {
-		by, err := database.actorAsStored(batch, by)
-
-		if err == nil && !by.CanAccessSignInsOf(user.User) {
-			err = store.ErrTakeOverLocked
-		}
-
-		if err != nil {
+		if err := database.signInsOf(batch, userID, by); err != nil {
 			return err
 		}
 

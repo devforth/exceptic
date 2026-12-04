@@ -543,6 +543,41 @@ func TestSucceededKeepsOthersGuesses(t *testing.T) {
 	}
 }
 
+// A flood of made-up emails gives no more guesses at a real one: past
+// maxLimiterKeys it is counted in its bucket, up to MaxLoginFailures.
+func TestFullEmailCounterKeepsEachEmailsLimit(t *testing.T) {
+	limiter := newLoginLimiter(slog.New(slog.DiscardHandler))
+	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+	limiter.swept = now
+
+	for index := range maxLimiterKeys {
+		limiter.byEmail[fmt.Sprintf("made-up-%d", index)] = &loginWindowState{start: now, count: 1}
+	}
+
+	attempt, _ := limiter.begin(network(0), "admin", false, now)
+	limiter.succeeded(attempt)
+
+	if attempt.emailShare == "" || limiter.byEmailShare.count(attempt.emailShare, now) != 0 {
+		t.Fatal("the right password is not taken off the email's bucket")
+	}
+
+	for index := range MaxLoginFailures {
+		if _, allowed := limiter.begin(network(index), "admin", false, now); !allowed {
+			t.Fatalf("attempt %d at a new email refused within its limit", index)
+		}
+	}
+
+	if _, allowed := limiter.begin(network(100), "admin", false, now); allowed {
+		t.Fatal("a new email gets more than MaxLoginFailures attempts while the counter is full")
+	}
+
+	delete(limiter.byEmail, "made-up-0")
+
+	if _, allowed := limiter.begin(network(101), "admin", false, now.Add(time.Minute)); allowed {
+		t.Fatal("a freed key gives the email a fresh count within its bucket's window")
+	}
+}
+
 // A full address counter lets a new network into the shared count, its
 // email still counted, and still counts known ones.
 func TestFullAddressCounter(t *testing.T) {

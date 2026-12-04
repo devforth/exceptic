@@ -13,7 +13,6 @@ import (
 // handlers holds what the handlers read; one per server. Data is reached
 // only through the services.
 type handlers struct {
-	projects config.ProjectList
 	services *services.All
 }
 
@@ -35,10 +34,10 @@ var logSearchTime = config.LogSearchTime.String()
 
 // Endpoints is the catalog. To add an endpoint, add it here with its handler
 // and its transports: REST, MCP and the web app pick it up. Descriptions say when to use an endpoint; the MCP
-// instructions and skills hold the workflow. Called with nil arguments it
+// instructions and skills hold the workflow. Called with nil it
 // serves only to read the definitions.
-func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
-	handler := &handlers{projects: projects, services: all}
+func Endpoints(all *services.All) []Endpoint {
+	handler := &handlers{services: all}
 
 	return append([]Endpoint{
 		Define(Endpoint{

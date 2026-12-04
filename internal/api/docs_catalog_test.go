@@ -17,7 +17,7 @@ import (
 // skills' front matter, the one source of what agents and readers are told:
 // a stale document fails, UPDATE_API_TYPES=1 (make api-types) rewrites it.
 func TestDocsCatalog(t *testing.T) {
-	endpoints := append(Endpoints(nil, nil), fetchSkill)
+	endpoints := append(Endpoints(nil), fetchSkill)
 
 	fixtures.DocBlock(t, "docs/mcp.md", "skills", skillList())
 	fixtures.DocBlock(t, "docs/api.md", "endpoints", endpointTable(endpoints))
