@@ -16,7 +16,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  # The database package alone takes about as long under -race as all the others together.
+  test-database:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make test TEST_PACKAGES=./internal/storage/database
+
+  test-others:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,9 +37,17 @@ jobs:
         with:
           # Pinned: a new release can add checks and break CI on unchanged code.
           version: v2.15.0
-      - run: make test
+      - run: make test TEST_PACKAGES="$(go list ./... | grep -v '/internal/storage/database$' | tr '\n' ' ')"
       # Fails while the code calls a function with a known vulnerability; the fix is a newer Go or module.
       - run: make vulncheck
+
+  # The check main requires: fails unless both parts passed (a skipped part fails it too).
+  test:
+    runs-on: ubuntu-latest
+    needs: [test-database, test-others]
+    if: always()
+    steps:
+      - run: test "${{ needs.test-database.result }}" = success && test "${{ needs.test-others.result }}" = success
 
   web:
     runs-on: ubuntu-latest
@@ -53,7 +71,6 @@ jobs:
 
   docker:
     runs-on: ubuntu-latest
-    needs: [test, web]
     steps:
       - uses: actions/checkout@v4
       # No QEMU needed: Go cross-compiles on the build platform and the final stage has no RUN steps.

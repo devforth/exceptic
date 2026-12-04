@@ -4,8 +4,11 @@ MAX_IMAGE_MB ?= 50
 
 .PHONY: test lint vulncheck fix build api-types web web-deps web-check dev run backup docker image-size release
 
+# TEST_PACKAGES: what to test, every package by default (CI splits them in two).
+TEST_PACKAGES ?= ./...
+
 test:
-	go test -race ./...
+	go test -race $(TEST_PACKAGES)
 
 # Needs golangci-lint v2 (config: .golangci.yml): https://golangci-lint.run/docs/welcome/install/
 lint:
