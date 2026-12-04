@@ -479,6 +479,32 @@ func TestRequiresToken(t *testing.T) {
 	}
 }
 
+func TestLargeBodyRefused(t *testing.T) {
+	server := newTestServer(t)
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_issues","arguments":{"query":"` + strings.Repeat("x", 80<<10) + `"}}}`
+	request, err := http.NewRequest(http.MethodPost, server.url, strings.NewReader(body))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	request.Header.Set("Authorization", "Bearer "+server.token)
+
+	response, err := http.DefaultClient.Do(request)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = response.Body.Close()
+
+	if response.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("%d, want 413", response.StatusCode)
+	}
+}
+
 func TestSkillsDiscoveryAndLoading(t *testing.T) {
 	server := newTestServer(t)
 	session := server.connect()

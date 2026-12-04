@@ -20,6 +20,8 @@ import (
 
 	"github.com/devforth/exceptic/internal/server"
 	"github.com/devforth/exceptic/internal/storage/store"
+
+	"golang.org/x/oauth2"
 )
 
 // testUserID(t, server) is the user testAuthorization creates.
@@ -84,7 +86,7 @@ func testCode(t *testing.T, authorization *Server, client store.OAuthClient) url
 	t.Helper()
 
 	request := httptest.NewRequest(http.MethodGet, "https://errors.example.com/oauth/authorize", nil)
-	params := url.Values{"client_id": {client.ID}, "redirect_uri": {client.RedirectURIs[0]}, "response_type": {"code"}, "code_challenge_method": {"S256"}, "code_challenge": {pkceChallenge(testVerifier)}, "resource": {"https://errors.example.com/mcp"}}
+	params := url.Values{"client_id": {client.ID}, "redirect_uri": {client.RedirectURIs[0]}, "response_type": {"code"}, "code_challenge_method": {"S256"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(testVerifier)}, "resource": {"https://errors.example.com/mcp"}}
 	checked, err := authorization.CheckRequest(context.Background(), request, params)
 
 	if err != nil {

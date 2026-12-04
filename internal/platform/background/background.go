@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -297,22 +298,16 @@ func (lane Lane) Run(ctx context.Context, logger *slog.Logger) {
 // stops them and waits, at most timeoutGrace for a pass that does not stop.
 func Start(ctx context.Context, logger *slog.Logger, lanes ...Lane) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{}, len(lanes))
+
+	var running sync.WaitGroup
 
 	for _, lane := range lanes {
-		go func() {
-			defer func() { done <- struct{}{} }()
-
-			lane.Run(ctx, logger)
-		}()
+		running.Go(func() { lane.Run(ctx, logger) })
 	}
 
 	return func() {
 		cancel()
-
-		for range lanes {
-			<-done
-		}
+		running.Wait()
 	}
 }
 

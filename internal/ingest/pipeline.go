@@ -176,13 +176,7 @@ func (pipeline *Pipeline) Run(ctx context.Context) {
 	var processors sync.WaitGroup
 
 	for range workers {
-		processors.Add(1)
-
-		go func() {
-			defer processors.Done()
-
-			pipeline.processEntries(entries, results, budget)
-		}()
+		processors.Go(func() { pipeline.processEntries(entries, results, budget) })
 	}
 
 	writerDone, sharesDone := make(chan struct{}), make(chan struct{})

@@ -2,41 +2,16 @@ package oauth
 
 import (
 	"context"
-	"net/http"
-
-	"github.com/modelcontextprotocol/go-sdk/auth"
 
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
-// The grant of a request reaches the MCP tools as the SDK's TokenInfo (the
-// SDK copies it from the request into every tool call), so a tool knows for
-// which user it acts. Protect checks the token and puts the grant into the
-// request; the SDK's middleware, built once, only hands it on.
-
+// grantKey holds the grant Protect checked, for the handlers behind it.
 type grantKey struct{}
 
-const tokenInfoGrant = "grant"
-
-func withGrant(next http.Handler) http.Handler {
-	return auth.RequireBearerToken(func(ctx context.Context, _ string, _ *http.Request) (*auth.TokenInfo, error) {
-		grant, ok := ctx.Value(grantKey{}).(store.Grant)
-
-		if !ok {
-			return nil, auth.ErrInvalidToken
-		}
-
-		return &auth.TokenInfo{UserID: grant.UserID, Extra: map[string]any{tokenInfoGrant: grant}}, nil
-	}, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(next)
-}
-
-// GrantOf returns the grant a tool call was authenticated with.
-func GrantOf(info *auth.TokenInfo) (store.Grant, bool) {
-	if info == nil {
-		return store.Grant{}, false
-	}
-
-	grant, ok := info.Extra[tokenInfoGrant].(store.Grant)
+// GrantOf returns the grant a request behind Protect was authenticated with.
+func GrantOf(ctx context.Context) (store.Grant, bool) {
+	grant, ok := ctx.Value(grantKey{}).(store.Grant)
 
 	return grant, ok
 }
