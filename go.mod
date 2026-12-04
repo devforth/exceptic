@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/andybalholm/brotli v1.3.0
 	github.com/google/jsonschema-go v0.4.3
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/syndtr/goleveldb v1.0.1-0.20220721030215-126854af5e6d
 	golang.org/x/oauth2 v0.35.0
 	golang.org/x/sync v0.24.0
