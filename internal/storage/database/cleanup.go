@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/devforth/exceptic/internal/platform/background"
@@ -53,15 +54,67 @@ const (
 	cleanupFailed  = store.CleanupFailed
 )
 
-// quietFor is how long ingest must be quiet before a forced compaction:
-// under writes goleveldb repeats a range compaction as long as new files come.
-// Tests change it; defaultQuietFor is the server's.
-const defaultQuietFor = 2 * time.Second
+// Ingest is quiet when nothing came for quietFor or under quietBytes over quietSeconds: under writes goleveldb
+// repeats a range compaction as long as new files come. Tests change both (quietBytes 0: any envelope counts).
+const (
+	defaultQuietFor = 2 * time.Second
+	quietSeconds    = 10
+	// 256 KiB/s offered or stored: a 30 s hold keeps 7.5 MB of the 20 MB least memory inbox,
+	// and a 16 MiB write buffer takes a minute to fill, never within a part.
+	defaultQuietBytes = quietSeconds * 256 << 10
+	rateSlots         = 16
+)
 
-var quietFor = defaultQuietFor
+var (
+	quietFor   = defaultQuietFor
+	quietBytes = int64(defaultQuietBytes)
+)
 
 func (database *Store) quiet() bool {
-	return time.Since(time.Unix(0, database.lastAppend.Load())) >= quietFor
+	return time.Since(time.Unix(0, database.lastAppend.Load())) >= quietFor || database.ingested.recent(database.now()) < quietBytes
+}
+
+// ingestRate counts per second the bytes of envelopes offered (InboxSize, refused ones too: a hold refuses
+// them) and stored (their reserved inbox size, a memory entry's overhead included), over rateSlots seconds.
+type ingestRate struct {
+	mutex sync.Mutex
+	slots [rateSlots]struct{ second, offered, stored int64 }
+}
+
+func (rate *ingestRate) add(now time.Time, offered, stored int64) {
+	second := now.Unix()
+
+	rate.mutex.Lock()
+
+	defer rate.mutex.Unlock()
+
+	slot := &rate.slots[second%rateSlots]
+
+	if slot.second != second {
+		slot.second, slot.offered, slot.stored = second, 0, 0
+	}
+
+	slot.offered += offered
+	slot.stored += stored
+}
+
+// recent is the larger of the bytes offered and stored over the last quietSeconds, the current one included.
+func (rate *ingestRate) recent(now time.Time) int64 {
+	second := now.Unix()
+	offered, stored := int64(0), int64(0)
+
+	rate.mutex.Lock()
+
+	defer rate.mutex.Unlock()
+
+	for _, slot := range rate.slots {
+		if age := second - slot.second; age >= 0 && age < quietSeconds {
+			offered += slot.offered
+			stored += slot.stored
+		}
+	}
+
+	return max(offered, stored)
 }
 
 // CompactInbox takes processed envelopes, credentials included, out of the

@@ -59,6 +59,9 @@ func (database *Store) AppendWithin(projectID int, received time.Time, body []by
 		return InboxEntry{}, ErrInboxClosed
 	}
 
+	// Refused ones count too: a hold refuses a flood, which must still end it.
+	database.ingested.add(database.now(), InboxSize(body), 0)
+
 	size, disk, err := database.reserveInbox(projectID, MemorySize(body), InboxSize(body), limit)
 
 	if err != nil {

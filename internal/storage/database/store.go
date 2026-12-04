@@ -68,6 +68,8 @@ type Store struct {
 	// lastAppend is when the newest envelope came or a batch was stored, in
 	// Unix nanoseconds; zero before the first.
 	lastAppend atomic.Int64
+	// ingested is the bytes of envelopes offered and stored per recent second (quiet).
+	ingested ingestRate
 	// orphansSweptAt is when the last orphan sweep finished, or the store
 	// opened, in Unix nanoseconds of its clock (SweepOrphans).
 	orphansSweptAt atomic.Int64

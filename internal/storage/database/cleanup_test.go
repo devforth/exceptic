@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -481,8 +482,9 @@ func TestCleanupDoesNotRepeat(t *testing.T) {
 	checkCollections(t, database)
 }
 
-// The package's tests compact at once; TestCompactInboxWhenQuiet sets its own wait.
-func init() { quietFor = 0 }
+// The package's tests compact at once, and any envelope within quietFor is ingest;
+// TestCompactInboxWhenQuiet sets its own wait, TestQuietUnderATrickle the server's rate.
+func init() { quietFor, quietBytes = 0, 0 }
 
 // The inbox holds envelopes as the SDKs sent them, credentials included; once
 // processed, their bytes leave the files at a compaction, which waits until
@@ -548,6 +550,77 @@ func TestQuietAtStart(t *testing.T) {
 
 	if database.quiet() {
 		t.Error("quiet right after an envelope came")
+	}
+}
+
+// A trickle under defaultQuietBytes is quiet, so the compactions that wait for
+// quiet ingest still run; a faster stream is not, and is quiet again once it stops.
+func TestQuietUnderATrickle(t *testing.T) {
+	quietFor, quietBytes = time.Hour, defaultQuietBytes
+
+	t.Cleanup(func() { quietFor, quietBytes = 0, 0 })
+
+	database := openTest(t)
+	at := time.Unix(1_800_000_000, 0)
+
+	database.SetClock(func() time.Time { return at })
+
+	// An event with its logs, as an application sends them.
+	body := make([]byte, 20<<10)
+	stream := func(perSecond, seconds int) {
+		for range seconds {
+			at = at.Add(time.Second)
+
+			for range perSecond {
+				entry, err := database.Append(1, at, body)
+
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if _, err := database.Write([]Envelope{{Sequence: entry.Sequence, InboxSize: entry.Size, InboxProject: 1}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+
+	stream(1, 2*quietSeconds)
+
+	if !database.quiet() {
+		t.Errorf("an envelope of %d KB a second is not quiet", len(body)>>10)
+	}
+
+	stream(int(defaultQuietBytes/quietSeconds/int64(len(body)))+2, 2*quietSeconds)
+
+	if database.quiet() {
+		t.Error("a stream over the quiet rate is quiet")
+	}
+
+	// Held, the writer stores nothing: what comes counts alone, refused or not.
+	at = at.Add(quietSeconds * time.Second)
+	held := database.HoldIngest()
+
+	t.Cleanup(held)
+
+	for range 2 * quietSeconds {
+		at = at.Add(time.Second)
+
+		for range int(defaultQuietBytes*3/2/quietSeconds/int64(len(body))) + 1 {
+			if _, err := database.AppendWithin(1, at, body, InboxLimit{Total: int64(len(body)), Own: math.MaxInt64}); err != nil && !errors.Is(err, ErrInboxHeld) {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	if database.quiet() {
+		t.Error("a stream over the quiet rate, held, is quiet")
+	}
+
+	at = at.Add(quietSeconds * time.Second)
+
+	if !database.quiet() {
+		t.Error("not quiet once the stream stopped")
 	}
 }
 

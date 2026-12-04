@@ -515,31 +515,15 @@ func TestCompactionsTakeStaleOffOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := database.compact(true, database.staleData()...); err != nil || database.staleBytes() != 0 {
+	if _, err := database.compact(true, database.logs, database.events); err != nil || database.staleBytes() != 0 {
 		t.Fatalf("stale %d after compacting, %v", database.staleBytes(), err)
 	}
 
-	var ids []int64
-
-	err := database.logs.Primary().Keys(database.db, func(key kv.Key) (bool, error) {
-		ids = append(ids, int64(sequenceOf(key)))
-
-		return len(ids) < 50, nil
-	})
-
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if deleted, err := database.DeleteLogs(context.Background(), store.Access{}, ids); err != nil || len(deleted) != len(ids) {
-		t.Fatalf("deleted %d of %d, %v", len(deleted), len(ids), err)
-	}
-
-	deleted := database.staleBytes()
+	deleted := deleteSomeLogs(t, database)
 
 	compactCleanups(t, database)
 
-	if done := storedRun(t, database, run.Sequence).Compaction; done.Status != store.CompactionDone || database.staleBytes() != deleted || deleted == 0 {
+	if done := storedRun(t, database, run.Sequence).Compaction; done.Status != store.CompactionDone || database.staleBytes() != deleted {
 		t.Errorf("stale %d after the compaction %+v, %d deleted after the other", database.staleBytes(), done, deleted)
 	}
 }
@@ -691,6 +675,81 @@ func TestCompactionAfterARunStopsWhenAFloodStarts(t *testing.T) {
 	}
 }
 
+// An unforced compaction (a purge's, compactStale, the inbox's) ends its hold
+// too once a stream starts during it, taking nothing off the stale counts.
+func TestUnforcedCompactionStopsWhenAFloodStarts(t *testing.T) {
+	database, _ := openRecording(t, t.TempDir())
+	liveData(t, database)
+	database.CompactionHoldsIngest = true
+	stale := deleteSomeLogs(t, database)
+
+	defer func(was time.Duration) { quietFor = was }(quietFor)
+
+	quietFor = time.Hour
+
+	database.lastAppend.Store(0)
+
+	var parts atomic.Int32
+
+	database.whileCompacting = func() {
+		if parts.Add(1) == 1 {
+			if _, err := database.Append(1, scenarioNow, []byte(`{}`)); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+
+	finished, err := database.compact(false, database.logs, database.events)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if finished || parts.Load() != 1 {
+		t.Errorf("the flood started in part 1, yet the compaction ran %d parts (finished %v)", parts.Load(), finished)
+	}
+
+	if database.staleBytes() != stale {
+		t.Errorf("the stopped compaction left stale %d of %d", database.staleBytes(), stale)
+	}
+
+	database.lastAppend.Store(0)
+	parts.Store(-1 << 20)
+
+	if finished, err = database.compact(true, database.logs, database.events); err != nil || !finished {
+		t.Errorf("a forced compaction did not finish: %v", err)
+	}
+}
+
+// deleteSomeLogs deletes the oldest 50 logs and returns the stale bytes they left.
+func deleteSomeLogs(t *testing.T, database *Store) int64 {
+	t.Helper()
+
+	var ids []int64
+
+	err := database.logs.Primary().Keys(database.db, func(key kv.Key) (bool, error) {
+		ids = append(ids, int64(sequenceOf(key)))
+
+		return len(ids) < 50, nil
+	})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if deleted, err := database.DeleteLogs(context.Background(), store.Access{}, ids); err != nil || len(deleted) != len(ids) {
+		t.Fatalf("deleted %d of %d, %v", len(deleted), len(ids), err)
+	}
+
+	stale := database.staleBytes()
+
+	if stale == 0 {
+		t.Fatal("deleting logs left nothing stale")
+	}
+
+	return stale
+}
+
 // At shutdown EndHolds lets the writer past a compaction, so the queue in
 // memory is stored instead of waiting for a compaction that cannot be cut short.
 func TestEndHoldsLetsTheWriterPast(t *testing.T) {
@@ -763,7 +822,7 @@ func TestCompactionWaitsForQuietIngest(t *testing.T) {
 	engine.taken()
 	compactCleanups(t, database)
 
-	if compacted, err := database.compact(false, database.staleData()...); err != nil || compacted {
+	if compacted, err := database.compact(false, database.logs, database.events); err != nil || compacted {
 		t.Errorf("the stale compaction under ingest: compacted %v, %v", compacted, err)
 	}
 
