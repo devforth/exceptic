@@ -21,7 +21,7 @@ Image tags: `latest` (newest release), `X.Y` (newest patch of a minor version), 
 
    With an `https://` `PUBLIC_URL` the login works only over HTTPS: set up the proxy first ([HTTPS and a reverse proxy](#https-and-a-reverse-proxy)). To try it on plain http, use `PUBLIC_URL=http://<server>:8000` and publish `"8000:8000"`.
 
-3. Run `docker compose up -d`, open `https://errors.example.com` and log in as `exceptic`. The password is `ADMIN_PASSWORD`. A form opens where you create the first admin with your email and your own password.
+3. On a machine without a proxy, with an `https://` `PUBLIC_URL` (not for the try over plain http), add `COMPOSE_PROFILES=caddy` to `.env` ([Caddy from compose.yml](#caddy-from-composeyml)). Run `docker compose up -d`, open `https://errors.example.com` and log in as `exceptic`. The password is `ADMIN_PASSWORD`. A form opens where you create the first admin with your email and your own password.
 4. On the **Projects** page add a project and give its DSN to your app: [Connecting apps](sdk.md).
 
 The container runs as an unprivileged user (uid 65534). A bind-mounted data folder must be writable by it: `sudo chown 65534:65534 ./data`. A named volume, as in the example, needs nothing.
@@ -33,16 +33,22 @@ The container runs as an unprivileged user (uid 65534). A bind-mounted data fold
 Use HTTPS whenever the server is reachable from other machines. HTTPS is set up in a reverse proxy on the same machine (Caddy, nginx), not in Exceptic, and its certificate needs a domain.
 
 - `compose.yml` publishes the port only on `127.0.0.1`, so only the proxy reaches it. Keep it so: never publish `"8000:8000"` behind a proxy.
-- Set `PUBLIC_URL=https://errors.example.com`. Nothing else is needed: the server then takes each person's address from the last `X-Forwarded-For` entry, the one the proxy added, and only from the proxy on this machine (in Docker: the address the published port comes from), so the login limit counts everyone apart and nobody can write an address of their own. If something reaches the server past the proxy, or another address sends the header, it says so in its log.
+- Set `PUBLIC_URL=https://errors.example.com`. Nothing else is needed: the server then takes each person's address from the last `X-Forwarded-For` entry, the one the proxy added, and only from the proxy on this machine (in Docker: the address the published port comes from), so the login limit counts everyone apart and nobody can write an address of their own (programs on this machine reach the port as the proxy does). If something reaches the server past the proxy, or another address sends the header, it says so in its log.
 - The proxy passes the domain (`Host`), appends the address to `X-Forwarded-For` and sets `X-Forwarded-Proto`, and allows request bodies up to 20 MB. Caddy does all of it by itself.
 
-Caddy (gets the certificate itself):
+### Caddy from compose.yml
+
+When the machine has no proxy yet, add `COMPOSE_PROFILES=caddy` to `.env`: every `docker compose` command (`up`, `pull`, `down`) then includes Caddy beside Exceptic, run as `caddy reverse-proxy` (Caddy's own reverse proxy, without a Caddyfile). It gets the certificate for `PUBLIC_URL`'s domain itself, renews it and keeps it in the `caddy-data` volume. Without the profile it never starts, so a machine with nginx keeps using its own.
+
+- `PUBLIC_URL` is `https://` and the domain only, as in the example: no `/` or path at the end, or Caddy does not start (`paths are not allowed` in `docker compose logs caddy`).
+- The domain points to this server, and ports 80 and 443 are free and open: Caddy uses the host's network (`network_mode: host`, Linux), so it reaches Exceptic as a proxy installed on the machine would, and nothing else is needed.
+
+### A proxy on the machine
+
+Caddy:
 
 ```
 errors.example.com {
-	request_body {
-		max_size 20MB
-	}
 	reverse_proxy 127.0.0.1:8000
 }
 ```
@@ -68,8 +74,8 @@ server {
 
 ### Other setups
 
-- **The proxy is on another machine, in a container of its own, or Exceptic runs with `network_mode: host` or in Kubernetes:** set `TRUSTED_PROXIES` to the proxy's address, e.g. `TRUSTED_PROXIES=10.0.0.5`. It replaces the default. List only proxies, never a whole range such as `172.16.0.0/12`. A proxy in a container needs a fixed address (`ipv4_address` in Compose).
-- **Cloudflare in front:** keep the default and have your proxy send the visitor's address. In Caddy, put Cloudflare's ranges in `trusted_proxies` and add `header_up X-Forwarded-For {client_ip}`. In nginx, use `set_real_ip_from` with Cloudflare's ranges and `real_ip_header CF-Connecting-IP`.
+- **The proxy is on another machine, in a container of its own on a Docker network (not compose.yml's Caddy, on the host's), or Exceptic runs with `network_mode: host` or in Kubernetes:** set `TRUSTED_PROXIES` to the proxy's address, e.g. `TRUSTED_PROXIES=10.0.0.5`. It replaces the default. List only proxies, never a whole range such as `172.16.0.0/12`. A proxy in a container needs a fixed address (`ipv4_address` in Compose).
+- **Cloudflare in front:** keep the default and have your proxy send the visitor's address. compose.yml's Caddy cannot (it takes no settings), so run your own Caddy or nginx. In Caddy, put Cloudflare's ranges in `trusted_proxies` and add `header_up X-Forwarded-For {client_ip}`. In nginx, use `set_real_ip_from` with Cloudflare's ranges and `real_ip_header CF-Connecting-IP`.
 - **The proxy does not set `X-Forwarded-For`** (a plain TLS tunnel): set `TRUSTED_PROXIES=none`.
 
 ## Securing it
