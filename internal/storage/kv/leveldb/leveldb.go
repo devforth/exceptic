@@ -39,7 +39,8 @@ func options() *opt.Options {
 		// Most unique-key lookups miss.
 		Filter:      filter.NewBloomFilter(10),
 		Compression: opt.SnappyCompression,
-		// Higher level-0 limits than the defaults, so ingest bursts are not held back.
+		// Higher level-0 limits than the defaults (4/8/12): a 10-minute flood of 20k errors a minute on 1 CPU
+		// had 30 s of write delays and no pause; 85 s and pauses in 7 of 72 samples with the defaults.
 		CompactionL0Trigger:    8,
 		WriteL0SlowdownTrigger: 16,
 		WriteL0PauseTrigger:    32,

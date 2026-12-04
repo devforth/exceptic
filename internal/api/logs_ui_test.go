@@ -15,8 +15,7 @@ import (
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
-// The logs list deletes chosen lines, or every log like one (its project's
-// copies of the same message), for admins only.
+// The logs list deletes chosen lines, for admins only.
 func TestUIDeleteLogs(t *testing.T) {
 	server := newRESTServer(t)
 	admin := server.webUser(store.RoleAdmin, false)
