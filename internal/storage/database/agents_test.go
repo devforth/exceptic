@@ -116,15 +116,14 @@ func TestUserRules(t *testing.T) {
 		t.Fatalf("same email in another case: %v", err)
 	}
 
-	// No stored user (the batch takes it as given): a stored admin would be another admin.
-	unstored := store.User{Role: store.RoleAdmin}
-
-	if err := database.DeleteUser(ctx, root, unstored); !errors.Is(err, store.ErrLastAdmin) {
-		t.Fatalf("deleting the last admin: %v", err)
+	// An actor not stored is refused, whatever role it claims.
+	if err := database.DeleteUser(ctx, root, store.User{Role: store.RoleAdmin}); !errors.Is(err, store.ErrTakeOverLocked) {
+		t.Fatalf("deleting as an actor not stored: %v", err)
 	}
 
-	if err := database.UpdateUser(ctx, root, store.UserChange{Name: "Root", Role: store.RoleUser, By: unstored}); !errors.Is(err, store.ErrLastAdmin) {
-		t.Fatalf("demoting the last admin: %v", err)
+	// Only a stored admin acts, so the guard against no admin is checked directly.
+	if err := database.db.Update(false, func(batch *kv.Batch) error { return database.keepsAnAdmin(batch, root) }); !errors.Is(err, store.ErrLastAdmin) {
+		t.Fatalf("leaving no admin: %v", err)
 	}
 
 	second, err := database.CreateUser(ctx, store.User{Email: "second", Role: store.RoleAdmin, CreatedAt: now}, "hash")

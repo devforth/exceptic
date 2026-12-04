@@ -101,7 +101,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 	app := &App{Registry: registry, OAuth: authorization, Services: all, options: options, notifier: notifier, pipeline: pipeline}
 
 	// One catalog of requests, served as the REST API, as MCP tools and to the web app.
-	endpoints := api.Endpoints(registry, all)
+	endpoints := api.Endpoints(all)
 	plainRequests := api.LoginRequests(logger, auth, settings.AppName)
 	maps.Copy(plainRequests, api.AgentRequests(logger, auth, all.Agents))
 	app.Handler = server.New(server.Options{

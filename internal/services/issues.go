@@ -451,12 +451,12 @@ const relatedLogsSpread = 10
 // AgentPrompt is the text of the "Prompt" button: what a coding agent needs
 // to explain the error, without what identifies servers or people.
 func AgentPrompt(project string, issue store.Issue, event *sentry.Event, relatedLogs []store.LogRecord, fromRequest bool) string {
-	return agentprompt.Build(AgentInput(project, issue, event, relatedLogs, fromRequest))
+	return agentprompt.Build(agentInput(project, issue, event, relatedLogs, fromRequest))
 }
 
-// AgentInput is what an agent may learn about an issue: the prompt and the
+// agentInput is what an agent may learn about an issue: the prompt and the
 // MCP server describe the same allowlisted fields.
-func AgentInput(project string, issue store.Issue, event *sentry.Event, relatedLogs []store.LogRecord, fromRequest bool) agentprompt.Input {
+func agentInput(project string, issue store.Issue, event *sentry.Event, relatedLogs []store.LogRecord, fromRequest bool) agentprompt.Input {
 	logs := make([]agentprompt.Log, 0, len(relatedLogs))
 
 	for _, record := range relatedLogs {

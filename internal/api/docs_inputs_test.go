@@ -13,8 +13,8 @@ import (
 // schema (the descriptions agents get too); UPDATE_API_TYPES=1 (make
 // api-types) rewrites a stale one.
 func TestDocsInputs(t *testing.T) {
-	index := slices.IndexFunc(Endpoints(nil, nil), func(endpoint Endpoint) bool { return endpoint.Name == "list_issues" })
-	fixtures.DocBlock(t, "docs/api.md", "list-issues-input", inputTable(Endpoints(nil, nil)[index]))
+	index := slices.IndexFunc(Endpoints(nil), func(endpoint Endpoint) bool { return endpoint.Name == "list_issues" })
+	fixtures.DocBlock(t, "docs/api.md", "list-issues-input", inputTable(Endpoints(nil)[index]))
 
 	fixtures.DocValues(t, "docs/api.md",
 		fixtures.DocValue{Phrase: "`limit` is 1–{}, ", Value: MaxLimit},

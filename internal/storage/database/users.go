@@ -196,12 +196,8 @@ func (database *Store) changeUser(id string, change func(batch *kv.Batch, user *
 }
 
 // actorAsStored is by as the batch reads it, so a role or access changed meanwhile
-// decides; no ID is taken as given, a deleted user is ErrTakeOverLocked.
+// decides; one not stored (deleted, or no ID) is ErrTakeOverLocked.
 func (database *Store) actorAsStored(batch *kv.Batch, by store.User) (store.User, error) {
-	if by.ID == "" {
-		return by, nil
-	}
-
 	stored, err := database.user(batch, by.ID)
 
 	if errors.Is(err, store.ErrNotFound) {
@@ -239,7 +235,7 @@ func emailTaken(err error) error {
 // UpdateUser changes a user's name and role, and their access when given,
 // merged with the stored one (store.Access.Replace).
 func (database *Store) UpdateUser(_ context.Context, id string, change store.UserChange) error {
-	return emailTaken(database.changeUser(id, func(batch *kv.Batch, user *userRecord) error {
+	return database.changeUser(id, func(batch *kv.Batch, user *userRecord) error {
 		by, err := database.actorAsStored(batch, change.By)
 
 		if err != nil {
@@ -273,7 +269,7 @@ func (database *Store) UpdateUser(_ context.Context, id string, change store.Use
 		}
 
 		return err
-	}))
+	})
 }
 
 // dropProjectFromUsers removes a deleted project from the users who have

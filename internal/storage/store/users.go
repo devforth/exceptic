@@ -199,17 +199,6 @@ type PasswordChange struct {
 	By *User
 }
 
-// NameAfterEmail is the name to save when a user's email changes from
-// previous to email: a name that was the email (saved when none was given)
-// or none follows it.
-func NameAfterEmail(name, previous, email string) string {
-	if name == "" || name == previous || name == DefaultName(previous) {
-		return DefaultName(email)
-	}
-
-	return name
-}
-
 // DefaultName is a user's name when none is given: the email before the @
 // (the whole login when it is no email), so other users never see the address.
 func DefaultName(email string) string {

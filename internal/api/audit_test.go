@@ -751,7 +751,7 @@ func TestAuditTransports(t *testing.T) {
 	}
 
 	// No endpoint deletes an entry, in any transport.
-	for _, endpoint := range api.Endpoints(nil, nil) {
+	for _, endpoint := range api.Endpoints(nil) {
 		if strings.Contains(endpoint.Name, "audit") && !endpoint.ReadOnly {
 			t.Errorf("endpoint %s changes the audit log", endpoint.Name)
 		}

@@ -189,7 +189,7 @@ func TestUIRoutesFollowTheCatalog(t *testing.T) {
 	server := newRESTServer(t)
 	user := server.webUser(store.RoleAdmin, false)
 
-	for _, endpoint := range api.Endpoints(nil, nil) {
+	for _, endpoint := range api.Endpoints(nil) {
 		method, _, _ := strings.Cut(api.Route(api.TransportUI, endpoint), " ")
 		other := map[string]string{http.MethodGet: http.MethodPost, http.MethodPost: http.MethodGet}[method]
 
@@ -234,7 +234,7 @@ func TestUIRefusals(t *testing.T) {
 		}
 	}
 
-	for _, endpoint := range api.Endpoints(nil, nil) {
+	for _, endpoint := range api.Endpoints(nil) {
 		if !endpoint.Serves(api.TransportUI) {
 			continue
 		}

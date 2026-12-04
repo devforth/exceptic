@@ -193,7 +193,7 @@ func (users *Users) Update(ctx context.Context, viewer store.User, id string, in
 
 	// The email is set once, when the user is added.
 	problems := checkUserInput(input)
-	change := store.UserChange{Name: store.NameAfterEmail(strings.TrimSpace(input.Name), target.Email, target.Email), Role: input.Role, By: viewer, Access: input.Access}
+	change := store.UserChange{Name: store.NameOr(input.Name, target.Email), Role: input.Role, By: viewer, Access: input.Access}
 
 	if input.Access != nil {
 		users.checkAccess(problems, "", *input.Access) // empty is checked merged, in the batch
@@ -215,8 +215,6 @@ func (users *Users) Update(ctx context.Context, viewer store.User, id string, in
 
 	// What the viewer may not give, decided again against the stored user.
 	switch {
-	case errors.Is(err, store.ErrEmailTaken):
-		return nil, emailTaken()
 	case errors.Is(err, store.ErrAccessLocked):
 		return nil, Refusal{Kind: ErrForbidden, Problems: Problems{"projects": accessLockedProblem}}
 	case errors.Is(err, store.ErrNoProjects):

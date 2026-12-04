@@ -166,7 +166,7 @@ func (server *notificationsServer) refusedWith(status int, name string, input ma
 func endpointNamed(t *testing.T, name string) api.Endpoint {
 	t.Helper()
 
-	for _, endpoint := range api.Endpoints(nil, nil) {
+	for _, endpoint := range api.Endpoints(nil) {
 		if endpoint.Name == name {
 			return endpoint
 		}
