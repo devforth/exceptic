@@ -53,7 +53,7 @@ func TestAuditIsNeverDeleted(t *testing.T) {
 	writeLogs(t, database, "error", 10, "log")
 	writeEvents(t, database, "busy", "error", 5)
 
-	if err := database.DeleteUser(ctx, userID, operator); err != nil {
+	if err := database.DeleteUser(ctx, userID, database.operator(t)); err != nil {
 		t.Fatal(err)
 	}
 

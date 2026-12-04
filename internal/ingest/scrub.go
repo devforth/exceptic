@@ -45,7 +45,7 @@ func isToken(scheme, word string) bool {
 }
 
 // knownKeys remembers keys already checked: payloads repeat the same few
-// hundred. Bounded, so random keys cannot grow it without end.
+// hundred. Cleared when full, so random keys cannot grow it without end.
 var (
 	knownKeys     sync.Map
 	knownKeyCount atomic.Int64
@@ -67,7 +67,12 @@ func isSensitiveKey(key string) bool {
 
 	sensitive := namesSecret(key)
 
-	if len(key) <= maxKnownKeyLength && knownKeyCount.Load() < maxKnownKeys {
+	if len(key) <= maxKnownKeyLength {
+		if knownKeyCount.Load() >= maxKnownKeys {
+			knownKeys.Clear() // starts again, so later keys are remembered too
+			knownKeyCount.Store(0)
+		}
+
 		// A copy: the key may be a slice of a large text.
 		if _, loaded := knownKeys.LoadOrStore(strings.Clone(key), sensitive); !loaded {
 			knownKeyCount.Add(1)
@@ -173,6 +178,10 @@ func wordNamesSecret(word, previous string) bool {
 		return true
 	}
 
+	if word == "oldpwd" { // the shell's previous directory
+		return false
+	}
+
 	for _, suffix := range secretSuffixes {
 		if len(word) > len(suffix) && strings.HasSuffix(word, suffix) {
 			return true
@@ -208,7 +217,7 @@ var (
 		"lösenord", "losenord", "passord", "adgangskode", "salasana", "jelszó", "jelszo", "пароль", "密码", "密碼", "パスワード", "비밀번호",
 	)
 	// secretSuffixes end words that join a secret to the word before it.
-	secretSuffixes = []string{"token", "secret", "password", "passwd", "apikey", "privatekey", "secretkey", "accesskey", "sessid", "sessionid"}
+	secretSuffixes = []string{"token", "secret", "password", "passwd", "apikey", "privatekey", "secretkey", "accesskey", "sessid", "sessionid", "pwd"}
 	// qualifiedSecrets name a secret only after one of their words.
 	qualifiedSecrets = map[string]map[string]bool{
 		"tokens": wordSet("access", "refresh", "api", "auth", "id", "bearer", "session", "csrf", "xsrf", "oauth", "personal", "device"),

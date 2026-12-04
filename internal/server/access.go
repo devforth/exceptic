@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -169,17 +170,7 @@ func warnBypassedProxy(logger *slog.Logger, r *http.Request, trustedProxies conf
 }
 
 func contains(networks []netip.Prefix, address netip.Addr) bool {
-	if !address.IsValid() {
-		return false
-	}
-
-	for _, network := range networks {
-		if network.Contains(address) {
-			return true
-		}
-	}
-
-	return false
+	return slices.ContainsFunc(networks, func(network netip.Prefix) bool { return network.Contains(address) })
 }
 
 // RequireAllowedIP rejects clients outside allowedIPs with 403, logging at

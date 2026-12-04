@@ -116,11 +116,14 @@ func TestUserRules(t *testing.T) {
 		t.Fatalf("same email in another case: %v", err)
 	}
 
-	if err := database.DeleteUser(ctx, root, operator); !errors.Is(err, store.ErrLastAdmin) {
+	// No stored user (the batch takes it as given): a stored admin would be another admin.
+	unstored := store.User{Role: store.RoleAdmin}
+
+	if err := database.DeleteUser(ctx, root, unstored); !errors.Is(err, store.ErrLastAdmin) {
 		t.Fatalf("deleting the last admin: %v", err)
 	}
 
-	if err := database.UpdateUser(ctx, root, store.UserChange{Name: "Root", Role: store.RoleUser, By: operator}); !errors.Is(err, store.ErrLastAdmin) {
+	if err := database.UpdateUser(ctx, root, store.UserChange{Name: "Root", Role: store.RoleUser, By: unstored}); !errors.Is(err, store.ErrLastAdmin) {
 		t.Fatalf("demoting the last admin: %v", err)
 	}
 
@@ -131,7 +134,7 @@ func TestUserRules(t *testing.T) {
 	}
 
 	// With another admin, one may go.
-	if err := database.UpdateUser(ctx, second, store.UserChange{Name: "second", Role: store.RoleUser, By: operator}); err != nil {
+	if err := database.UpdateUser(ctx, second, store.UserChange{Name: "second", Role: store.RoleUser, By: database.operator(t)}); err != nil {
 		t.Fatalf("demoting one of two admins: %v", err)
 	}
 
@@ -168,7 +171,7 @@ func TestUserRules(t *testing.T) {
 		t.Fatal("the own password change disconnected the agents")
 	}
 
-	if err := database.DeleteUser(ctx, user, operator); err != nil {
+	if err := database.DeleteUser(ctx, user, database.operator(t)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -180,7 +183,8 @@ func TestUserRules(t *testing.T) {
 		t.Fatal("a token of a deleted user still works")
 	}
 
-	if admins, err := database.Admins(ctx); err != nil || len(admins) != 1 || admins[0].ID != root {
+	// Root and the operator who made the changes.
+	if admins, err := database.Admins(ctx); err != nil || len(admins) != 2 || !slices.ContainsFunc(admins, func(admin store.User) bool { return admin.ID == root }) {
 		t.Fatalf("admins: %+v, %v", admins, err)
 	}
 }
@@ -259,7 +263,7 @@ func TestGrantsOfASharedClient(t *testing.T) {
 		}
 	}
 
-	if err := database.DeleteGrant(ctx, created[0], operator); err != nil {
+	if err := database.DeleteGrant(ctx, created[0], database.operator(t)); err != nil {
 		t.Fatal(err)
 	}
 

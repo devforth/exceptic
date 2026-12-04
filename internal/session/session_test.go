@@ -577,6 +577,30 @@ func TestFullAddressCounter(t *testing.T) {
 	}
 }
 
+// A /48 whose count is used up is logged once, as the other blocks are.
+func TestWideNetworkBlockIsLogged(t *testing.T) {
+	var logged strings.Builder
+
+	auth := &Auth{logger: slog.New(slog.NewTextHandler(&logged, nil))}
+	limiter := newLoginLimiter(slog.New(slog.DiscardHandler))
+	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+	limiter.swept = now
+
+	for index := range maxWideNetworkFailures + 5 {
+		if attempt, ok := limiter.begin(subnet(index), fmt.Sprintf("made-up-%d", index), false, now); ok {
+			auth.failed(subnet(index), attempt)
+		}
+	}
+
+	if count := strings.Count(logged.String(), "network blocked"); count != 1 {
+		t.Fatalf("the /48's block logged %d times:\n%s", count, logged.String())
+	}
+
+	if !strings.Contains(logged.String(), " network=2001:db8:1::/48 ") {
+		t.Fatalf("the block does not name the /48:\n%s", logged.String())
+	}
+}
+
 // One IPv6 /48 holds 65536 /64s: together they get maxWideNetworkFailures
 // attempts, so one customer's network cannot fill the limiter; the right
 // password is taken off, so its users still log in.

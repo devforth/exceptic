@@ -254,7 +254,7 @@ func TestDeviceStamp(t *testing.T) {
 	ctx := context.Background()
 	database := openStore(t)
 	users := NewUsers(slog.New(slog.DiscardHandler), database)
-	root := store.User{ID: "root", Email: "root", Role: store.RoleAdmin}
+	root := storedUser(t, database, "root", store.RoleAdmin)
 
 	create := func() string {
 		id, _, problems, err := users.Create(ctx, root, UserInput{Email: "Dev@example.com", Role: store.RoleUser})

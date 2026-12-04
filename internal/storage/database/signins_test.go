@@ -50,7 +50,7 @@ func TestSignInLogKeepsEachKind(t *testing.T) {
 		t.Errorf("kept %v, want 3 ok and %d blocked", results, store.SignInsKept)
 	}
 
-	if err := database.DeleteUser(ctx, id, operator); err != nil {
+	if err := database.DeleteUser(ctx, id, database.operator(t)); err != nil {
 		t.Fatal(err)
 	}
 

@@ -1313,6 +1313,29 @@ func TestEventsPerIssueCap(t *testing.T) {
 	}
 }
 
+// A clock set back holds an issue's cap for a minute at most, not until it
+// reaches the minute it had counted.
+func TestEventsPerIssueCapAfterTheClockStepsBack(t *testing.T) {
+	database := openTest(t)
+	start := time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC)
+	send := sendCapped(t, database, 3)
+	send("loop", start, 3)
+
+	if back := send("loop", start.Add(-time.Hour), 1); !back[0].NotStored {
+		t.Fatalf("within the same minute the cap holds: %+v", back)
+	}
+
+	database.minute.since = time.Now().Add(-time.Minute)
+
+	if later := send("loop", start.Add(-time.Hour+time.Minute), 4); later[2].NotStored || !later[3].NotStored {
+		t.Fatalf("a minute later, by the process's clock: %+v", later)
+	}
+
+	if again := send("loop", start.Add(-time.Hour+time.Minute), 1); !again[0].NotStored {
+		t.Fatalf("the events stored a minute later count again: %+v", again)
+	}
+}
+
 // When a project's dropped data was last notified survives a reopen, and
 // goes with the project.
 func TestDropNotices(t *testing.T) {
