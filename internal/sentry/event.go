@@ -2,7 +2,6 @@ package sentry
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -11,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"uuid"
 )
 
 // Event is an error or message event. Only the fields the server works with are
@@ -268,27 +268,22 @@ func (frame Frame) SourceLines() []SourceLine {
 
 // NewEventID returns a random 32-character hex ID in Sentry's format.
 func NewEventID() string {
-	var id [16]byte
-
-	_, _ = rand.Read(id[:])
+	id := uuid.NewV4()
 
 	return hex.EncodeToString(id[:])
 }
 
-// NormalizeEventID accepts both "abcd..." and UUID form with dashes, and
-// returns 32 lowercase hex characters, or "" if the value is not a valid ID.
+// NormalizeEventID accepts 32 hex characters or a UUID with dashes (also in
+// braces or as urn:uuid:), and returns 32 lowercase hex characters, or "" if
+// the value is not a valid ID.
 func NormalizeEventID(value string) string {
-	value = strings.ToLower(strings.ReplaceAll(value, "-", ""))
+	id, err := uuid.Parse(value)
 
-	if len(value) != 32 {
+	if err != nil {
 		return ""
 	}
 
-	if _, err := hex.DecodeString(value); err != nil {
-		return ""
-	}
-
-	return value
+	return hex.EncodeToString(id[:])
 }
 
 // The types below accept every shape the Sentry protocol allows for a field and

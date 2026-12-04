@@ -180,13 +180,7 @@ func (database *Store) walkIssues(ctx context.Context, filter store.IssueFilter,
 		byProject[prefix.project] = append(byProject[prefix.project], prefix)
 	}
 
-	order := slices.SortedFunc(func(yield func(int) bool) {
-		for project := range byProject {
-			if !yield(project) {
-				return
-			}
-		}
-	}, func(first, second int) int {
+	order := slices.SortedFunc(maps.Keys(byProject), func(first, second int) int {
 		return cmp.Or(cmp.Compare(names[first], names[second]), cmp.Compare(first, second))
 	})
 
@@ -396,11 +390,5 @@ func (database *Store) IssueLevels(_ context.Context, projectIDs []int) ([]strin
 		seen[prefix.level] = true
 	}
 
-	levels := make([]string, 0, len(seen))
-
-	for level := range seen {
-		levels = append(levels, level)
-	}
-
-	return levels, nil
+	return slices.Collect(maps.Keys(seen)), nil
 }

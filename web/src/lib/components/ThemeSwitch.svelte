@@ -16,25 +16,16 @@ paint, and a choice made in another tab applies here too.
 		type Theme
 	} from '#lib/theme.ts';
 	import { post } from '#lib/api/client.ts';
+	import { MediaQuery } from 'svelte/reactivity';
 	import NavLink from './NavLink.svelte';
 
 	let { collapsed = false, saved = '' }: { collapsed?: boolean; saved?: string } = $props();
 
-	const systemTheme = typeof matchMedia === 'function' ? matchMedia(systemDarkQuery) : undefined;
+	const systemDark = new MediaQuery(systemDarkQuery);
 
 	let theme = $state<Theme>(readTheme());
-	let systemDark = $state(systemTheme?.matches ?? false);
 
-	const dark = $derived(isDark(theme, systemDark));
-
-	$effect(() => {
-		if (!systemTheme) return;
-
-		const follow = (event: MediaQueryListEvent) => (systemDark = event.matches);
-		systemTheme.addEventListener('change', follow);
-
-		return () => systemTheme.removeEventListener('change', follow);
-	});
+	const dark = $derived(isDark(theme, systemDark.current));
 
 	// The server's theme wins; without one, the theme shown now is recorded (the first login).
 	$effect(() => {

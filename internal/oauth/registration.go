@@ -61,13 +61,7 @@ func (authorization *Server) register(w http.ResponseWriter, r *http.Request) {
 	name := clientName(request.ClientName)
 
 	random := make([]byte, 16)
-
-	if _, err := rand.Read(random); err != nil {
-		authorization.internalError(w, r, err)
-
-		return
-	}
-
+	_, _ = rand.Read(random) // never fails since Go 1.24
 	client := store.OAuthClient{ID: hex.EncodeToString(random), Name: name, RedirectURIs: request.RedirectURIs, CreatedAt: authorization.now()}
 
 	if err := authorization.Store.RegisterOAuthClient(r.Context(), client); err != nil {

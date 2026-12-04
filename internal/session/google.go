@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -20,6 +19,8 @@ import (
 	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/server"
 	"github.com/devforth/exceptic/internal/storage/store"
+
+	"golang.org/x/oauth2"
 )
 
 // The addresses of Google's sign-in; tests point them at a fake.
@@ -50,12 +51,10 @@ type googleAccounts interface {
 }
 
 type googleSignIn struct {
-	settings    config.Google
-	redirectURI string
-	authURL     string
-	tokenURL    string
-	client      *http.Client
-	accounts    googleAccounts
+	settings config.Google
+	oauth    oauth2.Config
+	client   *http.Client
+	accounts googleAccounts
 }
 
 func newGoogleSignIn(settings *config.Config, accounts googleAccounts) *googleSignIn {
@@ -64,8 +63,17 @@ func newGoogleSignIn(settings *config.Config, accounts googleAccounts) *googleSi
 	}
 
 	return &googleSignIn{
-		settings: settings.Google, redirectURI: strings.TrimRight(settings.Notifications.PublicURL, "/") + config.GoogleRedirectPath,
-		authURL: cmp.Or(settings.Google.AuthURL, googleAuthURL), tokenURL: cmp.Or(settings.Google.TokenURL, googleTokenURL), client: &http.Client{
+		settings: settings.Google,
+		oauth: oauth2.Config{
+			ClientID: settings.Google.ClientID, ClientSecret: settings.Google.ClientSecret, Scopes: []string{"openid", "email"},
+			RedirectURL: strings.TrimRight(settings.Notifications.PublicURL, "/") + config.GoogleRedirectPath,
+			// client_secret_basic, as RFC 6749 2.3.1 recommends; never retried with the secret in the form.
+			Endpoint: oauth2.Endpoint{
+				AuthURL: cmp.Or(settings.Google.AuthURL, googleAuthURL), TokenURL: cmp.Or(settings.Google.TokenURL, googleTokenURL),
+				AuthStyle: oauth2.AuthStyleInHeader,
+			},
+		},
+		client: &http.Client{
 			Timeout: 10 * time.Second,
 			// The token endpoint answers itself; a redirect would carry the code elsewhere.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -105,20 +113,15 @@ func (auth *Auth) GoogleStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	state := googleState{
-		State: randomText(), Nonce: randomText(), Verifier: randomText(),
+		State: rand.Text(), Nonce: rand.Text(), Verifier: oauth2.GenerateVerifier(),
 		Next: server.SafeNext(r.URL.Query().Get("next")), Expires: auth.now().Add(googleStateLife),
 	}
 	auth.setGoogleCookie(w, r, auth.signGoogleState(state), state.Expires)
 
-	challenge := sha256.Sum256([]byte(state.Verifier))
-	query := url.Values{
-		"client_id": {auth.google.settings.ClientID}, "redirect_uri": {auth.google.redirectURI},
-		"response_type": {"code"}, "scope": {"openid email"}, "prompt": {"select_account"},
-		"state": {state.State}, "nonce": {state.Nonce},
-		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"},
-	}
+	address := auth.google.oauth.AuthCodeURL(state.State, oauth2.S256ChallengeOption(state.Verifier),
+		oauth2.SetAuthURLParam("nonce", state.Nonce), oauth2.SetAuthURLParam("prompt", "select_account"))
 
-	http.Redirect(w, r, auth.google.authURL+"?"+query.Encode(), http.StatusFound)
+	http.Redirect(w, r, address, http.StatusFound)
 }
 
 // GoogleCallback finishes a sign-in Google sent the browser back from: the
@@ -246,45 +249,20 @@ func (claims googleClaims) verified() bool {
 // token comes straight from Google over TLS, so its claims are read without
 // checking its signature (OpenID Connect Core 3.1.3.7), and checked by check.
 func (google *googleSignIn) exchange(ctx context.Context, code, verifier string) (googleClaims, error) {
-	form := url.Values{
-		"code": {code}, "redirect_uri": {google.redirectURI}, "grant_type": {"authorization_code"}, "code_verifier": {verifier},
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, google.tokenURL, strings.NewReader(form.Encode()))
+	token, err := google.oauth.Exchange(context.WithValue(ctx, oauth2.HTTPClient, google.client), code, oauth2.VerifierOption(verifier))
 
-	if err != nil {
-		return googleClaims{}, err
-	}
+	var refused *oauth2.RetrieveError
 
-	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	// client_secret_basic, as RFC 6749 2.3.1 recommends: both form-encoded first.
-	request.SetBasicAuth(url.QueryEscape(google.settings.ClientID), url.QueryEscape(google.settings.ClientSecret))
-	response, err := google.client.Do(request)
-
-	if err != nil {
+	switch {
+	case errors.As(err, &refused) && refused.Response != nil:
+		// The status and code only: the error's text may carry the whole answer.
+		return googleClaims{}, fmt.Errorf("token request refused: %d %q", refused.Response.StatusCode, refused.ErrorCode)
+	case err != nil:
 		return googleClaims{}, fmt.Errorf("token request: %w", err)
 	}
 
-	defer func() { _ = response.Body.Close() }()
-
-	body, err := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-
-	if err != nil {
-		return googleClaims{}, err
-	}
-
-	if response.StatusCode != http.StatusOK {
-		return googleClaims{}, fmt.Errorf("token request answered %d", response.StatusCode)
-	}
-
-	var answer struct {
-		IDToken string `json:"id_token"`
-	}
-
-	if err := json.Unmarshal(body, &answer); err != nil {
-		return googleClaims{}, err
-	}
-
-	parts := strings.Split(answer.IDToken, ".")
+	idToken, _ := token.Extra("id_token").(string)
+	parts := strings.Split(idToken, ".")
 
 	if len(parts) != 3 {
 		return googleClaims{}, errors.New("no ID token")
@@ -346,12 +324,4 @@ func (auth *Auth) setGoogleCookie(w http.ResponseWriter, r *http.Request, value 
 		// Lax: Google sends the browser back with a top-level GET, which carries it.
 		SameSite: http.SameSiteLaxMode,
 	})
-}
-
-// randomText is 32 random bytes, base64url: a state, a nonce, a PKCE verifier.
-func randomText() string {
-	value := make([]byte, 32)
-	_, _ = rand.Read(value)
-
-	return base64.RawURLEncoding.EncodeToString(value)
 }

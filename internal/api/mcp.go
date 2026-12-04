@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/devforth/exceptic/internal/oauth"
@@ -63,6 +62,8 @@ func NewMCP(logger *slog.Logger, database store.Store, projects config.ProjectLi
 	}, &mcp.StreamableHTTPOptions{
 		Stateless:    true,
 		JSONResponse: true,
+		// The REST cap plus room for the JSON-RPC frame around a tool's arguments.
+		MaxRequestBodyBytes: maxBody + 1<<10,
 		// The SDK rejects requests to a localhost address with another Host
 		// (DNS rebinding of a local server without auth). Behind a reverse
 		// proxy on the same machine every request looks like that, and the
@@ -192,7 +193,7 @@ type callerKey struct{}
 // reached it, for DSNs. It runs after oauth.Protect has checked the token.
 func (handler *MCP) withCaller(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		grant, ok := oauth.GrantOf(auth.TokenInfoFromContext(r.Context()))
+		grant, ok := oauth.GrantOf(r.Context())
 
 		if !ok {
 			handler.logger.Error("mcp request without its grant", "path", r.URL.Path)

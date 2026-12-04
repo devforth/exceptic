@@ -121,14 +121,11 @@ const secretBytes = 32
 var secretLength = base64.RawURLEncoding.EncodedLen(secretBytes)
 
 // newSecret returns a random token with prefix.
-func newSecret(prefix string) (string, error) {
+func newSecret(prefix string) string {
 	random := make([]byte, secretBytes)
+	_, _ = rand.Read(random) // never fails since Go 1.24
 
-	if _, err := rand.Read(random); err != nil {
-		return "", err
-	}
-
-	return prefix + base64.RawURLEncoding.EncodeToString(random), nil
+	return prefix + base64.RawURLEncoding.EncodeToString(random)
 }
 
 func validSecret(secret, prefix string) bool {
@@ -156,8 +153,6 @@ func (authorization *Server) Authenticate(ctx context.Context, token string) (st
 // with the address of the protected resource metadata, where agents find how
 // to sign in.
 func (authorization *Server) Protect(next http.Handler) http.Handler {
-	next = withGrant(next)
-
 	return authorization.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
 		scheme, token, found := strings.Cut(header, " ")
@@ -200,11 +195,7 @@ func unauthorized(w http.ResponseWriter, challenge, message string) {
 // NewPersonalToken replaces the user's personal token and returns the new
 // one; it is shown once, only its hash is stored.
 func (authorization *Server) NewPersonalToken(ctx context.Context, userID string) (string, error) {
-	token, err := newSecret(personalPrefix)
-
-	if err != nil {
-		return "", err
-	}
+	token := newSecret(personalPrefix)
 
 	return token, authorization.Store.ReplacePersonalToken(ctx, userID, secret.Hash(token), authorization.now())
 }

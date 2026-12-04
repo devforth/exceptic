@@ -5,6 +5,7 @@ package secret
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -24,6 +25,14 @@ const MinKeyLength = 32
 // create it with New.
 type Box struct {
 	aead cipher.AEAD
+}
+
+// Derive is the 256-bit key of one use of SECRET_KEY (HKDF-SHA256, the use's
+// name as its info), so each use has a key of its own.
+func Derive(key, use string) []byte {
+	derived, _ := hkdf.Key(sha256.New, []byte(key), nil, use, 32) // fails only above 8160 bytes
+
+	return derived
 }
 
 // New derives a 256-bit key from the configured string (SHA-256), so any
@@ -54,10 +63,7 @@ func New(key string) (*Box, error) {
 // nonce, so equal values encrypt differently.
 func (box *Box) Encrypt(plaintext []byte) (string, error) {
 	nonce := make([]byte, box.aead.NonceSize())
-
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
+	_, _ = rand.Read(nonce) // never fails since Go 1.24
 
 	sealed := box.aead.Seal(nonce, nonce, plaintext, nil)
 
@@ -100,10 +106,7 @@ func KeyFile(dir string) (key string, created bool, err error) {
 	}
 
 	random := make([]byte, 32)
-
-	if _, err := rand.Read(random); err != nil {
-		return "", false, err
-	}
+	_, _ = rand.Read(random) // never fails since Go 1.24
 
 	temporary, err := os.CreateTemp(dir, KeyFileName+".*")
 
