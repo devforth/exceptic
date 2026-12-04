@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue of main: a pull request merges once CI passes on it merged with those ahead.
+  merge_group:
   # Run by hand: Actions › CI › Run workflow.
   workflow_dispatch:
 
