@@ -678,7 +678,7 @@ func TestScrubEscapedAndCollectionValues(t *testing.T) {
 }
 
 // Chat services put their tokens into URL paths: Slack and Discord
-// webhooks, Telegram bot tokens.
+// webhooks, Telegram bot tokens (also bare, as <id>:<token>).
 func TestScrubServiceTokensInPaths(t *testing.T) {
 	payload := `{"message":"keep-1","breadcrumbs":{"values":[` +
 		`{"category":"http","data":{"method":"POST","url":"https://hooks.slack.com/services/T0000/B0000/leak-1","status_code":200}},` +
@@ -686,6 +686,7 @@ func TestScrubServiceTokensInPaths(t *testing.T) {
 		`{"category":"http","data":{"method":"POST","url":"https://discord.com/api/webhooks/123/leak-3","status_code":204}},` +
 		`{"category":"http","data":{"method":"POST","url":"https://discordapp.com/api/v10/webhooks/123/leak-4?wait=true","status_code":204}},` +
 		`{"category":"console","message":"Max retries exceeded with url: /bot123456789:AAEhBOweik6ad9r_QXMENQjcrGbqCr4K-leak-5/getUpdates"},` +
+		`{"category":"console","message":"telegram refused 123456789:AAEhBOweik6ad9r_QXMENQjcrGbqCr4K-leak-6 for chat 42"},` +
 		`{"category":"navigation","data":{"to":"/keep-2/services/T1/settings"}}]}}`
 
 	assertScrubbed(t, payload, string(prepareEvent([]byte(payload))))
