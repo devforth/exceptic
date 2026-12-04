@@ -27,7 +27,7 @@ For local development copy [.env.example](../.env.example) to `.env.local`.
 | `GOOGLE_CLIENT_SECRET` | | The secret of that Google client. |
 | `API_TOKEN` | | Token for the [REST API](api.md), at least 32 characters (`openssl rand -hex 32`). Without it the REST API is off. |
 | `ALLOWED_IPS` | any | Addresses or networks (`203.0.113.7,10.0.0.0/8`) that may open the UI, REST API and MCP. Apps can always send errors. |
-| `TRUSTED_PROXIES` | the proxy on this machine, with an https `PUBLIC_URL` | Reverse proxies whose `X-Forwarded-For` gives each person's address, for the login limit and `ALLOWED_IPS`. Not needed for a proxy on the host itself, compose.yml's Caddy included, when `PUBLIC_URL` is https (a proxy in a container of its own needs it); `none` trusts no proxy. When to set it: [Other setups](deployment.md#other-setups). |
+| `TRUSTED_PROXIES` | the proxy on this machine, with an https `PUBLIC_URL` | Reverse proxies whose `X-Forwarded-For` gives each person's address, for the login limit and `ALLOWED_IPS`. Not needed for a proxy on the host itself, compose.yml's Caddy included, when `PUBLIC_URL` is https (a proxy in a container of its own needs it); `cloudflare` reads `CF-Connecting-IP` from Cloudflare's networks, beside the proxies listed and instead of the default; `none` trusts no proxy. When to set it: [Other setups](deployment.md#other-setups). |
 
 ## Ingest
 

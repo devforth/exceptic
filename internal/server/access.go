@@ -26,6 +26,15 @@ import (
 func ClientIP(r *http.Request, trustedProxies config.Proxies) netip.Addr {
 	remote := remoteAddr(r)
 
+	// Cloudflare's edge sets CF-Connecting-IP itself, over what a visitor or a Worker sent.
+	if fromCloudflare(remote, trustedProxies) {
+		if address, ok := forwardedAddr(strings.TrimSpace(r.Header.Get("CF-Connecting-IP"))); ok {
+			return address
+		}
+
+		return remote
+	}
+
 	if !contains(trustedProxies.Networks, remote) {
 		return remote
 	}
@@ -96,7 +105,13 @@ func remoteAddr(r *http.Request) netip.Addr {
 // FromTrustedProxy reports whether the request came directly from a trusted
 // reverse proxy, so its X-Forwarded-* headers can be believed.
 func FromTrustedProxy(r *http.Request, trustedProxies config.Proxies) bool {
-	return contains(trustedProxies.Networks, remoteAddr(r))
+	remote := remoteAddr(r)
+
+	return contains(trustedProxies.Networks, remote) || fromCloudflare(remote, trustedProxies)
+}
+
+func fromCloudflare(remote netip.Addr, trustedProxies config.Proxies) bool {
+	return trustedProxies.Cloudflare && contains(config.CloudflareNetworks, remote)
 }
 
 // IsHTTPS reports whether the client talks to us over HTTPS, directly or
