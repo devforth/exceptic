@@ -1,10 +1,11 @@
-import { get, listAll } from '#lib/api/client.ts';
+import { reader } from '#lib/api/client.ts';
 import { deferred } from '#lib/deferred.ts';
 import { pagedList, readPaging } from '#lib/filters.ts';
 import type { PageLoadEvent } from './$types';
 import { auditChoices, auditInput, readAuditFilters } from './audit.ts';
 
-export const load = deferred(async ({ url }: PageLoadEvent) => {
+export const load = deferred(async ({ url, fetch }: PageLoadEvent) => {
+	const { get, listAll } = reader(fetch);
 	const params = url.searchParams;
 	// The users the viewer sees (their names); hidden ones show in the log as Admin or User. The
 	// filters offer only what some entry has (list_audit_choices).

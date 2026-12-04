@@ -99,12 +99,20 @@ export function send<N extends PlainName>(
 }
 
 /** Every item of a paged list, page by page. */
-export async function listAll<N extends ListName>(name: N, input?: In<N>): Promise<Item<N>[]> {
+export function listAll<N extends ListName>(name: N, input?: In<N>): Promise<Item<N>[]> {
+	return listAllWith(fetch, name, input);
+}
+
+async function listAllWith<N extends ListName>(
+	fetcher: Fetch,
+	name: N,
+	input?: In<N>
+): Promise<Item<N>[]> {
 	const items: Item<N>[] = [];
 	let cursor: string | undefined;
 
 	do {
-		const page = (await request(name, { ...(input ?? {}), limit: maxLimit, cursor })) as {
+		const page = (await request(name, { ...(input ?? {}), limit: maxLimit, cursor }, fetcher)) as {
 			items: Item<N>[] | null;
 			next_cursor?: string;
 		};
@@ -116,8 +124,23 @@ export async function listAll<N extends ListName>(name: N, input?: In<N>): Promi
 	return items;
 }
 
-function request<N extends Name>(name: N, input: object): Promise<Out<N>> {
-	return call(name, endpoints[name].method, input, false);
+type Fetch = typeof fetch;
+
+/** The reads of a load, through the fetch SvelteKit gives it (a load may only read). */
+export function reader(fetcher: Fetch) {
+	return {
+		get: <N extends GetName>(name: N, ...[input]: Args<In<N>>): Promise<Out<N>> =>
+			request(name, input ?? {}, fetcher),
+		listAll: <N extends ListName>(name: N, input?: In<N>): Promise<Item<N>[]> =>
+			listAllWith(fetcher, name, input)
+	};
+}
+
+/** What a load reads with: reader's get and listAll. */
+export type Reader = ReturnType<typeof reader>;
+
+function request<N extends Name>(name: N, input: object, fetcher: Fetch = fetch): Promise<Out<N>> {
+	return call(name, endpoints[name].method, input, false, fetcher);
 }
 
 /** loginAnswer: a 401 is the answer to show, not a reason to go to the login. */
@@ -125,7 +148,8 @@ async function call<Output>(
 	name: string,
 	method: 'GET' | 'POST',
 	input: object,
-	loginAnswer: boolean
+	loginAnswer: boolean,
+	fetcher: Fetch = fetch
 ): Promise<Output> {
 	const init: RequestInit =
 		method === 'GET'
@@ -136,7 +160,7 @@ async function call<Output>(
 					headers: { 'Content-Type': 'application/json' },
 					body: JSON.stringify(input)
 				};
-	const response = await fetch(
+	const response = await fetcher(
 		apiPrefix + name + (method === 'GET' ? query(input) : ''),
 		init
 	).catch(() => {
