@@ -3,6 +3,7 @@ package ingest
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"unsafe"
@@ -882,6 +883,27 @@ func TestRememberedKeysAreCopies(t *testing.T) {
 
 	if !found {
 		t.Fatal("the key was not remembered")
+	}
+}
+
+// A full cache starts again, so keys that come later (maps keyed by ids
+// filled it) are still remembered.
+func TestKeysAreRememberedAfterTheCacheFills(t *testing.T) {
+	knownKeys.Clear()
+	knownKeyCount.Store(0)
+
+	for number := range maxKnownKeys {
+		isSensitiveKey("user_" + strconv.Itoa(number))
+	}
+
+	isSensitiveKey("http.request.method")
+
+	if _, ok := knownKeys.Load("http.request.method"); !ok {
+		t.Error("a key checked after the cache filled was not remembered")
+	}
+
+	if count := knownKeyCount.Load(); count > maxKnownKeys {
+		t.Errorf("%d keys remembered, at most %d", count, maxKnownKeys)
 	}
 }
 

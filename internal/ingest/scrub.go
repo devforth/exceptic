@@ -45,7 +45,7 @@ func isToken(scheme, word string) bool {
 }
 
 // knownKeys remembers keys already checked: payloads repeat the same few
-// hundred. Bounded, so random keys cannot grow it without end.
+// hundred. Cleared when full, so random keys cannot grow it without end.
 var (
 	knownKeys     sync.Map
 	knownKeyCount atomic.Int64
@@ -67,7 +67,12 @@ func isSensitiveKey(key string) bool {
 
 	sensitive := namesSecret(key)
 
-	if len(key) <= maxKnownKeyLength && knownKeyCount.Load() < maxKnownKeys {
+	if len(key) <= maxKnownKeyLength {
+		if knownKeyCount.Load() >= maxKnownKeys {
+			knownKeys.Clear() // starts again, so later keys are remembered too
+			knownKeyCount.Store(0)
+		}
+
 		// A copy: the key may be a slice of a large text.
 		if _, loaded := knownKeys.LoadOrStore(strings.Clone(key), sensitive); !loaded {
 			knownKeyCount.Add(1)
