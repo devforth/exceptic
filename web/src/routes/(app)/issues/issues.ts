@@ -12,6 +12,7 @@ import {
 import type { ColumnSort } from '#lib/components/table.ts';
 import {
 	changed,
+	type Address,
 	type Change,
 	dayRange,
 	readChoice,
@@ -20,6 +21,7 @@ import {
 	readProjects,
 	readText
 } from '#lib/filters.ts';
+import type { ProjectRef } from '#lib/components/projectsChoice.ts';
 
 export type IssueStatusFilter = (typeof choices.list_issues.status)[number];
 export type IssueSort = (typeof choices.list_issues.sort)[number];
@@ -59,7 +61,7 @@ export type IssueFilters = {
 
 export function readIssueFilters(
 	params: URLSearchParams,
-	projects: readonly { id: number; name: string }[]
+	projects: readonly ProjectRef[]
 ): IssueFilters {
 	return {
 		project: readProjects(params, projects),
@@ -81,8 +83,6 @@ export function issueInput(filters: IssueFilters) {
 		...dayRange(filters.from, filters.to)
 	};
 }
-
-type Address = { pathname: string; search: string };
 
 /** The list in another order, from the first page; the default order is no parameter. */
 export function sortedBy(url: Address, sort: string): string {

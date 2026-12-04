@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '#lib/api/client.ts';
+import { nextOf } from './login.ts';
 import LoginPage from './LoginPage.svelte';
 
 const mocks = vi.hoisted(() => ({ send: vi.fn(), assign: vi.fn() }));
@@ -99,5 +100,12 @@ describe('the login page', () => {
 			confirm_password: 'owner password 1'
 		});
 		await waitFor(() => expect(mocks.assign).toHaveBeenCalledWith('/'));
+	});
+});
+
+describe('nextOf', () => {
+	it('reads the page asked for, empty without one', () => {
+		expect(nextOf(new URL('http://localhost/login?next=%2Flogs'))).toBe('/logs');
+		expect(nextOf(new URL('http://localhost/login'))).toBe('');
 	});
 });

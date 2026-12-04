@@ -14,14 +14,16 @@ to go after it (a local path only); a full load opens that page with a fresh ses
 	import PageTitle from '#lib/components/PageTitle.svelte';
 	import TextField from '#lib/components/TextField.svelte';
 	import { FormState } from '#lib/form.svelte.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
-	import { googleRefusal } from './login.ts';
+	import { googleRefusal, nextOf } from './login.ts';
 	import SetupAdminForm from './SetupAdminForm.svelte';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 
 	const form = new FormState();
 	const refusal = $derived(googleRefusal(page.url));
+	const next = $derived(nextOf(page.url));
 	let email = $state('');
 	let password = $state('');
 	/** The login was ADMIN_EMAIL and ADMIN_PASSWORD while there is no admin. */
@@ -35,14 +37,10 @@ to go after it (a local path only); a full load opens that page with a fresh ses
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 
-		let next = '';
+		let target = '';
 		let setupNext = false;
 		const loggedIn = await form.submit(async () => {
-			({ next, setup: setupNext = false } = await send('login', {
-				email,
-				password,
-				next: page.url.searchParams.get('next') ?? ''
-			}));
+			({ next: target, setup: setupNext = false } = await send('login', { email, password, next }));
 		});
 
 		if (loggedIn && setupNext) {
@@ -52,7 +50,7 @@ to go after it (a local path only); a full load opens that page with a fresh ses
 		}
 
 		if (loggedIn) {
-			location.assign(next);
+			location.assign(target);
 
 			return;
 		}
@@ -93,7 +91,7 @@ to go after it (a local path only); a full load opens that page with a fresh ses
 				<div class="mt-4 flex flex-col gap-3">
 					<p class="text-center text-xs text-muted">or</p>
 					{#if refusal}<Notice tone="error" alert>{refusal}</Notice>{/if}
-					<GoogleSignInButton next={page.url.searchParams.get('next') ?? ''} />
+					<GoogleSignInButton {next} />
 				</div>
 			{/if}
 		{/if}

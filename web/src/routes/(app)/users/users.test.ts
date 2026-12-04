@@ -7,6 +7,8 @@ const invalidateAll = vi.fn();
 vi.mock('$app/navigation', () => ({
 	invalidateAll: () => {
 		invalidateAll();
+
+		return Promise.resolve();
 	}
 }));
 

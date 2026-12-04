@@ -1,7 +1,7 @@
 // The chips of the filters a list applies (ActiveFilters.svelte), and their builders: each
 // value's chip links to the list's address without it, from the first page.
-import { changed, today } from '#lib/filters.ts';
-import { rangeText } from './dates.ts';
+import { changed, type Address } from '#lib/filters.ts';
+import { rangeText, today } from './dates.ts';
 
 export type FilterValue = {
 	text: string;
@@ -13,9 +13,6 @@ export type FilterValue = {
 
 /** A filter's values and the address without the whole filter. */
 export type FilterChip = { label: string; values: FilterValue[]; remove: string };
-
-/** An address: a URL, or SvelteKit's page.url. */
-type Address = { pathname: string; search: string };
 
 /** A filter of several values (?project=a&project=b): each value removable on its own. */
 export function listChip(

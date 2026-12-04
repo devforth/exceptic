@@ -4,32 +4,34 @@
 	import { help } from '#lib/api/catalog.gen.ts';
 	import { post } from '#lib/api/client.ts';
 	import Breadcrumbs from '#lib/components/Breadcrumbs.svelte';
+	import { section } from '#lib/nav.ts';
 	import ColorField from '#lib/components/ColorField.svelte';
 	import Details from '#lib/components/Details.svelte';
 	import FormActions from '#lib/components/FormActions.svelte';
 	import FormGroup from '#lib/components/FormGroup.svelte';
 	import PageTitle from '#lib/components/PageTitle.svelte';
 	import { FormState } from '#lib/form.svelte.ts';
-	import { freeColor, projectInput, type ProjectFormValues } from '#lib/projects.ts';
+	import {
+		freeColor,
+		projectFormValues,
+		projectInput,
+		type ProjectFormValues
+	} from '#lib/projects.ts';
 	import AllowedOriginsField from '../AllowedOriginsField.svelte';
 	import DiskShareField from '../DiskShareField.svelte';
 	import LogLevelsField from '../LogLevelsField.svelte';
 	import ProjectNameField from '../ProjectNameField.svelte';
 	import { session } from '#lib/session.svelte.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 
 	// The form starts from the defaults once; a color no project shows yet stands out.
 	// svelte-ignore state_referenced_locally
 	const initial: ProjectFormValues = {
-		color: freeColor(
-			Object.values(session.current.project_colors ?? {}),
-			data.defaults.shown_color
-		),
-		logLevels: data.defaults.log_levels ?? [],
-		diskShare: data.defaults.disk_share,
-		allowedOrigins: ''
+		...projectFormValues(data.defaults),
+		color: freeColor(Object.values(session.current.project_colors ?? {}), data.defaults.shown_color)
 	};
 
 	let name = $state('');
@@ -67,12 +69,7 @@
 </script>
 
 <PageTitle title="Add project" />
-<Breadcrumbs
-	items={[
-		{ label: 'Projects', href: resolve('/(app)/projects') },
-		{ label: 'Add project', href: resolve('/(app)/projects/new') }
-	]}
-/>
+<Breadcrumbs parents={[section('projects')]} current="Add project" />
 
 <form class="mx-auto mt-[6vh] flex max-w-140 flex-col gap-6" onsubmit={submit}>
 	<div class="flex flex-col gap-3.5 text-center">

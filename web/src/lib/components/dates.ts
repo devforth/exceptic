@@ -1,7 +1,7 @@
 // The days of DateRange.svelte: UTC days as YYYY-MM-DD, the values of the date filters
 // (#lib/filters.ts), and the weeks of its calendar, Monday first.
 
-const dayMs = 86_400_000;
+import { dayMs } from '#lib/format.ts';
 
 const monthNames = [
 	'January',
@@ -30,6 +30,16 @@ export const weekdays = [
 
 const parse = (day: string) => Date.parse(`${day}T00:00:00Z`);
 const format = (time: number) => new Date(time).toISOString().slice(0, 10);
+
+/** The start of a UTC day as an ISO time: "2026-11-20T00:00:00.000Z". */
+export function dayStart(day: string): string {
+	return new Date(parse(day)).toISOString();
+}
+
+/** Today in UTC, the last day a date field offers. */
+export function today(): string {
+	return format(Date.now());
+}
 
 /** The day some days later (or earlier, with a negative count). */
 export function addDays(day: string, count: number): string {

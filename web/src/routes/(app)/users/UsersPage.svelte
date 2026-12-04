@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto } from '$app/navigation';
+	import { reloadAfter } from '#lib/reload.ts';
 	import { resolve } from '$app/paths';
 	import { post, type Item } from '#lib/api/client.ts';
 	import Button from '#lib/components/Button.svelte';
@@ -13,6 +14,7 @@
 	import Time from '#lib/components/Time.svelte';
 	import { handOver } from '#lib/handoff.ts';
 	import { session } from '#lib/session.svelte.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 	import {
 		deleteConfirmation,
@@ -22,7 +24,7 @@
 		takeOverLock
 	} from './users.ts';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 
 	type Row = Item<'list_users'>;
 	type UserColumn = TableColumn<
@@ -87,7 +89,7 @@
 					confirm: deleteConfirmation(user.email),
 					action: async () => {
 						await refreshingOnRefusal(() => deleteUser(user.id));
-						void invalidateAll();
+						reloadAfter();
 					}
 				},
 				locked
@@ -133,13 +135,9 @@
 				limit={5}
 			/>
 		{:else if column.key === 'active'}
-			{#if user.last_active_at}<Time at={user.last_active_at} />{:else}<span class="text-muted">
-					never
-				</span>{/if}
+			<Time at={user.last_active_at} missing="never" />
 		{:else if column.key === 'login'}
-			{#if user.last_login_at}<Time at={user.last_login_at} />{:else}<span class="text-muted">
-					never
-				</span>{/if}
+			<Time at={user.last_login_at} missing="never" />
 		{:else if column.key === 'added'}
 			<Time at={user.created_at} />
 		{:else}

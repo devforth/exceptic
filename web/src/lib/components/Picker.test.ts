@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
-import { createRawSnippet } from 'svelte';
+import { createRawSnippet, tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import Picker from './Picker.svelte';
 
@@ -66,6 +66,7 @@ describe('Picker', () => {
 
 		const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
 		document.body.dispatchEvent(escape);
+		await tick();
 		expect(details.open).toBe(false);
 		expect(escape.defaultPrevented).toBe(true);
 

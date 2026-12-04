@@ -8,6 +8,7 @@ unlinking Google (one's own, or a user the viewer may take over); reason says wh
 <script lang="ts">
 	import { get, post, type Out } from '#lib/api/client.ts';
 	import { browserName } from '#lib/format.ts';
+	import type { Agent } from './agents.ts';
 	import AgentsTable from './AgentsTable.svelte';
 	import Button from './Button.svelte';
 	import ConfirmButton from './ConfirmButton.svelte';
@@ -24,8 +25,6 @@ unlinking Google (one's own, or a user the viewer may take over); reason says wh
 	type Activity = Out<'get_activity'>;
 	type Session = NonNullable<Activity['sessions']>[number];
 	type SignIn = NonNullable<Activity['sign_ins']>[number];
-
-	type Agent = NonNullable<Out<'list_agents'>['agents']>[number];
 
 	let activity: Activity | undefined = $state();
 	// Another user's connected coding agents (one's own are on the MCP page).

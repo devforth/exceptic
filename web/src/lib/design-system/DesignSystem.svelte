@@ -26,7 +26,6 @@ Every component with its variants, on sample data. Served only by the dev server
 	import ChoiceGroup from '#lib/components/ChoiceGroup.svelte';
 	import CodeBlock from '#lib/components/CodeBlock.svelte';
 	import ColorField from '#lib/components/ColorField.svelte';
-	import type { Confirmation } from '#lib/components/confirm.ts';
 	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import CopyField from '#lib/components/CopyField.svelte';
@@ -39,7 +38,7 @@ Every component with its variants, on sample data. Served only by the dev server
 	import GoogleSignInButton from '#lib/components/GoogleSignInButton.svelte';
 	import StatusPage from '#lib/components/StatusPage.svelte';
 	import FilterPicker from '#lib/components/FilterPicker.svelte';
-	import { narrowFormClasses } from '#lib/components/field.ts';
+	import { controlClasses, narrowFormClasses } from '#lib/components/field.ts';
 	import SubmitButton from '#lib/components/SubmitButton.svelte';
 	import Facts from '#lib/components/Facts.svelte';
 	import FilterBar from '#lib/components/FilterBar.svelte';
@@ -54,6 +53,7 @@ Every component with its variants, on sample data. Served only by the dev server
 	import LogBody from '#lib/components/LogBody.svelte';
 	import type { MenuItem } from '#lib/components/menu.ts';
 	import NavLink from '#lib/components/NavLink.svelte';
+	import LoadFailure from '#lib/components/LoadFailure.svelte';
 	import Notice from '#lib/components/Notice.svelte';
 	import PageHeading from '#lib/components/PageHeading.svelte';
 	import Pager from '#lib/components/Pager.svelte';
@@ -64,6 +64,7 @@ Every component with its variants, on sample data. Served only by the dev server
 	import type { Role } from '#lib/components/role.ts';
 	import RowMenu from '#lib/components/RowMenu.svelte';
 	import SearchField from '#lib/components/SearchField.svelte';
+	import SignInActivityRow from '#lib/components/SignInActivityRow.svelte';
 	import SecretReveal from '#lib/components/SecretReveal.svelte';
 	import Slider from '#lib/components/Slider.svelte';
 	import StatusCard from '#lib/components/StatusCard.svelte';
@@ -80,6 +81,9 @@ Every component with its variants, on sample data. Served only by the dev server
 	import Table from '#lib/components/Table.svelte';
 	import Tabs from '#lib/components/Tabs.svelte';
 	import TextField from '#lib/components/TextField.svelte';
+	import FieldError from '#lib/components/FieldError.svelte';
+	import ClearButton from '#lib/components/ClearButton.svelte';
+	import NewPasswordFields from '#lib/components/NewPasswordFields.svelte';
 	import Switch from '#lib/components/Switch.svelte';
 	import ThemeSwitch from '#lib/components/ThemeSwitch.svelte';
 	import Time from '#lib/components/Time.svelte';
@@ -87,6 +91,16 @@ Every component with its variants, on sample data. Served only by the dev server
 	import type { RowTone, TableColumn } from '#lib/components/table.ts';
 	import { icons, type IconName } from '#lib/icons.ts';
 	import { deleteConfirmation } from '#lib/projects.ts';
+	import { deleteConfirmation as connectionDeleteConfirmation } from '#lib/notifications.ts';
+	import { selectionProblem } from '#lib/components/issueActions.ts';
+	import {
+		resetConfirmation,
+		deleteConfirmation as userDeleteConfirmation
+	} from '../../routes/(app)/users/users.ts';
+	import {
+		deleteConfirmation as logsDeleteConfirmation,
+		selectionProblem as logsSelectionProblem
+	} from '../../routes/(app)/logs/logs.ts';
 	import Toast from '#lib/components/Toast.svelte';
 	import { toastPositions, type ToastPosition } from '#lib/components/toast.ts';
 	import { toast, ToastStore } from '#lib/toast.svelte.ts';
@@ -275,6 +289,8 @@ Every component with its variants, on sample data. Served only by the dev server
 	let sampleProjectIds: string[] = $state(['1']);
 	let sampleEmail = $state(true);
 	let sampleEventLevels: string[] = $state(['fatal', 'error']);
+	let samplePassword = $state('');
+	let samplePasswordAgain = $state('root');
 	let sampleLogLevels: string[] = $state([]);
 	let sampleName = $state('backend');
 	let sampleColor: string = $state(projectPalette[3].color);
@@ -294,6 +310,8 @@ Every component with its variants, on sample data. Served only by the dev server
 		throw new Error('sample failure');
 	};
 
+	const sampleProjectDelete = deleteConfirmation('worker');
+
 	const sampleMenu: MenuItem[] = [
 		{ label: 'Rename', icon: 'edit', action: () => toast.show('Rename chosen.') },
 		{ label: 'Show installation code', icon: 'code', href: '#row-menu' },
@@ -304,11 +322,7 @@ Every component with its variants, on sample data. Served only by the dev server
 			icon: 'delete',
 			danger: true,
 			separatorBefore: true,
-			confirm: {
-				title: 'Delete project',
-				message: 'Delete the project worker with all its issues, events and logs?',
-				confirmLabel: 'Delete'
-			},
+			confirm: sampleProjectDelete,
 			action: pause
 		},
 		{
@@ -328,29 +342,13 @@ Every component with its variants, on sample data. Served only by the dev server
 			icon: 'delete',
 			danger: true,
 			separatorBefore: true,
-			confirm: {
-				title: 'Delete connection',
-				message: 'Delete the connection Team chat? Nothing more is sent to it.',
-				confirmLabel: 'Delete'
-			},
+			confirm: connectionDeleteConfirmation('Team chat'),
 			action: pause
 		}
 	];
 
-	const sampleProjectDelete = deleteConfirmation('worker');
-
-	const sampleConfirm: Confirmation = {
-		title: 'Delete user',
-		message:
-			'Delete the user developer? They are logged out and their coding agents are disconnected.',
-		confirmLabel: 'Delete'
-	};
-	const sampleReset: Confirmation = {
-		title: 'Reset password',
-		message: 'Give developer a new temporary password? Their coding agents are disconnected.',
-		confirmLabel: 'Reset',
-		tone: 'primary'
-	};
+	const sampleConfirm = userDeleteConfirmation('developer');
+	const sampleReset = resetConfirmation('developer');
 
 	type SampleFact = { label: string; value: string };
 
@@ -607,6 +605,17 @@ Every component with its variants, on sample data. Served only by the dev server
 					value="Back End"
 					error="Use lowercase letters, digits, - and _."
 				/>
+				<Row
+					caption="FieldError: the server's error under a field (TextField, Slider, ChoiceGroup)"
+				>
+					<FieldError id="sample-field" error="This name cannot be used." />
+				</Row>
+				<Row caption="ClearButton: the × inside a field that clears it">
+					<span class="relative flex w-60">
+						<input class={[controlClasses, 'w-full pr-8']} aria-label="Sample" value="backend" />
+						<ClearButton label="Clear sample" onclick={() => toast.show('Cleared.', 'info')} />
+					</span>
+				</Row>
 				<Row caption="Select field: its label above it, as wide as the other fields">
 					<Select
 						field
@@ -625,6 +634,13 @@ Every component with its variants, on sample data. Served only by the dev server
 				<TextField label="Email" name="email" value="developer@example.com" readonly />
 				<TextField label="Password" name="password" type="password" value="root-password" />
 				<TextField label="Bot token" name="bot_token" type="password" saved="1234…wxyz" />
+				<Row caption="NewPasswordFields: a new password and its repetition, with the limits">
+					<NewPasswordFields
+						bind:password={samplePassword}
+						bind:confirmation={samplePasswordAgain}
+						fields={{ confirm_password: 'The passwords do not match.' }}
+					/>
+				</Row>
 				<TextField
 					label="Connection name"
 					name="connection_name"
@@ -798,7 +814,7 @@ Every component with its variants, on sample data. Served only by the dev server
 				text="Ignore"
 				items={sampleMenu}
 				disabled
-				title="Select issues to change them together"
+				title={selectionProblem(0)}
 			/>
 		</Row>
 	</Section>
@@ -869,6 +885,10 @@ Every component with its variants, on sample data. Served only by the dev server
 		</Row>
 		<Row caption="Time: the distance, the exact time in the tooltip">
 			<Time at="2026-11-20T10:00:00Z" />
+		</Row>
+		<Row caption="Time without a time: missing, muted (— by default)">
+			<Time at={null} />
+			<Time at={null} missing="never" />
 		</Row>
 	</Section>
 
@@ -1021,11 +1041,11 @@ Every component with its variants, on sample data. Served only by the dev server
 		{/snippet}
 		<Card>
 			<Breadcrumbs
-				items={[
+				parents={[
 					{ label: 'Projects', href: '#breadcrumbs' },
-					{ label: 'backend', href: '#breadcrumbs-backend' },
-					{ label: 'Installation', href: '#breadcrumbs-setup' }
+					{ label: 'backend', href: '#breadcrumbs-backend' }
 				]}
+				current="Installation"
 			/>
 			<PageHeading title="Connect backend" tabTitle={false} />
 		</Card>
@@ -1078,6 +1098,9 @@ Every component with its variants, on sample data. Served only by the dev server
 					<p>100% (the default) means no limit of its own.</p>
 				</Notice>
 			</div>
+		</Row>
+		<Row caption="LoadFailure: a list's rows could not load, above its table" wide>
+			<LoadFailure failure={new Error('')} message="The logs could not load." />
 		</Row>
 		<Row
 			caption="Active filters: a chip per field with a × for the whole filter, a × inside each of several values, then Clear all"
@@ -1314,7 +1337,7 @@ Every component with its variants, on sample data. Served only by the dev server
 
 	<Section title="Filters" id="filters">
 		<Row
-			caption="FilterBar with FilterPicker (projects, levels: a Picker of badges), SearchField and DateRange (a month calendar: the first day, then the last)"
+			caption="FilterBar with FilterPicker (projects, levels: a Picker of badges), SearchField and DateRange (a month calendar: the first day, then the last), each with a ClearButton × once it has a value; on a list they write its address (no onchange; SearchField param)"
 			wide
 		>
 			<FilterBar label="Sample filters">
@@ -1403,14 +1426,12 @@ Every component with its variants, on sample data. Served only by the dev server
 		>
 			<GoogleSignInButton next="/issues" />
 		</Row>
-		<Row caption="ActionList and ActionRow: rows that open a dialog (the account's Security)" wide>
+		<Row
+			caption="ActionList and ActionRow: rows that open a dialog (the account's Security); SignInActivityRow opens the viewer's sessions and sign-ins"
+			wide
+		>
 			<ActionList title="Security">
-				<ActionRow
-					icon="sessions"
-					label="Sessions and sign-ins"
-					description="Where you are signed in, every attempt and Google"
-					onclick={() => (sampleNarrowDialog = true)}
-				/>
+				<SignInActivityRow changeable />
 				<ActionRow
 					icon="password"
 					label="Change password"
@@ -1440,23 +1461,10 @@ Every component with its variants, on sample data. Served only by the dev server
 		</Row>
 		<Row caption="BulkBar: above a list with checkboxes, the count checked or why not yet" wide>
 			<BulkBar count={3}>
-				<ConfirmButton
-					confirm={{
-						title: 'Delete logs',
-						message: 'Delete 3 selected logs?',
-						confirmLabel: 'Delete'
-					}}
-					action={pause}
-				>
-					Delete
-				</ConfirmButton>
+				<ConfirmButton confirm={logsDeleteConfirmation(3)} action={pause}>Delete</ConfirmButton>
 			</BulkBar>
-			<BulkBar count={0} problem="Select logs to delete them">
-				<ConfirmButton
-					confirm={{ title: 'Delete logs', message: '', confirmLabel: 'Delete' }}
-					action={pause}
-					disabled
-				>
+			<BulkBar count={0} problem={logsSelectionProblem(0)}>
+				<ConfirmButton confirm={logsDeleteConfirmation(0)} action={pause} disabled>
 					Delete
 				</ConfirmButton>
 			</BulkBar>
@@ -1729,10 +1737,10 @@ Every component with its variants, on sample data. Served only by the dev server
 
 	<Section title="Status page">
 		<div class="rounded-card border border-dashed border-border">
-			<StatusPage />
+			<StatusPage tabTitle={false} />
 		</div>
 		<div class="rounded-card border border-dashed border-border">
-			<StatusPage status={403} detail="issue k3x9q2mf is not in your projects" />
+			<StatusPage status={403} detail="issue k3x9q2mf is not in your projects" tabTitle={false} />
 		</div>
 	</Section>
 </div>

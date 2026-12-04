@@ -13,7 +13,11 @@ import {
 	keptFacts,
 	errorsKept,
 	paletteName,
+	pauseToggle,
+	projectFormValues,
 	projectInput,
+	projectState,
+	setProjectActive,
 	bySize,
 	usageSegments
 } from './projects.ts';
@@ -46,6 +50,44 @@ describe('deleting a project', () => {
 
 		expect(url).toBe('/api/ui/delete_project');
 		expect(JSON.parse(init?.body as string)).toEqual({ project: '12345678' });
+	});
+});
+
+describe('pausing a project', () => {
+	it('sends the new state', async () => {
+		fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+
+		await setProjectActive({ id: 12345678, name: 'mobile' }, false);
+
+		const [url, init] = fetchMock.mock.calls[0];
+
+		expect(url).toBe('/api/ui/set_project_active');
+		expect(JSON.parse(init?.body as string)).toEqual({ project: '12345678', active: false });
+	});
+
+	it('shows the state and the action that switches it', () => {
+		expect(projectState(true)).toEqual({ label: 'Paused', tone: 'muted' });
+		expect(projectState(false)).toEqual({ label: 'Active', tone: 'success' });
+		expect(pauseToggle(true)).toEqual({ label: 'Resume recording', icon: 'resume' });
+		expect(pauseToggle(false)).toEqual({ label: 'Pause recording', icon: 'pause' });
+	});
+});
+
+describe('projectFormValues', () => {
+	it('fills the form from a stored project', () => {
+		expect(
+			projectFormValues({
+				shown_color: '#123456',
+				log_levels: null,
+				disk_share: 40,
+				allowed_origins: ['https://app.example.com', 'https://*.example.com']
+			})
+		).toEqual({
+			color: '#123456',
+			logLevels: [],
+			diskShare: 40,
+			allowedOrigins: 'https://app.example.com, https://*.example.com'
+		});
 	});
 });
 

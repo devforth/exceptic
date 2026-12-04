@@ -16,6 +16,7 @@
 	import { doneMessage, selectionProblem, type IssueAction } from '#lib/components/issueActions.ts';
 	import { issueStatusTitle, statusLabel, statusRowTone } from '#lib/components/issueStatus.ts';
 	import LevelBadge from '#lib/components/LevelBadge.svelte';
+	import LoadFailure from '#lib/components/LoadFailure.svelte';
 	import PageHeading from '#lib/components/PageHeading.svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import SearchField from '#lib/components/SearchField.svelte';
@@ -28,13 +29,12 @@
 	import { showChanged, shown } from '#lib/navigate.svelte.ts';
 	import { Pending } from '#lib/pending.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
-	import Notice from '#lib/components/Notice.svelte';
-	import { errorMessage } from '#lib/api/client.ts';
 	import { toast } from '#lib/toast.svelte.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 	import { columnSorts, issueChips, showsResolved, sortedBy, statusChange } from './issues.ts';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 
 	const results = new Pending(() => data.results);
 	const issues = $derived(results.value?.rows ?? []);
@@ -79,41 +79,21 @@
 <PageHeading title="Issues" />
 
 <FilterBar label="Issue filters">
-	<FilterPicker
-		kind="project"
-		options={data.projectNames}
-		selected={shown('project', data.filters.project)}
-		onchange={(project: string[]) => showChanged(url, { project })}
-	/>
+	<FilterPicker kind="project" options={data.projectNames} selected={data.filters.project} />
 	<Select
 		label="Status"
 		value={shown('status', data.filters.status)}
 		options={statusOptions}
 		onchange={(status: string) => showChanged(url, statusChange(status), { shown: { status } })}
 	/>
-	<FilterPicker
-		kind="level"
-		options={data.levelChoices}
-		selected={shown('level', data.filters.level)}
-		onchange={(level: string[]) => showChanged(url, { level })}
-	/>
-	<SearchField
-		value={shown('query', data.filters.query)}
-		label="Search title or location"
-		onchange={(query: string, now: boolean) => showChanged(url, { query }, { typing: true, now })}
-	/>
-	<DateRange
-		from={shown('from', data.filters.from)}
-		to={shown('to', data.filters.to)}
-		onchange={(from: string, to: string) => showChanged(url, { from, to })}
-	/>
+	<FilterPicker kind="level" options={data.levelChoices} selected={data.filters.level} />
+	<SearchField param="query" value={data.filters.query} label="Search title or location" />
+	<DateRange from={data.filters.from} to={data.filters.to} />
 </FilterBar>
 
 <ActiveFilters chips={issueChips(url, data.filters)} clear={cleared(url)} />
 
-{#if results.failure}
-	<Notice tone="error" alert>{errorMessage(results.failure, 'The issues could not load.')}</Notice>
-{/if}
+<LoadFailure failure={results.failure} message="The issues could not load." />
 
 {#if issues.length > 0}
 	<BulkBar count={selectedIds.length} problem={selectionProblem(selectedIds.length)}>
@@ -157,9 +137,7 @@
 		{:else if column.key === 'lastSeen'}
 			<Time at={issue.last_seen} />
 		{:else if column.key === 'resolved'}
-			{#if issue.resolved_at}<Time at={issue.resolved_at} />{:else}<span class="text-muted">
-					—
-				</span>{/if}
+			<Time at={issue.resolved_at} />
 		{:else}
 			<span class="flex items-center gap-2">
 				<AgentCopyButton request={issue.mcp_reference ?? ''} />
@@ -181,7 +159,5 @@
 		perPage={data.perPage}
 		total={results.value.total}
 		more={results.value.more}
-		href={(number: number) => changed(url, { page: number > 1 ? String(number) : null })}
-		onperpage={(perPage: number) => showChanged(url, { per_page: String(perPage) }, { now: true })}
 	/>
 {/if}

@@ -8,7 +8,7 @@ input for any other color and then shows it, and the project's badge in the chos
 <script lang="ts">
 	import { projectPalette } from '#lib/api/catalog.gen.ts';
 	import Badge from '#lib/components/Badge.svelte';
-	import Hint from '#lib/components/Hint.svelte';
+	import ChoiceGroup from '#lib/components/ChoiceGroup.svelte';
 	import Icon from '#lib/components/Icon.svelte';
 	import { paletteName } from '#lib/projects.ts';
 
@@ -36,14 +36,7 @@ input for any other color and then shows it, and the project's badge in the chos
 		'has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-accent';
 </script>
 
-<fieldset
-	class="flex min-w-0 flex-col gap-2.5"
-	aria-describedby={error ? `${id}-error` : undefined}
->
-	<legend class={hideLegend ? 'sr-only' : 'mb-2 flex items-center gap-1.25 text-label text-muted'}>
-		Color
-		{#if hint && !hideLegend}<Hint text={hint} />{/if}
-	</legend>
+<ChoiceGroup legend="Color" hint={hideLegend ? undefined : hint} {error} {hideLegend}>
 	<div class="flex flex-wrap items-center gap-2">
 		{#each projectPalette as entry (entry.color)}
 			<label
@@ -83,10 +76,7 @@ input for any other color and then shows it, and the project's badge in the chos
 			{#if custom}<Icon name="check" size={14} />{/if}
 		</label>
 	</div>
-	<p class="flex items-center gap-1.5 text-xs text-muted">
+	<p class="mt-2.5 flex items-center gap-1.5 text-xs text-muted">
 		Preview: <Badge tone="project" label={name || 'project'} color={value} />
 	</p>
-	{#if error}
-		<p id="{id}-error" class="text-xs text-error">{error}</p>
-	{/if}
-</fieldset>
+</ChoiceGroup>

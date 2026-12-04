@@ -1,15 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
 	addDays,
 	addMonths,
 	dayName,
+	dayStart,
 	monthTitle,
 	monthWeeks,
 	rangeText,
+	today,
 	weekdayOf
 } from './dates.ts';
 
 describe('dates', () => {
+	it('gives the start of a day and today in UTC', () => {
+		expect(dayStart('2026-11-20')).toBe('2026-11-20T00:00:00.000Z');
+		vi.useFakeTimers({ now: Date.parse('2026-11-20T23:30:00Z') });
+		expect(today()).toBe('2026-11-20');
+		vi.useRealTimers();
+	});
+
 	it('moves by days and months across month and year ends', () => {
 		expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
 		expect(addDays('2026-03-01', -1)).toBe('2026-02-28');

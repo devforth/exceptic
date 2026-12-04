@@ -3,10 +3,10 @@ The first admin: shown by the login page after a login with ADMIN_EMAIL and ADMI
 the server has no admin. The server creates the admin and logs them in; a full load opens the app.
 -->
 <script lang="ts">
-	import { limits } from '#lib/api/catalog.gen.ts';
 	import { send } from '#lib/api/client.ts';
 	import { formClasses } from '#lib/components/field.ts';
 	import FormActions from '#lib/components/FormActions.svelte';
+	import NewPasswordFields from '#lib/components/NewPasswordFields.svelte';
 	import TextField from '#lib/components/TextField.svelte';
 	import { FormState } from '#lib/form.svelte.ts';
 
@@ -40,28 +40,6 @@ the server has no admin. The server creates the admin and logs them in; a full l
 		autofocus
 		error={form.fields.email}
 	/>
-	<TextField
-		label="Password"
-		name="password"
-		type="password"
-		bind:value={password}
-		note="at least {limits.minPassword} characters"
-		minlength={limits.minPassword}
-		maxlength={limits.maxPassword}
-		autocomplete="new-password"
-		required
-		error={form.fields.password}
-	/>
-	<TextField
-		label="Repeat the password"
-		name="confirm_password"
-		type="password"
-		bind:value={confirmation}
-		minlength={limits.minPassword}
-		maxlength={limits.maxPassword}
-		autocomplete="new-password"
-		required
-		error={form.fields.confirm_password}
-	/>
+	<NewPasswordFields bind:password bind:confirmation fields={form.fields} />
 	<FormActions {form} stretch>Create admin</FormActions>
 </form>

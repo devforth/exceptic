@@ -1,6 +1,7 @@
 // The actions on issues (IssueActions.svelte): which an issue offers, the question each asks
 // and what is said once done. One issue (its page) or the checked ones of the list.
 import { choices, maxActionIssues } from '#lib/api/catalog.gen.ts';
+import { countOf, doneOf, formatCount, plural, selectedOf } from '#lib/format.ts';
 import type { IconName } from '#lib/icons.ts';
 import type { ButtonVariant } from './button.ts';
 import type { Confirmation } from './confirm.ts';
@@ -35,10 +36,10 @@ export const ignoreOptions: IgnoreOption[] = [
 		ending: ` for ${durations[name]}`
 	})),
 	...eventCounts.map((count) => ({
-		label: `Until ${count.toLocaleString('en-US')} more events`,
+		label: `Until ${countOf(count, 'more events')}`,
 		icon: 'count' as const,
 		bound: { ignore_until_events: count },
-		ending: ` until it happens ${count.toLocaleString('en-US')} more times`
+		ending: ` until it happens ${formatCount(count)} more times`
 	}))
 ];
 
@@ -79,13 +80,6 @@ export function actionsFor(status: string | undefined, canDelete: boolean): Issu
 	return [...actions];
 }
 
-/** "this issue", or "3 selected issues". */
-function target(count: number | undefined): string {
-	if (count === undefined) return 'this issue';
-
-	return `${count} selected ${count === 1 ? 'issue' : 'issues'}`;
-}
-
 /**
  * The question before an action on one issue (count undefined) or on the checked ones; an
  * ignore says how long.
@@ -95,7 +89,7 @@ export function confirmationOf(
 	count?: number,
 	ignore: IgnoreOption = ignoreOptions[0]
 ): Confirmation {
-	const what = target(count);
+	const what = selectedOf(count, 'issues');
 	const until = ignore.ending ? ' until then' : '';
 	const messages: Record<IssueAction, string> = {
 		resolve: `Resolve ${what}? If the error happens again, it is reopened.`,
@@ -105,7 +99,7 @@ export function confirmationOf(
 	};
 
 	return {
-		title: `${labels[action]} ${count === undefined || count === 1 ? 'issue' : 'issues'}`,
+		title: `${labels[action]} ${plural(count ?? 1, 'issues')}`,
 		message: messages[action],
 		confirmLabel: labels[action],
 		tone: action === 'delete' ? 'danger' : 'primary'
@@ -114,7 +108,7 @@ export function confirmationOf(
 
 /** What the toast says once done: "Issue resolved.", "3 issues ignored.". */
 export function doneMessage(action: IssueAction, count: number): string {
-	return count === 1 ? `Issue ${done[action]}.` : `${count} issues ${done[action]}.`;
+	return doneOf(count, 'issues', done[action]);
 }
 
 /** Why the checked issues cannot be changed together, if they cannot. */

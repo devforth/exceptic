@@ -1,24 +1,15 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
 	import Breadcrumbs from '#lib/components/Breadcrumbs.svelte';
+	import { section } from '#lib/nav.ts';
 	import PageHeading from '#lib/components/PageHeading.svelte';
 	import ConnectionForm from '../ConnectionForm.svelte';
-	import { session } from '#lib/session.svelte.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 </script>
 
-<Breadcrumbs
-	items={[
-		{ label: 'Notifications', href: resolve('/(app)/notifications') },
-		{ label: 'Add connection', href: resolve('/(app)/notifications/new') }
-	]}
-/>
+<Breadcrumbs parents={[section('notifications')]} current="Add connection" />
 <PageHeading title="Add connection" />
 
-<ConnectionForm
-	defaults={data.defaults}
-	projects={data.projects}
-	viewerAll={session.current.all_projects}
-/>
+<ConnectionForm defaults={data.defaults} projects={data.projects} />

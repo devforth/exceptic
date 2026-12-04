@@ -10,14 +10,14 @@ With a temporary password it is the only page open, and only the password form s
 	import ActionList from '#lib/components/ActionList.svelte';
 	import ActionRow from '#lib/components/ActionRow.svelte';
 	import Card from '#lib/components/Card.svelte';
-	import Dialog from '#lib/components/Dialog.svelte';
 	import { narrowFormClasses } from '#lib/components/field.ts';
 	import FormActions from '#lib/components/FormActions.svelte';
 	import FormDialog from '#lib/components/FormDialog.svelte';
 	import Notice from '#lib/components/Notice.svelte';
 	import PageHeading from '#lib/components/PageHeading.svelte';
 	import RoleBadge from '#lib/components/RoleBadge.svelte';
-	import SignInActivity from '#lib/components/SignInActivity.svelte';
+	import NewPasswordFields from '#lib/components/NewPasswordFields.svelte';
+	import SignInActivityRow from '#lib/components/SignInActivityRow.svelte';
 	import TextField from '#lib/components/TextField.svelte';
 	import { FormState } from '#lib/form.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
@@ -40,7 +40,6 @@ With a temporary password it is the only page open, and only the password form s
 		}
 	}
 
-	let activityOpen = $state(false);
 	let passwordOpen = $state(false);
 	let current = $state('');
 	let password = $state('');
@@ -89,28 +88,12 @@ With a temporary password it is the only page open, and only the password form s
 		required
 		error={passwordForm.fields.current_password}
 	/>
-	<TextField
+	<NewPasswordFields
+		bind:password
+		bind:confirmation
+		fields={passwordForm.fields}
 		label="New password"
-		name="password"
-		type="password"
-		bind:value={password}
-		note="at least {limits.minPassword} characters"
-		minlength={limits.minPassword}
-		maxlength={limits.maxPassword}
-		autocomplete="new-password"
-		required
-		error={passwordForm.fields.password}
-	/>
-	<TextField
-		label="Repeat the new password"
-		name="confirm_password"
-		type="password"
-		bind:value={confirmation}
-		minlength={limits.minPassword}
-		maxlength={limits.maxPassword}
-		autocomplete="new-password"
-		required
-		error={passwordForm.fields.confirm_password}
+		repeatLabel="Repeat the new password"
 	/>
 	<p class="text-xs text-muted">
 		Your other sessions are logged out; your connected coding agents keep working.
@@ -147,12 +130,7 @@ With a temporary password it is the only page open, and only the password form s
 
 	<ActionList title="Security">
 		<ActionRow icon="password" label="Change password" onclick={openPassword} />
-		<ActionRow
-			icon="sessions"
-			label="Sessions and sign-ins"
-			description="Where you are signed in, every attempt and Google"
-			onclick={() => (activityOpen = true)}
-		/>
+		<SignInActivityRow changeable />
 	</ActionList>
 
 	<FormDialog
@@ -164,7 +142,4 @@ With a temporary password it is the only page open, and only the password form s
 	>
 		{@render passwordFields()}
 	</FormDialog>
-	<Dialog title="Sessions and sign-ins" bind:open={activityOpen} size="wide">
-		{#if activityOpen}<SignInActivity changeable />{/if}
-	</Dialog>
 {/if}

@@ -2,7 +2,8 @@
 
 const minute = 60_000;
 const hour = 60 * minute;
-const day = 24 * hour;
+/** The length of a day in milliseconds. */
+export const dayMs = 24 * hour;
 
 /** "just now", "5m ago", "3h ago", "2d ago", then the date; a time to come reads "in 4m". */
 export function timeAgo(iso: string, now = Date.now()): string {
@@ -15,8 +16,8 @@ export function timeAgo(iso: string, now = Date.now()): string {
 
 	if (elapsed < minute) return 'just now';
 	if (elapsed < hour) return `${Math.floor(elapsed / minute)}m ago`;
-	if (elapsed < day) return `${Math.floor(elapsed / hour)}h ago`;
-	if (elapsed < 30 * day) return `${Math.floor(elapsed / day)}d ago`;
+	if (elapsed < dayMs) return `${Math.floor(elapsed / hour)}h ago`;
+	if (elapsed < 30 * dayMs) return `${Math.floor(elapsed / dayMs)}d ago`;
 
 	return iso.slice(0, 10);
 }
@@ -109,9 +110,35 @@ export function sharePercent(part: number, whole: number): string {
 	return `${Math.round(exact)}%`;
 }
 
+/** A count as the app writes numbers: "50,000". */
+export function formatCount(count: number): string {
+	return count.toLocaleString('en-US');
+}
+
+/** The kind, given plural, for this count: "logs", or "log" for 1. */
+export function plural(count: number, kind: string): string {
+	return count === 1 ? kind.replace(/s$/, '') : kind;
+}
+
 /** A count of a kind, "50,000 logs" or "1 envelope". */
 export function countOf(count: number, kind: string): string {
-	return `${count.toLocaleString('en-US')} ${count === 1 ? kind.replace(/s$/, '') : kind}`;
+	return `${formatCount(count)} ${plural(count, kind)}`;
+}
+
+/** What an action is about: "this log" uncounted, else "1 selected log", "3 selected logs". */
+export function selectedOf(count: number | undefined, kind: string): string {
+	if (count === undefined) return `this ${plural(1, kind)}`;
+
+	return `${formatCount(count)} selected ${plural(count, kind)}`;
+}
+
+/** What a toast says once done: "Log deleted.", "12 logs deleted.". */
+export function doneOf(count: number, kind: string, verb: string): string {
+	if (count !== 1) return `${countOf(count, kind)} ${verb}.`;
+
+	const one = plural(1, kind);
+
+	return `${one[0].toUpperCase()}${one.slice(1)} ${verb}.`;
 }
 
 /** A browser as people name it, from its User-Agent: "Chrome on Linux"; "" for none. */

@@ -2,7 +2,8 @@
 @component
 The page of an address the viewer cannot open: 404, it does not exist; 403, it exists but
 belongs to a project they do not have or their role may not open it (detail: the
-server's reason).
+server's reason); also the title of the browser tab, unless tabTitle is false (a sample on
+the design-system page).
 -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
@@ -10,7 +11,11 @@ server's reason).
 	import { titleClasses } from './heading.ts';
 	import PageTitle from './PageTitle.svelte';
 
-	let { status = 404, detail }: { status?: 403 | 404; detail?: string } = $props();
+	let {
+		status = 404,
+		detail,
+		tabTitle = true
+	}: { status?: 403 | 404; detail?: string; tabTitle?: boolean } = $props();
 
 	const texts = {
 		403: {
@@ -22,7 +27,9 @@ server's reason).
 	const shown = $derived(texts[status]);
 </script>
 
-<PageTitle title={shown.title} />
+{#if tabTitle}
+	<PageTitle title={shown.title} />
+{/if}
 
 <section class="flex min-h-[70vh] flex-col items-center justify-center gap-2 text-center">
 	<p class="text-display leading-none font-bold text-muted">{status}</p>

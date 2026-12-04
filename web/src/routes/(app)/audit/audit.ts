@@ -9,6 +9,7 @@ import {
 	readProjects,
 	readText
 } from '#lib/filters.ts';
+import type { ProjectRef } from '#lib/components/projectsChoice.ts';
 
 type Resource = (typeof choices.list_audit.resource)[number];
 type Action = (typeof choices.list_audit.action)[number];
@@ -27,7 +28,7 @@ export type AuditFilters = {
 /** ?resource=…&action=…&project=…&user=…&query=…&from=…&to=…: only known values are kept. */
 export function readAuditFilters(
 	params: URLSearchParams,
-	projects: readonly { id: number; name: string }[]
+	projects: readonly ProjectRef[]
 ): AuditFilters {
 	return {
 		resource: readChoices(params, 'resource', choices.list_audit.resource),

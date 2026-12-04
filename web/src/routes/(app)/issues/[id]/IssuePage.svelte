@@ -12,6 +12,7 @@
 	import CopyButton from '#lib/components/CopyButton.svelte';
 	import Details from '#lib/components/Details.svelte';
 	import Facts from '#lib/components/Facts.svelte';
+	import { sectionTitleClasses } from '#lib/components/heading.ts';
 	import IssueActions from '#lib/components/IssueActions.svelte';
 	import { doneMessage, type IssueAction } from '#lib/components/issueActions.ts';
 	import LevelBadge from '#lib/components/LevelBadge.svelte';
@@ -24,9 +25,10 @@
 	import type { TableColumn } from '#lib/components/table.ts';
 	import Time from '#lib/components/Time.svelte';
 	import { clockTime } from '#lib/format.ts';
-	import { withQuery } from '#lib/nav.ts';
+	import { issueEventHref, issuesWith, logsWith, section } from '#lib/nav.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 	import ExceptionCard from './ExceptionCard.svelte';
 	import {
@@ -35,11 +37,12 @@
 		eventsShownText,
 		notStoredText,
 		type EventDetails,
+		type StatusChange,
 		type IssueDetails
 	} from './issue.ts';
 	import StatusHistory from './StatusHistory.svelte';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 
 	const details = $derived(data.details);
 	const issue = $derived(details.issue);
@@ -47,16 +50,13 @@
 	const history = $derived(details.history ?? []);
 	const canAdminister = $derived(session.current.can_administer);
 
-	const issuesHref = resolve('/(app)/issues');
 	const issueHref = $derived(resolve('/(app)/issues/[id]', { id: issue.id }));
-	const issuesWith = (params: Record<string, string>) => withQuery(issuesHref, params);
-	const eventHref = (eventId: string) => withQuery(issueHref, { event: eventId });
 
 	async function acted(action: IssueAction) {
 		toast.show(doneMessage(action, 1));
 
 		if (action === 'delete') {
-			await goto(issuesHref);
+			await goto(resolve('/(app)/issues'));
 		} else {
 			// The status, the buttons, the history and the menu's count.
 			await invalidateAll();
@@ -179,12 +179,11 @@
 	</Table>
 {/snippet}
 
-<Breadcrumbs
-	items={[
-		{ label: 'Issues', href: issuesHref },
-		{ label: issue.title, href: issueHref }
-	]}
-/>
+<Breadcrumbs parents={[section('issues')]} current={issue.title} />
+
+{#snippet lastChange(change: StatusChange)}{changeAuthor(change)} · <Time
+		at={change.created_at}
+	/>{/snippet}
 
 {#snippet locationLine()}{issue.location}{/snippet}
 
@@ -213,7 +212,7 @@
 			/>
 			{#if history[0]}
 				<span class="text-xs text-muted">
-					{changeAuthor(history[0])} · <Time at={history[0].created_at} />
+					{@render lastChange(history[0])}
 				</span>
 			{/if}
 		{:else if fact.key === 'events'}
@@ -255,7 +254,7 @@
 <div class="flex flex-col gap-4">
 	{#if event}
 		<section>
-			<h2 class="text-h2 font-bold">Event <code class="text-sm">{event.event_id}</code></h2>
+			<h2 class={sectionTitleClasses}>Event <code class="text-sm">{event.event_id}</code></h2>
 			{#if event.thinned}
 				<Notice tone="info">
 					Details of this old event (breadcrumbs, request, user, tags, contexts, extra, local
@@ -284,7 +283,7 @@
 					{:else if event.trace_has_logs}
 						<Button
 							variant="link"
-							href={withQuery(resolve('/(app)/logs'), { trace_id: event.trace_id ?? '' })}
+							href={logsWith({ trace_id: event.trace_id ?? '' })}
 							title="Logs of this trace"
 						>
 							<code>{event.trace_id}</code>
@@ -322,7 +321,7 @@
 			{#snippet summary()}
 				<span class="inline-flex items-center gap-2">
 					<StatusBadge status={history[0].to} />
-					<span>{changeAuthor(history[0])} · <Time at={history[0].created_at} /></span>
+					<span>{@render lastChange(history[0])}</span>
 				</span>
 			{/snippet}
 			<StatusHistory issueId={issue.id} {history} createdAt={issue.first_seen} />
@@ -343,7 +342,7 @@
 				>
 					{#snippet cell(row: EventRow, column: EventColumn)}
 						{#if column.key === 'event'}
-							<Button variant="link" href={eventHref(row.event_id)}>
+							<Button variant="link" href={issueEventHref(issue.id, row.event_id)}>
 								<code>{row.event_id.slice(0, 8)}</code>
 							</Button>
 						{:else if column.key === 'received'}

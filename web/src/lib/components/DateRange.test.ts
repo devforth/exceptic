@@ -3,6 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DateRange from './DateRange.svelte';
 
+const navigation = vi.hoisted(() => ({ goto: vi.fn(() => Promise.resolve()) }));
+const state = vi.hoisted(() => ({ page: { url: new URL('http://localhost/logs') } }));
+
+vi.mock('$app/navigation', () => ({ goto: navigation.goto }));
+vi.mock('$app/state', () => ({ page: state.page }));
+
 beforeEach(() => {
 	vi.useFakeTimers({ toFake: ['Date'] });
 	vi.setSystemTime(new Date('2026-11-23T12:00:00Z'));
@@ -172,5 +178,26 @@ describe('DateRange', () => {
 			expect(calendar()).toBeNull();
 			expect(document.activeElement).toBe(field);
 		}
+	});
+});
+
+describe('DateRange in the address', () => {
+	it('shows the chosen days at once and writes them into the list address', async () => {
+		state.page.url = new URL('http://localhost/logs?level=error&page=3');
+		render(DateRange, { from: '', to: '' });
+
+		await userEvent.click(screen.getByRole('button', { name: /^Date range/ }));
+		await userEvent.click(day('Friday, 20 November 2026'));
+		await userEvent.click(day('Monday, 23 November 2026'));
+
+		expect(screen.getByRole('button', { name: 'Date range: 20 Nov – 23 Nov' })).toBeTruthy();
+		await vi.waitFor(
+			() =>
+				expect(navigation.goto).toHaveBeenLastCalledWith(
+					'/logs?level=error&from=2026-11-20&to=2026-11-23',
+					{ reset: false, replace: false }
+				),
+			{ timeout: 2000 }
+		);
 	});
 });
