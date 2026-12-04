@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/devforth/exceptic/internal/server"
+
+	"golang.org/x/oauth2"
 )
 
 func TestClientIDURL(t *testing.T) {
@@ -157,7 +159,7 @@ func TestClientMetadataDocument(t *testing.T) {
 		"/large.json":      `{"client_id":"https://example.com/large.json","client_name":"` + strings.Repeat("x", 6000) + `"}`,
 	})
 
-	params := url.Values{"client_id": {clientID}, "redirect_uri": {redirect}, "response_type": {"code"}, "code_challenge_method": {"S256"}, "code_challenge": {pkceChallenge(testVerifier)}}
+	params := url.Values{"client_id": {clientID}, "redirect_uri": {redirect}, "response_type": {"code"}, "code_challenge_method": {"S256"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(testVerifier)}}
 	request := httptest.NewRequest(http.MethodGet, "https://errors.example.com/oauth/authorize", nil)
 	checked, err := authorization.CheckRequest(context.Background(), request, params)
 

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"io"
 	"net/url"
 	"regexp"
@@ -260,9 +261,12 @@ func newTokenDecoder(payload []byte) *jsontext.Decoder {
 	return jsontext.NewDecoder(bytes.NewReader(payload), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
 }
 
+// tokenWriting writes compactly, without HTML escaping: the scrubbed output and the copy it is compared with.
+var tokenWriting = []jsontext.Options{jsontext.EscapeForHTML(false), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)}
+
 // newTokenEncoder writes a token stream compactly, without HTML escaping.
 func newTokenEncoder(output io.Writer) *jsontext.Encoder {
-	return jsontext.NewEncoder(output, jsontext.EscapeForHTML(false), jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	return jsontext.NewEncoder(output, tokenWriting...)
 }
 
 // scrubJSON returns payload with credentials replaced, read and written as one
@@ -1023,17 +1027,9 @@ func hasValueMember(object jsontext.Value) bool {
 	return false
 }
 
+// writeJSON writes a decoded tree into the stream, objects' names sorted as encoding/json sorts them.
 func writeJSON(encoder *jsontext.Encoder, value any) error {
-	var output bytes.Buffer
-
-	writer := json.NewEncoder(&output)
-	writer.SetEscapeHTML(false)
-
-	if err := writer.Encode(value); err != nil {
-		return err
-	}
-
-	return encoder.WriteValue(bytes.TrimRight(output.Bytes(), "\n"))
+	return jsonv2.MarshalEncode(encoder, value, jsonv2.Deterministic(true))
 }
 
 // scrubText removes credentials from a string of a payload: a JSON document
@@ -1226,17 +1222,17 @@ func scrubJSONText(text string) (string, bool) {
 	}
 
 	// Both are written the same way, so they differ only where a value was replaced.
-	var compact bytes.Buffer
+	compact, written := jsontext.Value(trimmed), bytes.TrimRight(scrubbed.Bytes(), "\n")
 
-	if value, err := newTokenDecoder([]byte(trimmed)).ReadValue(); err != nil || newTokenEncoder(&compact).WriteValue(value) != nil {
+	if compact.Format(tokenWriting...) != nil {
 		return "", false
 	}
 
-	if bytes.Equal(scrubbed.Bytes(), compact.Bytes()) {
+	if bytes.Equal(written, compact) {
 		return text, true
 	}
 
-	return string(bytes.TrimRight(scrubbed.Bytes(), "\n")), true
+	return string(written), true
 }
 
 // scrubQuotedPairs replaces the value of every "key": value pair of JSON,

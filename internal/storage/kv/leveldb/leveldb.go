@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 	"syscall"
 
 	"github.com/syndtr/goleveldb/leveldb"
@@ -202,22 +200,22 @@ func liveBytes(iterator kv.Iterator) (int64, error) {
 // not data, and their size rises and falls as they rotate.
 var infoLogs = []string{"LOG", "LOG.old"}
 
-// Size sums the database files in use (tables, the journal, the manifest);
-// in memory, the keys and values.
+// Size sums the files in use: the current version's tables (not those a compaction replaced
+// and goleveldb has not deleted yet) and the journal and manifest; in memory, the keys and values.
 func (engine *levelEngine) Size() (int64, error) {
 	if engine.dir == "" {
 		return liveBytes(engine.Iterate(nil, nil))
 	}
 
-	live, err := engine.liveTables()
+	var stats leveldb.DBStats
 
-	if err != nil {
+	if err := engine.db.Stats(&stats); err != nil {
 		return 0, err
 	}
 
-	var total int64
+	total := stats.LevelSizes.Sum()
 
-	err = filepath.WalkDir(engine.dir, func(_ string, entry fs.DirEntry, err error) error {
+	err := filepath.WalkDir(engine.dir, func(_ string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			// A compaction may delete a file while walking.
 			if errors.Is(err, fs.ErrNotExist) {
@@ -227,12 +225,7 @@ func (engine *levelEngine) Size() (int64, error) {
 			return err
 		}
 
-		if entry.IsDir() || slices.Contains(infoLogs, entry.Name()) {
-			return nil
-		}
-
-		// A table a compaction replaced stays on disk until goleveldb's next version change.
-		if number, ok := tableNumber(entry.Name()); ok && !live[number] {
+		if entry.IsDir() || slices.Contains(infoLogs, entry.Name()) || isTable(entry.Name()) {
 			return nil
 		}
 
@@ -250,38 +243,11 @@ func (engine *levelEngine) Size() (int64, error) {
 	return total, err
 }
 
-// liveTables lists the numbers of the tables in use, from "N:size[...]" lines.
-func (engine *levelEngine) liveTables() (map[int64]bool, error) {
-	tables, err := engine.db.GetProperty("leveldb.sstables")
-
-	if err != nil {
-		return nil, err
-	}
-
-	live := map[int64]bool{}
-
-	for line := range strings.Lines(tables) {
-		var number, size int64
-
-		if count, _ := fmt.Sscanf(line, "%d:%d", &number, &size); count == 2 {
-			live[number] = true
-		}
-	}
-
-	return live, nil
-}
-
-// tableNumber reads "000123.ldb" (or the older ".sst").
-func tableNumber(name string) (int64, bool) {
+// isTable tells a table ("000123.ldb", or the older ".sst") by its extension.
+func isTable(name string) bool {
 	extension := filepath.Ext(name)
 
-	if extension != ".ldb" && extension != ".sst" {
-		return 0, false
-	}
-
-	number, err := strconv.ParseInt(strings.TrimSuffix(name, extension), 10, 64)
-
-	return number, err == nil
+	return extension == ".ldb" || extension == ".sst"
 }
 
 func (engine *levelEngine) Close() error { return engine.db.Close() }

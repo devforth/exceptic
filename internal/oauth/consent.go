@@ -77,13 +77,8 @@ func (authorization *Server) CheckRequest(ctx context.Context, r *http.Request, 
 // Approve issues a code for the agent to act as userID (the user who
 // allowed it) and returns where to send the browser.
 func (authorization *Server) Approve(ctx context.Context, r *http.Request, request Request, userID string) (string, error) {
-	code, err := newSecret("")
-
-	if err != nil {
-		return "", err
-	}
-
-	err = authorization.Store.CreateOAuthCode(ctx, secret.Hash(code), store.OAuthCode{
+	code := newSecret("")
+	err := authorization.Store.CreateOAuthCode(ctx, secret.Hash(code), store.OAuthCode{
 		UserID: userID, ClientID: request.ClientID, ClientName: request.ClientName, RedirectURI: request.RedirectURI, CodeChallenge: request.CodeChallenge,
 		ExpiresAt: authorization.now().Add(codeTTL),
 	}, authorization.now())

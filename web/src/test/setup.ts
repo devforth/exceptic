@@ -31,3 +31,14 @@ if (!Element.prototype.animate) {
 	};
 	Element.prototype.getAnimations = () => [];
 }
+
+// Media queries (Svelte's MediaQuery and prefersReducedMotion): none matches; a test stubs its own.
+if (!window.matchMedia) {
+	window.matchMedia = (query: string) =>
+		({
+			media: query,
+			matches: false,
+			addEventListener() {},
+			removeEventListener() {}
+		}) as unknown as MediaQueryList;
+}

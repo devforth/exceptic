@@ -3,7 +3,6 @@ The login, outside the app's shell: no menu and no session request. The server d
 to go after it (a local path only); a full load opens that page with a fresh session.
 -->
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { send } from '#lib/api/client.ts';
 	import Card from '#lib/components/Card.svelte';
@@ -32,8 +31,6 @@ to go after it (a local path only); a full load opens that page with a fresh ses
 	function focus(name: string) {
 		element?.querySelector<HTMLInputElement>(`input[name="${name}"]`)?.focus();
 	}
-
-	onMount(() => focus('email'));
 
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
@@ -74,7 +71,14 @@ to go after it (a local path only); a full load opens that page with a fresh ses
 			<SetupAdminForm />
 		{:else}
 			<form bind:this={element} onsubmit={submit} class={formClasses}>
-				<TextField label="Email" name="email" bind:value={email} autocomplete="username" required />
+				<TextField
+					label="Email"
+					name="email"
+					bind:value={email}
+					autocomplete="username"
+					required
+					autofocus
+				/>
 				<TextField
 					label="Password"
 					name="password"

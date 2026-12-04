@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/devforth/exceptic/internal/platform/config"
 
@@ -202,7 +201,8 @@ func checkBackupTarget(target, location string) (string, error) {
 		return "", err
 	}
 
-	if inside, err := filepath.Rel(location, resolved); err != nil || (inside != ".." && !strings.HasPrefix(inside, ".."+string(filepath.Separator))) {
+	// Lexical only: both paths have their symbolic links resolved above.
+	if inside, err := filepath.Rel(location, resolved); err != nil || filepath.IsLocal(inside) {
 		return "", fmt.Errorf("%s is inside the database", target)
 	}
 

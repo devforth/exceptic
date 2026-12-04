@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import TextField from './TextField.svelte';
 
@@ -27,5 +27,28 @@ describe('TextField', () => {
 		expect(input.className).toContain('font-mono');
 		expect(input.className).toContain('tracking-[.15em]');
 		expect(input.className).not.toContain('w-full');
+	});
+
+	it('shows and hides a password with the eye inside the field', async () => {
+		render(TextField, { label: 'Password', name: 'password', type: 'password' });
+
+		const input = screen.getByLabelText<HTMLInputElement>('Password');
+		const eye = screen.getByRole('button', { name: 'Show Password' });
+
+		expect(input.type).toBe('password');
+		expect(eye.getAttribute('aria-pressed')).toBe('false');
+
+		await fireEvent.click(eye);
+		expect(input.type).toBe('text');
+		expect(eye.getAttribute('aria-pressed')).toBe('true');
+
+		await fireEvent.click(eye);
+		expect(input.type).toBe('password');
+	});
+
+	it('has no eye in a field that is not a password', () => {
+		render(TextField, { label: 'Name', name: 'name' });
+
+		expect(screen.queryByRole('button')).toBeNull();
 	});
 });

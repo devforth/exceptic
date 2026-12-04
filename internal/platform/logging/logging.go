@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/term"
 )
 
 // Formats of LOG_FORMAT.
@@ -65,12 +67,21 @@ func New(file *os.File, format string, level slog.Leveler) *slog.Logger {
 	}
 }
 
-// isTerminal reports whether file is a terminal (a character device), not a
-// pipe or a file.
+// isTerminal reports whether file is a terminal, not a pipe, a file or /dev/null.
 func isTerminal(file *os.File) bool {
-	info, err := file.Stat()
+	return term.IsTerminal(int(file.Fd()))
+}
 
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+// terminalWidth is the number of columns of the terminal file is, 0 when
+// it is not one or the size is unknown.
+func terminalWidth(file *os.File) int {
+	width, _, err := term.GetSize(int(file.Fd()))
+
+	if err != nil {
+		return 0
+	}
+
+	return width
 }
 
 // Pretty is a slog handler for reading in a terminal; a Block record or a

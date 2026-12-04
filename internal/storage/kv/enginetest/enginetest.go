@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/devforth/exceptic/internal/storage/kv"
@@ -97,13 +98,16 @@ func Run(t *testing.T, open Open, persistent bool) {
 			return seen
 		}
 
+		lastFirst := slices.Clone(keys)
+		slices.Reverse(lastFirst)
+
 		for name, test := range map[string]struct {
 			lower, upper []byte
 			newest       bool
 			want         []string
 		}{
 			"all":                {nil, nil, false, keys},
-			"all, last first":    {nil, nil, true, reversed(keys)},
+			"all, last first":    {nil, nil, true, lastFirst},
 			"from a, before b":   {[]byte("a"), []byte("b"), false, []string{"a", "a\x00", "ab", "a\xff"}},
 			"from a, last first": {[]byte("a"), []byte("b"), true, []string{"a\xff", "ab", "a\x00", "a"}},
 			"empty range":        {[]byte("c"), []byte("d"), false, nil},
@@ -351,14 +355,4 @@ func expect(t *testing.T, reader kv.Reader, values map[string]string, missing ..
 			t.Errorf("%q: %v, want kv.ErrNotFound", key, err)
 		}
 	}
-}
-
-func reversed(keys []string) []string {
-	result := make([]string, len(keys))
-
-	for index, key := range keys {
-		result[len(keys)-1-index] = key
-	}
-
-	return result
 }

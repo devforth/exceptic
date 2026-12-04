@@ -254,8 +254,13 @@ func (database *Store) syncToDisk() error {
 	})
 }
 
-// Ping reads the format key, so a closed store or a failing disk answers with an error.
+// Ping reads the format key, so a closed store or a failing disk answers
+// with an error, as does a store whose last write failed.
 func (database *Store) Ping(context.Context) error {
+	if err := database.db.WriteError(); err != nil {
+		return fmt.Errorf("writes fail: %w", err)
+	}
+
 	_, err := database.db.Get(database.formatKey)
 
 	return err
