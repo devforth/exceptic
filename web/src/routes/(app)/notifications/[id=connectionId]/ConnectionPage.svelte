@@ -50,7 +50,7 @@
 	<div class="mt-6 flex flex-col gap-3 border-t border-border pt-4">
 		<div class="flex flex-wrap gap-2">
 			{#if connection.retrying > 0}
-				<RetryNowButton connectionId={connection.id} waiting={connection.retrying} />
+				<RetryNowButton connectionIds={[connection.id]} waiting={connection.retrying} />
 			{/if}
 			<!-- Chats are tested from their fields, before saving. -->
 			{#if connection.type === 'email' && connection.confirmed}

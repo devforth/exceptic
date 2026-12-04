@@ -8,7 +8,8 @@ import {
 	issueLinkFor,
 	namePlaceholder,
 	shortError,
-	telegramUpdatesURL
+	telegramUpdatesURL,
+	waitingRetry
 } from './notifications.ts';
 
 describe('notifications', () => {
@@ -78,6 +79,12 @@ describe('notifications', () => {
 
 		expect([...shortError(error)]).toHaveLength(61);
 		expect(shortError('short')).toBe('short');
+	});
+
+	it('counts the messages waiting for a retry only while the delivery fails', () => {
+		expect(waitingRetry({ failing: true, retrying: 3 })).toBe(3);
+		expect(waitingRetry({ failing: false, retrying: 3, last_sent_at: 'x' })).toBe(0);
+		expect(waitingRetry(null)).toBe(0);
 	});
 
 	it('tells retrying messages from waiting ones', () => {

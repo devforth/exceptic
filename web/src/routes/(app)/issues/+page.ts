@@ -1,11 +1,12 @@
 import { levels } from '#lib/api/catalog.gen.ts';
-import { get, listAll } from '#lib/api/client.ts';
+import { reader } from '#lib/api/client.ts';
 import { deferred } from '#lib/deferred.ts';
 import { deletedNames, filterChoices, pagedList, readPaging } from '#lib/filters.ts';
 import type { PageLoadEvent } from './$types';
 import { issueInput, readIssueFilters } from './issues.ts';
 
-export const load = deferred(async ({ url }: PageLoadEvent) => {
+export const load = deferred(async ({ url, fetch }: PageLoadEvent) => {
+	const { get, listAll } = reader(fetch);
 	const params = url.searchParams;
 	// The filters offer the projects and levels some issue has (from the server's counts), and
 	// whatever the address chose.

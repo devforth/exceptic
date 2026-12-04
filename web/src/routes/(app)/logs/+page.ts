@@ -1,5 +1,5 @@
 import { levels } from '#lib/api/catalog.gen.ts';
-import { get, listAll } from '#lib/api/client.ts';
+import { reader } from '#lib/api/client.ts';
 import {
 	dayRange,
 	deletedNames,
@@ -17,7 +17,8 @@ import { listPage, stoppedList } from './logs.ts';
 
 // Nothing awaited: the heading and the filters, read from the address, show at once; the
 // filters' choices and the rows come after, the table loading meanwhile.
-export const load = ({ url }: PageLoadEvent) => {
+export const load = ({ url, fetch }: PageLoadEvent) => {
+	const { get, listAll } = reader(fetch);
 	const params = url.searchParams;
 	const filters = {
 		project: readListed(params, 'project'),

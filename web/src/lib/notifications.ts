@@ -1,7 +1,7 @@
 // The rules the notifications pages apply in the browser while the user types; the server
 // checks every one of them again.
 import { limits } from '#lib/api/catalog.gen.ts';
-import { get, listAll, post } from '#lib/api/client.ts';
+import { post, type Reader } from '#lib/api/client.ts';
 import type { Confirmation } from '#lib/components/confirm.ts';
 import type { StatusTone } from '#lib/components/status.ts';
 import { toast } from '#lib/toast.svelte.ts';
@@ -133,6 +133,20 @@ export function deliveryHealth(
 	return { kind: 'none' };
 }
 
+/** The messages of a connection waiting for a retry: none unless its delivery is failing. */
+export function waitingRetry(health: Health | null | undefined): number {
+	const state = deliveryHealth(health);
+
+	return state.kind === 'failing' ? state.retrying : 0;
+}
+
+export const retriedMessage = 'The waiting messages are being sent again now.';
+
+/** Sends at once the messages of these connections that wait for a retry. */
+export async function retryNow(connectionIds: string[]): Promise<void> {
+	for (const id of connectionIds) await post('retry_connection', { connection_id: id });
+}
+
 const failingLength = 60;
 
 /** A failing delivery's error, cut for the list (the whole one is its tooltip). */
@@ -159,6 +173,6 @@ export function deliveryStatus(delivery: { status: string; retrying: boolean }):
 }
 
 /** What a connection form reads besides the connection: the defaults and the viewer's projects. */
-export function connectionFormRequests() {
-	return { defaults: get('get_connection_defaults'), projects: listAll('list_projects') };
+export function connectionFormRequests(api: Reader) {
+	return { defaults: api.get('get_connection_defaults'), projects: api.listAll('list_projects') };
 }
