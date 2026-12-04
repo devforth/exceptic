@@ -97,59 +97,64 @@ func (database *Store) CreateProject(_ context.Context, project store.Project, n
 
 // UpdateProject saves the settings of a project.
 func (database *Store) UpdateProject(_ context.Context, project store.Project) error {
-	return database.db.Update(true, func(batch *kv.Batch) error {
-		stored, err := database.projects.Get(batch, projectKey(project.ID))
-
-		if err != nil {
-			return notFound(err)
-		}
-
+	return database.changeProject(project.ID, func(_ *kv.Batch, stored *store.Project) error {
 		// The key changes only by RotateProjectKey, the pause
 		// only by SetProjectPaused, so a save of settings read before cannot undo them.
 		project.CreatedAt, project.PublicKey, project.KeyChangedAt, project.Paused = stored.CreatedAt, stored.PublicKey, stored.KeyChangedAt, stored.Paused
+		*stored = keepNone(project)
 
-		return projectConflict(database.projects.Save(batch, keepNone(project)))
+		return nil
 	})
 }
 
 func (database *Store) SetProjectPaused(_ context.Context, id int, paused bool) error {
-	return database.db.Update(true, func(batch *kv.Batch) error {
-		stored, err := database.projects.Get(batch, projectKey(id))
+	return database.changeProject(id, func(_ *kv.Batch, project *store.Project) error {
+		project.Paused = paused
 
-		if err != nil {
-			return notFound(err)
-		}
-
-		stored.Paused = paused
-
-		return database.projects.Save(batch, stored)
+		return nil
 	})
 }
 
 func (database *Store) RotateProjectKey(_ context.Context, id int, key string, now time.Time) error {
+	return database.changeProject(id, func(batch *kv.Batch, project *store.Project) error {
+		at := now.UTC()
+		project.PublicKey, project.KeyChangedAt = key, &at
+
+		// The project is connected again by the first request with the new key.
+		return database.forgetContact(batch, id)
+	})
+}
+
+// changeProject reads a stored project, changes it and saves it in one batch.
+func (database *Store) changeProject(id int, change func(batch *kv.Batch, project *store.Project) error) error {
 	return database.db.Update(true, func(batch *kv.Batch) error {
-		stored, err := database.projects.Get(batch, projectKey(id))
+		project, err := database.projects.Get(batch, projectKey(id))
 
 		if err != nil {
 			return notFound(err)
 		}
 
-		at := now.UTC()
-		stored.PublicKey, stored.KeyChangedAt = key, &at
-
-		// The project is connected again by the first request with the new key.
-		if err := database.contacts.Delete(batch, projectContact{ProjectID: id}); err != nil {
+		if err := change(batch, &project); err != nil {
 			return err
 		}
 
-		batch.AfterWrite(func() {
-			database.contactsMutex.Lock()
-			delete(database.contacted, id)
-			database.contactsMutex.Unlock()
-		})
-
-		return projectConflict(database.projects.Save(batch, stored))
+		return projectConflict(database.projects.Save(batch, project))
 	})
+}
+
+// forgetContact deletes the project's first contact, in the batch and in memory after it.
+func (database *Store) forgetContact(batch *kv.Batch, id int) error {
+	if err := database.contacts.Delete(batch, projectTime{ProjectID: id}); err != nil {
+		return err
+	}
+
+	batch.AfterWrite(func() {
+		database.contactsMutex.Lock()
+		delete(database.contacted, id)
+		database.contactsMutex.Unlock()
+	})
+
+	return nil
 }
 
 // AddProjects stores projects with their own ids and keys, those not stored
@@ -189,19 +194,35 @@ func (database *Store) loadPurges() error {
 	})
 }
 
-// projectContact is when a project first sent a request with its key, of
-// any kind (a session, a client report, an event): the project is connected.
-type projectContact struct {
+// projectTime is a time of a project: its first contact (a request with its
+// key, of any kind: the project is connected) or its last drop notice.
+type projectTime struct {
 	ProjectID int       `json:"project_id"`
 	At        time.Time `json:"at"`
 }
 
-func (database *Store) loadContacts() error {
-	return database.contacts.Primary().Each(database.db, func(entry kv.Entry[projectContact]) (bool, error) {
-		database.contacted[entry.Record.ProjectID] = entry.Record.At
+func projectTimes(reader kv.Reader, collection *kv.Collection[projectTime]) (map[int]time.Time, error) {
+	times := map[int]time.Time{}
+
+	err := collection.Primary().Each(reader, func(entry kv.Entry[projectTime]) (bool, error) {
+		times[entry.Record.ProjectID] = entry.Record.At
 
 		return true, nil
 	})
+
+	return times, err
+}
+
+func (database *Store) loadContacts() error {
+	contacted, err := projectTimes(database.db, database.contacts)
+
+	if err != nil {
+		return err
+	}
+
+	database.contacted = contacted
+
+	return nil
 }
 
 // FirstContact is when the project first sent a request with its key; ok is
@@ -241,7 +262,7 @@ func (database *Store) MarkContact(projectID int, key string, at time.Time) (wri
 			return nil
 		}
 
-		contact := projectContact{ProjectID: projectID, At: at.UTC()}
+		contact := projectTime{ProjectID: projectID, At: at.UTC()}
 		written = true
 
 		batch.AfterWrite(func() {
@@ -256,23 +277,9 @@ func (database *Store) MarkContact(projectID int, key string, at time.Time) (wri
 	return written && err == nil, err
 }
 
-// dropNotice is when a project's dropped data was last notified: one notice a day, across restarts.
-type dropNotice struct {
-	ProjectID int       `json:"project_id"`
-	At        time.Time `json:"at"`
-}
-
-// DropNotices are when each project's dropped data was last notified.
+// DropNotices are when each project's dropped data was last notified: one notice a day, across restarts.
 func (database *Store) DropNotices() (map[int]time.Time, error) {
-	notices := map[int]time.Time{}
-
-	err := database.dropNotices.Primary().Each(database.db, func(entry kv.Entry[dropNotice]) (bool, error) {
-		notices[entry.Record.ProjectID] = entry.Record.At
-
-		return true, nil
-	})
-
-	return notices, err
+	return projectTimes(database.db, database.dropNotices)
 }
 
 // MarkDropNotice records that a project's dropped data was notified at at.
@@ -282,7 +289,7 @@ func (database *Store) MarkDropNotice(projectID int, at time.Time) error {
 			return nil
 		}
 
-		return database.dropNotices.Save(batch, dropNotice{ProjectID: projectID, At: at.UTC()})
+		return database.dropNotices.Save(batch, projectTime{ProjectID: projectID, At: at.UTC()})
 	})
 }
 
@@ -351,11 +358,11 @@ func (database *Store) DeleteProject(_ context.Context, id int) error {
 			return err
 		}
 
-		if err := database.contacts.Delete(batch, projectContact{ProjectID: id}); err != nil {
+		if err := database.forgetContact(batch, id); err != nil {
 			return err
 		}
 
-		if err := database.dropNotices.Delete(batch, dropNotice{ProjectID: id}); err != nil {
+		if err := database.dropNotices.Delete(batch, projectTime{ProjectID: id}); err != nil {
 			return err
 		}
 
@@ -365,10 +372,6 @@ func (database *Store) DeleteProject(_ context.Context, id int) error {
 
 		batch.AfterWrite(func() {
 			database.goneProjects[id] = true
-
-			database.contactsMutex.Lock()
-			delete(database.contacted, id)
-			database.contactsMutex.Unlock()
 
 			select {
 			case database.purgeWake <- struct{}{}:

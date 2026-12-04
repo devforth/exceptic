@@ -11,6 +11,7 @@ as one types (a value's name and email, say); chosen values always stay listed.
 	import { toggled } from '#lib/selection.ts';
 	import { checkClasses, controlClasses, controlHoverClasses } from './field.ts';
 	import { chevronClasses, listMinWidthClass, openControlClasses } from './popup.ts';
+	import { Popup } from './popup.svelte.ts';
 	import { popupClasses } from './surface.ts';
 	import Icon from './Icon.svelte';
 
@@ -34,7 +35,7 @@ as one types (a value's name and email, say); chosen values always stay listed.
 
 	// Opened, the search field takes the focus: it is what one opens the list to use.
 	$effect(() => {
-		if (open) field?.focus();
+		if (popup.open) field?.focus();
 		else search = '';
 	});
 	const listed = $derived.by(() => {
@@ -48,46 +49,29 @@ as one types (a value's name and email, say); chosen values always stay listed.
 	});
 
 	let details: HTMLDetailsElement | undefined = $state();
-	let open = $state(false);
-
-	// A click elsewhere or Esc closes it, as a menu does.
-	$effect(() => {
-		const closeOutside = (event: MouseEvent) => {
-			if (details?.open && !details.contains(event.target as Node)) details.open = false;
-		};
-		const closeOnEscape = (event: KeyboardEvent) => {
-			if (details?.open && event.key === 'Escape') {
-				// Handled: Esc must not also leave the page (Breadcrumbs).
-				event.preventDefault();
-				details.open = false;
-				details.querySelector('summary')?.focus();
-			}
-		};
-
-		document.addEventListener('click', closeOutside);
-		document.addEventListener('keydown', closeOnEscape);
-
-		return () => {
-			document.removeEventListener('click', closeOutside);
-			document.removeEventListener('keydown', closeOnEscape);
-		};
-	});
+	let summary: HTMLElement | undefined = $state();
+	// Absolute inside its FilterBar, so never placed and moving with the page; a click elsewhere
+	// or Esc closes it.
+	const popup = new Popup(() => ({ control: summary, inside: [details] }), { fixed: false });
 
 	const optionClasses =
 		'flex cursor-pointer items-center gap-2 rounded-control px-2 py-1.5 whitespace-nowrap hover:bg-hover';
 </script>
 
+<svelte:document onkeydown={(event: KeyboardEvent) => popup.escape(event)} />
+
 {#if options.length > 1 || selected.length > 0}
-	<details bind:this={details} bind:open class="relative" data-popup>
+	<details bind:this={details} bind:open={popup.open} class="relative" data-popup>
 		<summary
+			bind:this={summary}
 			class={[
 				controlClasses,
 				'flex cursor-pointer list-none items-center justify-between gap-2.5 whitespace-nowrap transition-[border-color,box-shadow] marker:hidden',
-				open ? openControlClasses : controlHoverClasses
+				popup.open ? openControlClasses : controlHoverClasses
 			]}
 		>
 			{selected.length ? `${label}: ${selected.length}` : all}
-			<span class={chevronClasses(open)}>
+			<span class={chevronClasses(popup.open)}>
 				<Icon name="expand" size={16} />
 			</span>
 		</summary>

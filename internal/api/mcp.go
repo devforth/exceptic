@@ -217,11 +217,8 @@ func (handler *MCP) withCaller(next http.Handler) http.Handler {
 			return
 		}
 
-		address := server.PublicURL(r, handler.oauth.PublicURL, handler.oauth.TrustedProxies)
-		call := Call{
-			Transport: TransportMCP, Viewer: viewer, Actor: viewer.Actor(store.SourceMCP), Address: address,
-			Agent: grant.Name, IP: server.ClientIP(r, handler.oauth.TrustedProxies).String(),
-		}
+		call := requestCall(r, TransportMCP, handler.oauth.PublicURL, handler.oauth.TrustedProxies)
+		call.Viewer, call.Actor, call.Agent = viewer, viewer.Actor(store.SourceMCP), grant.Name
 
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, call)))
 	})

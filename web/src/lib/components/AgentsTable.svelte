@@ -6,14 +6,14 @@ ones are listed; ondisconnect runs after one is disconnected.
 -->
 <script lang="ts">
 	import { personalTokenKind } from '#lib/api/catalog.gen.ts';
-	import { post, type Out } from '#lib/api/client.ts';
+	import { post } from '#lib/api/client.ts';
 	import { toast } from '#lib/toast.svelte.ts';
+	import type { Agent } from './agents.ts';
 	import ConfirmButton from './ConfirmButton.svelte';
 	import Table from './Table.svelte';
 	import type { TableColumn } from './table.ts';
 	import Time from './Time.svelte';
 
-	type Agent = NonNullable<Out<'list_agents'>['agents']>[number];
 	type Props = {
 		agents: Agent[];
 		ondisconnect: () => void;
@@ -58,9 +58,7 @@ ones are listed; ondisconnect runs after one is disconnected.
 		{:else if column.key === 'connected'}
 			<Time at={agent.created_at} />
 		{:else if column.key === 'active'}
-			{#if agent.last_used_at}<Time at={agent.last_used_at} />{:else}<span class="text-muted">
-					Not used yet
-				</span>{/if}
+			<Time at={agent.last_used_at} missing="Not used yet" />
 		{:else}
 			<ConfirmButton
 				variant="danger"

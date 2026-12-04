@@ -4,9 +4,10 @@
 	import ConnectedApps from './ConnectedApps.svelte';
 	import McpSetup from './McpSetup.svelte';
 	import { session } from '#lib/session.svelte.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 </script>
 
 <PageHeading title="MCP" />

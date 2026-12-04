@@ -2,7 +2,7 @@
 // status, what is said of an event that is not shown.
 import type { Out } from '#lib/api/client.ts';
 import { eventsPerIssuePerMinute } from '#lib/api/catalog.gen.ts';
-import { countOf } from '#lib/format.ts';
+import { countOf, formatCount } from '#lib/format.ts';
 
 export type IssueDetails = Out<'get_issue_details'>;
 export type EventDetails = NonNullable<IssueDetails['event']>;
@@ -53,7 +53,7 @@ export function notStoredText(count: number): string {
 export function eventsShownText(shown: number, stored: number): string | undefined {
 	if (stored <= shown) return undefined;
 
-	return `Showing the latest ${shown} of ${stored.toLocaleString('en-US')} stored events.`;
+	return `Showing the latest ${shown} of ${formatCount(stored)} stored events.`;
 }
 
 /** What is said instead of an event that is not shown; nothing when it is. */

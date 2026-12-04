@@ -8,20 +8,21 @@ not shown and stay as they are. An admin has every project, so the field shows o
 	import { formClasses } from '#lib/components/field.ts';
 	import FormActions from '#lib/components/FormActions.svelte';
 	import ProjectsChoice from '#lib/components/ProjectsChoice.svelte';
-	import { projectsInput, type ProjectsInput } from '#lib/components/projectsChoice.ts';
+	import {
+		projectsInput,
+		type ProjectRef,
+		type ProjectsInput
+	} from '#lib/components/projectsChoice.ts';
 	import RoleChoices from '#lib/components/RoleChoices.svelte';
 	import { isAssignable } from '#lib/components/role.ts';
 	import TextField from '#lib/components/TextField.svelte';
 	import { FormState } from '#lib/form.svelte.ts';
+	import { session } from '#lib/session.svelte.ts';
 	import type { UserInput } from './users.ts';
 
 	type Props = {
 		/** The projects the viewer may give. */
-		projects: { id: number; name: string }[];
-		/** The viewer has every project, so may give All projects. */
-		viewerAll: boolean;
-		/** The roles the viewer may give (get_session's assignable_roles). */
-		roles: readonly string[];
+		projects: ProjectRef[];
 		/** The user as stored, their projects as the viewer is shown them; none for a new one. */
 		user?: {
 			email: string;
@@ -38,7 +39,11 @@ not shown and stay as they are. An admin has every project, so the field shows o
 		save: (input: UserInput) => Promise<unknown>;
 	};
 
-	let { projects, viewerAll, roles, user, submitLabel, save }: Props = $props();
+	let { projects, user, submitLabel, save }: Props = $props();
+
+	// The viewer may give All projects when they have every one, and the roles get_session names.
+	const viewerAll = $derived(session.current.all_projects);
+	const roles = $derived(session.current.assignable_roles ?? []);
 
 	let email = $derived(user?.email ?? '');
 	let name = $derived(user?.name ?? '');

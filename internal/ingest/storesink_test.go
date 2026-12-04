@@ -116,7 +116,7 @@ func (server *testServer) sendStored(projectID int, key, body string) {
 // New issues and regressions are notified; repeats of a known issue are not.
 func TestStoreSinkNotifies(t *testing.T) {
 	notifier := &recordingNotifier{}
-	server := startTestServer(t, testSettings(), fixtures.Projects(), StoreSink{Logger: slog.New(slog.DiscardHandler), Notifier: notifier, PublicURL: "https://errors.example.com"})
+	server := startTestServer(t, testSettings(), fixtures.Projects(), StoreSink{Logger: slog.New(slog.DiscardHandler), Notifier: notifier, Link: config.Notifications{PublicURL: "https://errors.example.com"}.Link})
 	boom := `{"exception":{"values":[{"type":"Error","value":"boom"}]}}`
 
 	for _, id := range []string{"00000000000000000000000000000001", "00000000000000000000000000000002"} {
@@ -133,7 +133,7 @@ func TestStoreSinkNotifies(t *testing.T) {
 		t.Fatalf("notification: %+v", first)
 	}
 
-	if _, err := server.db.SetIssuesStatus(context.Background(), []string{first.IssueID}, store.StatusResolved, store.Actor{}); err != nil {
+	if _, err := server.db.SetIssuesStatus(context.Background(), []string{first.IssueID}, store.StatusResolved, store.IgnoreBound{}, store.Actor{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -152,7 +152,7 @@ func TestStoreSinkNotifiesTheEndOfAnIgnore(t *testing.T) {
 
 	server.sendEvent(1, "00000000000000000000000000000001", boom)
 
-	if _, err := server.db.IgnoreIssues(context.Background(), []string{notifier.notifications[0].IssueID}, store.IgnoreBound{Events: 2}, store.Actor{}); err != nil {
+	if _, err := server.db.SetIssuesStatus(context.Background(), []string{notifier.notifications[0].IssueID}, store.StatusIgnored, store.IgnoreBound{Events: 2}, store.Actor{}); err != nil {
 		t.Fatal(err)
 	}
 

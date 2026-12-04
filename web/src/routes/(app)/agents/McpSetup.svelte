@@ -4,7 +4,7 @@ How to connect each MCP client, and the viewer's personal token. A new token liv
 component: gone after a reload or leaving the page, never in the address or storage.
 -->
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { reloadAfter } from '#lib/reload.ts';
 	import type { PlainRequests } from '#lib/api/catalog.gen.ts';
 	import { type Out, errorMessage, send } from '#lib/api/client.ts';
 	import Button from '#lib/components/Button.svelte';
@@ -34,7 +34,7 @@ component: gone after a reload or leaving the page, never in the address or stor
 	async function generate() {
 		token = await send('personal_token');
 		// token_set; the token itself is in no read.
-		void invalidateAll();
+		reloadAfter();
 	}
 
 	async function generateFirst() {

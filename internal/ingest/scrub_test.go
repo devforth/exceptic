@@ -3,6 +3,7 @@ package ingest
 import (
 	"encoding/json"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"unsafe"
@@ -23,7 +24,7 @@ func TestScrubJSONRemovesCredentials(t *testing.T) {
 	    {"function": "login", "lineno": 3, "vars": {"sessionToken": "frame-var-value", "count": 12345678901234567890}}
 	  ]}}]},
 	  "breadcrumbs": {"values": [{"category": "http", "data": {"url": "https://api.example.com/v1?token=breadcrumb-token-value", "method": "GET"}}]},
-	  "extra": {"headers": [["authorization", "pair-token-value"], ["accept", "*/*"]]},
+	  "extra": {"headers": [["authorization", "pair-token-value"], ["accept", "*/*"]], "env": {"adminpwd": "admin-pwd-value", "OLDPWD": "/home/app/previous"}},
 	  "contexts": {"trace": {"trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "span_id": "00f067aa0ba902b7"}}
 	}`
 
@@ -31,7 +32,7 @@ func TestScrubJSONRemovesCredentials(t *testing.T) {
 
 	for _, secret := range []string{
 		"query-token-value", "query-key-value", "header-token-value", "cookie-value", "cookie-object-value",
-		"api-key-value", "body-password-value", "frame-var-value", "breadcrumb-token-value", "pair-token-value", "eyJhbGci",
+		"api-key-value", "body-password-value", "frame-var-value", "breadcrumb-token-value", "pair-token-value", "eyJhbGci", "admin-pwd-value",
 	} {
 		if strings.Contains(scrubbed, secret) {
 			t.Errorf("%q survived:\n%s", secret, scrubbed)
@@ -39,7 +40,7 @@ func TestScrubJSONRemovesCredentials(t *testing.T) {
 	}
 
 	// What is needed to debug stays, numbers exactly as sent.
-	for _, kept := range []string{"curl/8", "user@example.com", "id=7", `"method":"GET"`, "4bf92f3577b34da6a3ce929d0e0e4736", "12345678901234567890", `"function":"login"`, "*/*"} {
+	for _, kept := range []string{"curl/8", "user@example.com", "id=7", `"method":"GET"`, "4bf92f3577b34da6a3ce929d0e0e4736", "12345678901234567890", `"function":"login"`, "*/*", "/home/app/previous"} {
 		if !strings.Contains(scrubbed, kept) {
 			t.Errorf("%q was removed:\n%s", kept, scrubbed)
 		}
@@ -234,7 +235,7 @@ func TestScrubTextJSON(t *testing.T) {
 func TestIsSensitiveKey(t *testing.T) {
 	secret := []string{
 		// Words and their separators: snake, kebab, dots, spaces, camel case, digits.
-		"password", "PASSWORD", "user_password", "newPassword", "password_confirmation", "passwords", "passwd", "pass", "pw", "pwd", "DB_PWD", "mysql_pwd",
+		"password", "PASSWORD", "user_password", "newPassword", "password_confirmation", "passwords", "passwd", "pass", "pw", "pwd", "DB_PWD", "mysql_pwd", "dbpwd", "adminpwd",
 		"passphrase", "passcode", "secret", "client_secret", "clientSecret", "aws.secret_access_key", "\u017fecret", "\xffpassword", "secrets",
 		"token", "access_token", "AccessToken", "accesstoken", "refresh_token", "id_token", "auth_token", "authToken", "X-Auth-Token", "X-CSRF-Token",
 		"csrftoken", "xsrf-token", "csrf", "xsrf", "pin_token", "api_tokens",
@@ -258,7 +259,7 @@ func TestIsSensitiveKey(t *testing.T) {
 		"passenger", "compass", "bypass", "spinner", "pinned", "opinion", "shipping", "design", "signal", "dsnake", "lesson", "tokenize",
 		"code", "status_code", "error_code", "country_code", "number", "phone_number", "order_id", "user_id", "url", "headers", "release", "", "a",
 		"secretary", "cookbook", "description", "pass_count",
-		"SessionNotFound", "PasswordMismatch", "SecretsManagerException", "cookie_consent", "AUTH_DOMAIN", "SESSION_DRIVER", "passe",
+		"SessionNotFound", "PasswordMismatch", "SecretsManagerException", "cookie_consent", "AUTH_DOMAIN", "SESSION_DRIVER", "passe", "OLDPWD",
 	}
 
 	for _, key := range secret {
@@ -341,6 +342,7 @@ func TestScrubKeyValuePairsInText(t *testing.T) {
 		"host=db port=5432 user=app password=pw1 sslmode=require":                      "host=db port=5432 user=app password=[Filtered] sslmode=require",
 		"NODE_ENV=production\nDB_PASSWORD=pw1\nAWS_SECRET_ACCESS_KEY=k1\nAPP_NAME=app": "NODE_ENV=production\nDB_PASSWORD=[Filtered]\nAWS_SECRET_ACCESS_KEY=[Filtered]\nAPP_NAME=app",
 		"config loaded, password = pw1, secret: s1, user = root":                       "config loaded, password = [Filtered], secret: [Filtered], user = root",
+		"dbpwd=hunter2 next": "dbpwd=[Filtered] next",
 		// Connection strings: the key is the last word before '='.
 		"open Server=db;Database=app;User Id=sa;Password=pw1;Encrypt=True":                      "open Server=db;Database=app;User Id=sa;Password=[Filtered];Encrypt=True",
 		"open Server=tcp:db.example.com,1433;User ID=app;Password=pw1":                          "open Server=tcp:db.example.com,1433;User ID=app;Password=[Filtered]",
@@ -381,6 +383,7 @@ func TestScrubKeyValuePairsKeepsProse(t *testing.T) {
 		"x = a == b; y != token; z <= secret",
 		"std::token::parse failed",
 		"password= next",
+		"OLDPWD=/home/app/previous",
 		"token: {",
 		`Cannot find module "auth": gone`,
 		`"token": else`,
@@ -676,7 +679,7 @@ func TestScrubEscapedAndCollectionValues(t *testing.T) {
 }
 
 // Chat services put their tokens into URL paths: Slack and Discord
-// webhooks, Telegram bot tokens.
+// webhooks, Telegram bot tokens (also bare, as <id>:<token>).
 func TestScrubServiceTokensInPaths(t *testing.T) {
 	payload := `{"message":"keep-1","breadcrumbs":{"values":[` +
 		`{"category":"http","data":{"method":"POST","url":"https://hooks.slack.com/services/T0000/B0000/leak-1","status_code":200}},` +
@@ -684,6 +687,7 @@ func TestScrubServiceTokensInPaths(t *testing.T) {
 		`{"category":"http","data":{"method":"POST","url":"https://discord.com/api/webhooks/123/leak-3","status_code":204}},` +
 		`{"category":"http","data":{"method":"POST","url":"https://discordapp.com/api/v10/webhooks/123/leak-4?wait=true","status_code":204}},` +
 		`{"category":"console","message":"Max retries exceeded with url: /bot123456789:AAEhBOweik6ad9r_QXMENQjcrGbqCr4K-leak-5/getUpdates"},` +
+		`{"category":"console","message":"telegram refused 123456789:AAEhBOweik6ad9r_QXMENQjcrGbqCr4K-leak-6 for chat 42"},` +
 		`{"category":"navigation","data":{"to":"/keep-2/services/T1/settings"}}]}}`
 
 	assertScrubbed(t, payload, string(prepareEvent([]byte(payload))))
@@ -879,6 +883,27 @@ func TestRememberedKeysAreCopies(t *testing.T) {
 
 	if !found {
 		t.Fatal("the key was not remembered")
+	}
+}
+
+// A full cache starts again, so keys that come later (maps keyed by ids
+// filled it) are still remembered.
+func TestKeysAreRememberedAfterTheCacheFills(t *testing.T) {
+	knownKeys.Clear()
+	knownKeyCount.Store(0)
+
+	for number := range maxKnownKeys {
+		isSensitiveKey("user_" + strconv.Itoa(number))
+	}
+
+	isSensitiveKey("http.request.method")
+
+	if _, ok := knownKeys.Load("http.request.method"); !ok {
+		t.Error("a key checked after the cache filled was not remembered")
+	}
+
+	if count := knownKeyCount.Load(); count > maxKnownKeys {
+		t.Errorf("%d keys remembered, at most %d", count, maxKnownKeys)
 	}
 }
 

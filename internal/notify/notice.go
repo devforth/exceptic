@@ -1,7 +1,6 @@
 package notify
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -283,7 +282,7 @@ func (notifier *Notifier) routeNotice(notice noticeFor) {
 			continue
 		}
 
-		access := connectionAccess(connection)
+		access := connection.Access()
 		covered := slices.DeleteFunc(slices.Clone(notice.projectIDs), func(id int) bool { return !access.Sees(id) })
 		// What a connection is shown depends only on this: all projects, or which of the notice's.
 		key := "all"
@@ -320,22 +319,11 @@ type noticeGroup struct {
 	connectionIDs []string
 }
 
-// connectionAccess is the projects a connection covers, as a viewer's access.
-func connectionAccess(connection store.Connection) store.Access {
-	if connection.AllProjects {
-		return store.Access{}
-	}
-
-	return store.OnlyProjects(connection.ProjectIDs...)
-}
-
 // coversAny: the connection is active, verified and covers one of the projects.
 func coversAny(connection store.Connection, projectIDs []int) bool {
-	if !connection.Active || !connection.Verified {
-		return false
-	}
+	access := connection.Access()
 
-	return connection.AllProjects || slices.ContainsFunc(projectIDs, func(id int) bool { return slices.Contains(connection.ProjectIDs, id) })
+	return connection.Sending() && (access.All() || slices.ContainsFunc(projectIDs, access.Sees))
 }
 
 // DroppedNotice tells that a project's data started being dropped: the
@@ -363,13 +351,9 @@ func CleanupNotice(run store.CleanupRun, projects map[int]config.Project, stepNa
 
 	for _, step := range run.Steps {
 		for _, projectID := range store.StepProjects(step.Projects) {
-			if text := countsText(*step.Projects[projectID]); text != "" {
-				project := projects[projectID]
-				name := cmp.Or(project.Name, "no project")
-
-				if projectID == store.OtherProjects {
-					name = "Other"
-				}
+			if text := step.Projects[projectID].Text(formatCount); text != "" {
+				project, ok := projects[projectID]
+				name := store.ProjectName(projectID, project.Name, ok)
 
 				table.Rows = append(table.Rows, []NoticeCell{
 					{Text: strconv.Itoa(step.Number), Detail: stepNames[step.Number]}, {Text: name, Color: project.Color}, {Text: text},
@@ -404,21 +388,6 @@ func RunProjects(run store.CleanupRun) []int {
 	slices.Sort(projectIDs)
 
 	return projectIDs
-}
-
-func countsText(counts store.CleanupCounts) string {
-	var parts []string
-
-	for _, part := range []struct {
-		count int
-		name  string
-	}{{counts.Logs, "logs"}, {counts.Events, "events"}, {counts.Thinned, "events thinned"}, {counts.Issues, "issues"}, {counts.StatusChanges, "status changes"}} {
-		if part.count > 0 {
-			parts = append(parts, formatCount(int64(part.count))+" "+part.name)
-		}
-	}
-
-	return strings.Join(parts, ", ")
 }
 
 // formatCount writes a count with thousands separators (25,458).

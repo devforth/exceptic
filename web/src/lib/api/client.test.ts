@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isHttpError } from '@sveltejs/kit';
-import { ApiError, errorMessage, get, listAll, pageError, post, query, send } from './client.ts';
+import { error } from '@sveltejs/kit';
+import { ApiError, errorMessage, get, listAll, post, query, refusalOf, send } from './client.ts';
 
 const fetchMock = vi.fn<typeof fetch>();
 const assign = vi.fn();
@@ -127,31 +127,35 @@ describe('requests', () => {
 	});
 });
 
-describe('pageError', () => {
-	it('shows a refused request as the error page of its status', () => {
+describe('refusalOf', () => {
+	it('shows a refused request with its status and reason', () => {
+		expect(refusalOf(new ApiError(404, 'not found'))).toEqual({
+			status: 404,
+			message: 'not found'
+		});
+		expect(refusalOf(new ApiError(403, 'issue k3x9q2mf is not in your projects'))).toEqual({
+			status: 403,
+			message: 'issue k3x9q2mf is not in your projects'
+		});
+	});
+
+	it('keeps the status of an error() a load threw', () => {
 		let thrown: unknown;
 
 		try {
-			pageError(new ApiError(404, 'not found'));
+			error(404, 'no such page');
 		} catch (caught) {
 			thrown = caught;
 		}
 
-		expect(isHttpError(thrown, 404) && thrown.body.message).toBe('not found');
+		expect(refusalOf(thrown)).toEqual({ status: 404, message: 'no such page' });
+	});
 
-		try {
-			pageError(new ApiError(403, 'issue k3x9q2mf is not in your projects'));
-		} catch (caught) {
-			thrown = caught;
-		}
-
-		expect(isHttpError(thrown, 403) && thrown.body.message).toBe(
-			'issue k3x9q2mf is not in your projects'
-		);
-
-		const other = new Error('network down');
-
-		expect(() => pageError(other)).toThrow(other);
+	it('tells anything else as something that went wrong', () => {
+		expect(refusalOf(new Error('network down'))).toEqual({
+			status: 500,
+			message: 'Something went wrong.'
+		});
 	});
 });
 
@@ -164,17 +168,10 @@ describe('no answer', () => {
 		expect(failure).toBeInstanceOf(ApiError);
 		expect(errorMessage(failure)).toBe('The server did not answer. Try again.');
 
-		let thrown: unknown;
-
-		try {
-			pageError(failure);
-		} catch (caught) {
-			thrown = caught;
-		}
-
-		expect(isHttpError(thrown, 503) && thrown.body.message).toBe(
-			'The server did not answer. Try again.'
-		);
+		expect(refusalOf(failure)).toEqual({
+			status: 503,
+			message: 'The server did not answer. Try again.'
+		});
 	});
 });
 

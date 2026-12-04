@@ -796,6 +796,16 @@ func TestUIPauseProject(t *testing.T) {
 		t.Errorf("paused: %+v, stored while paused", project)
 	}
 
+	var shown struct {
+		Paused bool `json:"paused"`
+	}
+
+	user.request(http.MethodGet, "get_project?project=mobile", "", &shown)
+
+	if !shown.Paused {
+		t.Errorf("get_project of a paused project: %+v", shown)
+	}
+
 	var resumed struct {
 		Paused bool `json:"paused"`
 	}

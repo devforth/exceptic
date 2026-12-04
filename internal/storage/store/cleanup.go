@@ -1,9 +1,9 @@
 package store
 
 import (
-	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -252,6 +252,22 @@ func (run CleanupRun) StepsTook() time.Duration {
 // see, in a step as it is shown to them: their counts in one "Other" row.
 const OtherProjects = -1
 
+// AllProjectsLabel names the scope of a run over all projects.
+const AllProjectsLabel = "all projects"
+
+// ProjectName labels a project's data: "Other" for OtherProjects, its name
+// when found, else "#<id>" (a project deleted meanwhile).
+func ProjectName(id int, name string, found bool) string {
+	switch {
+	case id == OtherProjects:
+		return "Other"
+	case found:
+		return name
+	default:
+		return "#" + strconv.Itoa(id)
+	}
+}
+
 // StepProjects are the projects of a step's counts in the order they are
 // shown: by id, OtherProjects last.
 func StepProjects(counts map[int]*CleanupCounts) []int {
@@ -284,6 +300,11 @@ func (counts *CleanupCounts) Add(other CleanupCounts) {
 
 // String reads "120 logs, 3 events, 5 events thinned".
 func (counts CleanupCounts) String() string {
+	return counts.Text(func(count int64) string { return strconv.FormatInt(count, 10) })
+}
+
+// Text is String with each count written by format.
+func (counts CleanupCounts) Text(format func(int64) string) string {
 	var parts []string
 
 	for _, part := range []struct {
@@ -291,7 +312,7 @@ func (counts CleanupCounts) String() string {
 		name  string
 	}{{counts.Logs, "logs"}, {counts.Events, "events"}, {counts.Thinned, "events thinned"}, {counts.Issues, "issues"}, {counts.StatusChanges, "status changes"}} {
 		if part.count > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", part.count, part.name))
+			parts = append(parts, format(int64(part.count))+" "+part.name)
 		}
 	}
 

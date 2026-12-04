@@ -5,6 +5,7 @@ every part but the first.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { groupTitleClasses } from './heading.ts';
 	import Hint from './Hint.svelte';
 
 	type Props = { title: string; hint?: string; children: Snippet };
@@ -15,9 +16,7 @@ every part but the first.
 <section
 	class="flex flex-col gap-2 not-first:border-t not-first:border-dashed not-first:border-border not-first:pt-5"
 >
-	<h3
-		class="mb-0.5 flex flex-wrap items-center gap-1.5 text-label font-bold tracking-[.06em] text-muted uppercase"
-	>
+	<h3 class={[groupTitleClasses, 'mb-0.5 flex flex-wrap items-center gap-1.5']}>
 		{title}
 		{#if hint}<Hint text={hint} />{/if}
 	</h3>

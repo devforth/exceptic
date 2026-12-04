@@ -246,9 +246,25 @@ func Load() (*Config, error) {
 	return loadFrom(os.Getenv)
 }
 
+// Port is PORT, DefaultPort when unset; the healthcheck reads it too.
+func Port(getenv func(string) string) (int, error) {
+	value := getenv("PORT")
+
+	if value == "" {
+		return DefaultPort, nil
+	}
+
+	port, err := strconv.Atoi(value)
+
+	if err != nil || port < 1 || port > 65535 {
+		return 0, fmt.Errorf("PORT: invalid port %q", value)
+	}
+
+	return port, nil
+}
+
 func loadFrom(getenv func(string) string) (*Config, error) {
 	config := &Config{
-		Port:                     DefaultPort,
 		DataDir:                  DefaultDataDir,
 		LogLevel:                 DefaultLogLevel,
 		RateLimitEventsPerMinute: DefaultRateLimitEventsPerMinute,
@@ -264,14 +280,8 @@ func loadFrom(getenv func(string) string) (*Config, error) {
 		return nil, err
 	}
 
-	if value := getenv("PORT"); value != "" {
-		port, err := strconv.Atoi(value)
-
-		if err != nil || port < 1 || port > 65535 {
-			return nil, fmt.Errorf("PORT: invalid port %q", value)
-		}
-
-		config.Port = port
+	if config.Port, err = Port(getenv); err != nil {
+		return nil, err
 	}
 
 	if value := getenv("DATA_DIR"); value != "" {
@@ -395,7 +405,7 @@ func loadFrom(getenv func(string) string) (*Config, error) {
 	// the Dockerfile) from the container's gateway, where Docker's published
 	// port comes from; no other address, since other containers and the hosts
 	// of a network could write the header themselves.
-	if len(trustedProxies) == 0 && !cloudflare && strings.HasPrefix(strings.ToLower(config.Notifications.PublicURL), "https://") {
+	if len(trustedProxies) == 0 && !cloudflare && config.Notifications.HTTPS() {
 		var gateway netip.Addr
 
 		if getenv("EXCEPTIC_IMAGE") == "1" {

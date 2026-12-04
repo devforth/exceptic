@@ -16,3 +16,8 @@ export function googleRefusal(url: {
 }): string | undefined {
 	return googleRefusals[url.searchParams.get('error') ?? ''];
 }
+
+/** The page the login was asked for (?next=), empty for none: the server checks it. */
+export function nextOf(url: { searchParams: { get(name: string): string | null } }): string {
+	return url.searchParams.get('next') ?? '';
+}

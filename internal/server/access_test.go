@@ -249,7 +249,7 @@ func TestClientNetwork(t *testing.T) {
 var ok = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 
 func TestRequireAllowedIP(t *testing.T) {
-	handler := RequireAllowedIP(slog.New(slog.DiscardHandler), networks("10.0.0.0/8", "fe80::/10"), config.Proxies{Networks: networks("172.17.0.1/32")}, ok)
+	handler := RequireAllowedIP(slog.New(slog.DiscardHandler), networks("10.0.0.0/8", "fe80::/10", "172.17.0.1/32"), config.Proxies{Networks: networks("172.17.0.1/32")}, ok)
 	testCases := []struct {
 		remote, forwarded string
 		want              int
@@ -260,6 +260,8 @@ func TestRequireAllowedIP(t *testing.T) {
 		{"172.17.0.1:1", "10.1.2.3", http.StatusOK},
 		{"172.17.0.1:1", "203.0.113.7", http.StatusForbidden},
 		{"[fe80::1%eth0]:1", "", http.StatusOK},
+		{"not-an-address", "", http.StatusForbidden},
+		{"172.17.0.1:1", "not-an-address", http.StatusOK}, // an unreadable entry falls back to the proxy itself
 	}
 
 	for _, testCase := range testCases {
@@ -276,6 +278,23 @@ func TestRequireAllowedIP(t *testing.T) {
 		if response.Code != testCase.want {
 			t.Errorf("%s via %q: got %d, want %d", testCase.forwarded, testCase.remote, response.Code, testCase.want)
 		}
+	}
+
+	unknown := httptest.NewRequest(http.MethodGet, "/", nil)
+	unknown.RemoteAddr = "not-an-address"
+	refused := httptest.NewRecorder()
+	RequireAllowedIP(slog.New(slog.DiscardHandler), networks("0.0.0.0/0", "::/0"), config.Proxies{}, ok).ServeHTTP(refused, unknown)
+
+	if refused.Code != http.StatusForbidden {
+		t.Errorf("an address that cannot be read passed an allowlist of every address: %d", refused.Code)
+	}
+
+	unknown.Header.Set("X-Forwarded-For", "10.1.2.3")
+
+	everyProxy := config.Proxies{Networks: networks("0.0.0.0/0", "::/0")}
+
+	if FromTrustedProxy(unknown, everyProxy) || ClientIP(unknown, everyProxy).IsValid() {
+		t.Error("an address that cannot be read was trusted as a proxy")
 	}
 
 	open := httptest.NewRecorder()

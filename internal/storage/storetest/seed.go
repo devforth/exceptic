@@ -193,7 +193,7 @@ func buildSeed(t testing.TB, dir string, scale float64) {
 
 	for status, ids := range statuses {
 		for chunk := range slices.Chunk(ids, 100) {
-			if _, err := built.SetIssuesStatus(ctx, chunk, status, store.Actor{Name: "seed", Source: store.SourceAPI}); err != nil {
+			if _, err := built.SetIssuesStatus(ctx, chunk, status, store.IgnoreBound{}, store.Actor{Name: "seed", Source: store.SourceAPI}); err != nil {
 				t.Fatal(err)
 			}
 		}

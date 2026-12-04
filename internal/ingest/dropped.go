@@ -15,18 +15,18 @@ import (
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
-// dropKind is what a drop counts: items of a rate limit category, or
-// envelopes refused before they were read.
+// dropKind is what a drop counts: items of a rate limit category (the
+// category's own value), or envelopes refused before they were read.
 type dropKind int
 
 const (
-	dropEvents dropKind = iota
-	dropLogs
-	dropEnvelopes
-	dropKindCount
+	dropEvents    = dropKind(categoryEvents)
+	dropLogs      = dropKind(categoryLogs)
+	dropEnvelopes = dropKind(categoryCount)
+	dropKindCount = dropEnvelopes + 1
 )
 
-var dropKindNames = [dropKindCount]string{"events", "logs", "envelopes"}
+var dropKindNames = [dropKindCount]string(append(categoryLabels[:], "envelopes"))
 
 // dropReasons are store.DropReasons by index.
 var dropReasons = []string{store.DropRateLimit, store.DropBusy, store.DropQueueShare, store.DropTooLarge, store.DropInvalid, store.DropIncomplete, store.DropSDKRateLimit, store.DropSDKOverflow, store.DropFull, store.DropQueueFull}
@@ -246,8 +246,9 @@ func (counter *DropCounter) SaveTotals(ctx context.Context, save func(context.Co
 
 // addItems counts the events and logs of an envelope dropped whole.
 func (counter *DropCounter) addItems(project config.Project, reason dropReason, counts itemCounts, now time.Time) {
-	counter.add(project, reason, dropEvents, int64(counts[categoryEvents]), now)
-	counter.add(project, reason, dropLogs, int64(counts[categoryLogs]), now)
+	for kind, count := range counts {
+		counter.add(project, reason, dropKind(kind), int64(count), now)
+	}
 }
 
 // addReports counts what the SDK's client reports say it dropped of what

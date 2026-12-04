@@ -7,15 +7,13 @@ request shows as the error page would (404, 403 with the reason, or the message)
 is followed.
 -->
 <script lang="ts" generics="Data">
-	import { isHttpError, isRedirect } from '@sveltejs/kit';
+	import { isRedirect } from '@sveltejs/kit';
 	import type { Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { ApiError } from '#lib/api/client.ts';
+	import { refusalOf } from '#lib/api/client.ts';
 	import { Pending } from '#lib/pending.svelte.ts';
+	import ErrorPage from './ErrorPage.svelte';
 	import Loading from './Loading.svelte';
-	import Notice from './Notice.svelte';
-	import PageTitle from './PageTitle.svelte';
-	import StatusPage from './StatusPage.svelte';
 
 	type Props = { value: Promise<Data>; children?: Snippet<[Data]> };
 
@@ -23,15 +21,11 @@ is followed.
 
 	const loaded = new Pending(() => value);
 
-	const refusal = $derived.by(() => {
-		const failure = loaded.failure;
-
-		if (failure === undefined || isRedirect(failure)) return undefined;
-		if (isHttpError(failure)) return { status: failure.status, message: failure.body.message };
-		if (failure instanceof ApiError) return { status: failure.status, message: failure.message };
-
-		return { status: 500, message: 'Something went wrong.' };
-	});
+	const refusal = $derived(
+		loaded.failure === undefined || isRedirect(loaded.failure)
+			? undefined
+			: refusalOf(loaded.failure)
+	);
 
 	$effect(() => {
 		const failure = loaded.failure;
@@ -42,12 +36,7 @@ is followed.
 </script>
 
 {#if refusal}
-	{#if refusal.status === 404 || refusal.status === 403}
-		<StatusPage status={refusal.status} detail={refusal.message} />
-	{:else}
-		<PageTitle title="Error" />
-		<Notice tone="error">{refusal.message}</Notice>
-	{/if}
+	<ErrorPage {...refusal} />
 {:else if loaded.value !== undefined}
 	{@render children?.(loaded.value)}
 {:else}

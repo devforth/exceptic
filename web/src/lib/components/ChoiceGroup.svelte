@@ -9,6 +9,8 @@ the others' row is left out while it is empty.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import FieldError from './FieldError.svelte';
+	import { describedBy, fieldLabelClasses, labelRowClasses } from './field.ts';
 	import Hint from './Hint.svelte';
 	import { cardClasses } from './surface.ts';
 
@@ -45,8 +47,7 @@ the others' row is left out while it is empty.
 		hideLegend
 			? 'sr-only'
 			: [
-					'flex items-center gap-1.25 text-muted',
-					compact ? 'text-xs' : 'text-label',
+					compact ? [labelRowClasses, 'text-xs'] : fieldLabelClasses,
 					beside
 						? 'float-left min-w-[130px]'
 						: [compact ? 'mb-0.5' : 'mb-2', (card || compact) && 'float-left w-full']
@@ -61,7 +62,7 @@ the others' row is left out while it is empty.
 		compact && !beside && 'my-1',
 		card && [cardClasses, 'px-5 py-4']
 	]}
-	aria-describedby={error ? `${id}-error` : undefined}
+	aria-describedby={describedBy(error && `${id}-error`)}
 >
 	<legend class={legendClasses}>
 		{legend}
@@ -80,7 +81,5 @@ the others' row is left out while it is empty.
 	>
 		{@render children()}
 	</div>
-	{#if error}
-		<p id="{id}-error" class={['text-xs text-error', beside && 'basis-full']}>{error}</p>
-	{/if}
+	<FieldError {id} {error} class={beside ? 'basis-full' : undefined} />
 </fieldset>

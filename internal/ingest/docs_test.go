@@ -21,7 +21,6 @@ type docValue = fixtures.DocValue
 func TestDocsIngestValues(t *testing.T) {
 	fixtures.DocValues(t, "docs/sdk.md",
 		docValue{Phrase: "(more than {} breadcrumbs)", Value: maxBreadcrumbs},
-		docValue{Phrase: "and, for the last {} hours, why", Value: dropHours},
 	)
 
 	// The queue NewPipeline sizes in memory (config.MaxInboxBytes) at a given Go memory limit.

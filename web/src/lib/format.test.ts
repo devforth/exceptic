@@ -5,6 +5,10 @@ import {
 	cleanLog,
 	clockTime,
 	countOf,
+	doneOf,
+	formatCount,
+	plural,
+	selectedOf,
 	exactTime,
 	formatSize,
 	readableLog,
@@ -83,6 +87,28 @@ describe('countOf', () => {
 	it('writes the count with the singular for one', () => {
 		expect(countOf(50000, 'logs')).toBe('50,000 logs');
 		expect(countOf(1, 'more events')).toBe('1 more event');
+	});
+});
+
+describe('formatCount and plural', () => {
+	it('groups thousands and drops the s for one', () => {
+		expect(formatCount(1234567)).toBe('1,234,567');
+		expect(plural(1, 'frames')).toBe('frame');
+		expect(plural(0, 'frames')).toBe('frames');
+		expect(plural(2, 'frames')).toBe('frames');
+	});
+});
+
+describe('selectedOf and doneOf', () => {
+	it('names one record as this, several as selected', () => {
+		expect(selectedOf(undefined, 'issues')).toBe('this issue');
+		expect(selectedOf(1, 'issues')).toBe('1 selected issue');
+		expect(selectedOf(1200, 'logs')).toBe('1,200 selected logs');
+	});
+
+	it('says what was done to one or several', () => {
+		expect(doneOf(1, 'logs', 'deleted')).toBe('Log deleted.');
+		expect(doneOf(3, 'issues', 'resolved')).toBe('3 issues resolved.');
 	});
 });
 

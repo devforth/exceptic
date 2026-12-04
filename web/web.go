@@ -3,9 +3,7 @@
 package web
 
 import (
-	"crypto/sha256"
 	"embed"
-	"encoding/base64"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -127,8 +125,7 @@ func contentSecurityPolicy(page []byte) string {
 			continue
 		}
 
-		sum := sha256.Sum256(match[2])
-		hashes = append(hashes, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")
+		hashes = append(hashes, server.InlineHash(match[2]))
 	}
 
 	return server.ContentSecurityPolicy(hashes)

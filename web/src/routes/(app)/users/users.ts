@@ -1,6 +1,6 @@
 // What the users list and a user's page share: the questions before a reset and a delete,
 // and the delete itself.
-import { invalidateAll } from '$app/navigation';
+import { reloadAfter } from '#lib/reload.ts';
 import { ApiError, post, type Out } from '#lib/api/client.ts';
 import type { Confirmation } from '#lib/components/confirm.ts';
 import type { ProjectsInput } from '#lib/components/projectsChoice.ts';
@@ -55,7 +55,7 @@ export async function refreshingOnRefusal<Result>(action: () => Promise<Result>)
 		return await action();
 	} catch (failure) {
 		if (failure instanceof ApiError && (failure.status === 403 || failure.status === 404)) {
-			void invalidateAll();
+			reloadAfter();
 		}
 
 		throw failure;

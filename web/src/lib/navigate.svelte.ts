@@ -1,7 +1,7 @@
 // Moving a list to another address of its own: its filters, a page size.
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
-import { changed, type Change } from './filters.ts';
+import { changed, type Address, type Change } from './filters.ts';
 
 /** How long a list waits after its filters last changed before it loads them, all in one request. */
 export const editPause = 1000;
@@ -14,8 +14,6 @@ type Options = {
 	/** Load at once (Enter in a search field). */
 	now?: boolean;
 };
-
-type Address = { pathname: string; search: string };
 
 let pending: { address: string; change: Change; typing: boolean } | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;

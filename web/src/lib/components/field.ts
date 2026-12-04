@@ -15,13 +15,24 @@ export const formClasses = 'flex min-w-0 flex-col gap-3.5';
 /** A form of a few short fields (the account, a user), no wider than they need. */
 export const narrowFormClasses = `${formClasses} max-w-xl`;
 
+/** A label with its note and Hint in one row, in any text size. */
+export const labelRowClasses = 'flex items-center gap-1.25 text-muted';
+
+/** The label row over a field: its label, a note and its Hint. */
+export const fieldLabelClasses = `${labelRowClasses} text-label`;
+
+/** The aria-describedby of a field: the ids of what describes it, none when nothing does. */
+export function describedBy(...ids: (string | false | undefined)[]): string | undefined {
+	return ids.filter(Boolean).join(' ') || undefined;
+}
+
 /** The frame of a field, without its height. */
 export const fieldFrame = `rounded-control border border-border px-2.5 text-text ${focusGlow} ${invalidGlow}`;
 
 /** The frame of a field. */
 export const fieldClasses = `h-9 ${fieldFrame}`;
 
-/** A small round button inside a field, at its right end (SearchField's ×, a password's eye);
+/** A small round button inside a field, at its right end (ClearButton's ×, a password's eye);
  * the field leaves room for it with pr-8. */
 export const inFieldButtonClasses =
 	'absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-base leading-none text-muted focus-ring hover:bg-hover hover:text-text';

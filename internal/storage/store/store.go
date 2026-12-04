@@ -50,10 +50,9 @@ type Store interface {
 	// Events and logs.
 
 	GetIssues(ctx context.Context, issueIDs []string) ([]Issue, error)
-	// SetIssuesStatus changes all or none (ErrNotFound for a missing ID).
-	SetIssuesStatus(ctx context.Context, issueIDs []string, status string, actor Actor) ([]Issue, error)
-	// IgnoreIssues sets them ignored until bound (the zero value: for good), all or none.
-	IgnoreIssues(ctx context.Context, issueIDs []string, bound IgnoreBound, actor Actor) ([]Issue, error)
+	// SetIssuesStatus changes all or none (ErrNotFound for a missing ID); an
+	// ignore lasts until bound (the zero value: for good, IgnoreBound.CheckFor).
+	SetIssuesStatus(ctx context.Context, issueIDs []string, status string, bound IgnoreBound, actor Actor) ([]Issue, error)
 	IssueStatusHistory(ctx context.Context, issueID string) ([]StatusChange, error)
 
 	// Notification outbox.

@@ -55,7 +55,7 @@ func TestIssueWalksReadEachIssueOnce(t *testing.T) {
 		ids = append(ids, storedIssue(database, name).ID)
 	}
 
-	if _, err := database.SetIssuesStatus(ctx, ids, store.StatusResolved, store.Actor{Source: store.SourceAPI}); err != nil {
+	if _, err := database.SetIssuesStatus(ctx, ids, store.StatusResolved, store.IgnoreBound{}, store.Actor{Source: store.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 

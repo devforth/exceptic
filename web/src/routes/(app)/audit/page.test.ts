@@ -4,6 +4,7 @@ import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import type { AuditEntry } from '#lib/audit.ts';
 import { session, type Session } from '#lib/session.svelte.ts';
+import type { LoadedData } from '#lib/deferred.ts';
 import type { PageData } from './$types';
 import AuditPage from './AuditPage.svelte';
 
@@ -79,7 +80,7 @@ function renderPage(entries: AuditEntry[], filters: Record<string, unknown> = {}
 		],
 		perPage: 20,
 		results: Promise.resolve({ rows: entries, total: entries.length, more: false, page: 1 })
-	} as unknown as Awaited<PageData['loaded']>;
+	} as unknown as LoadedData<PageData>;
 
 	return render(AuditPage, { data });
 }

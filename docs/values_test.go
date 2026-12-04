@@ -154,7 +154,7 @@ func TestDocsValues(t *testing.T) {
 		value{Phrase: "Tell the user to log in as `{}`", Value: config.DefaultAdminEmail},
 		value{Phrase: "sends only `{}`, so", Value: notifyLevels},
 	)
-	fixtures.DocValues(t, ".env.example", value{Phrase: "redirect URI <PUBLIC_URL>{} (needs", Value: config.GoogleRedirectPath})
+	fixtures.DocValues(t, "docs/deployment.md", value{Phrase: "redirect URI `<PUBLIC_URL>{}` (for example", Value: config.GoogleRedirectPath})
 }
 
 // captured is what pattern captures in a file of the repository: a value

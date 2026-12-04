@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -179,37 +178,25 @@ func (service *Projects) Delete(ctx context.Context, access store.Access, id int
 	return service.registry.Delete(ctx, id)
 }
 
-// Name labels data of a deleted project by its ID.
+// Name is a project's name as store.ProjectName labels it.
 func (service *Projects) Name(projectID int) string {
-	if projectID == store.OtherProjects {
-		return "Other"
-	}
+	project, ok := service.registry.List().ByID(projectID)
 
-	if project, ok := service.registry.List().ByID(projectID); ok {
-		return project.Name
-	}
-
-	return fmt.Sprintf("project %d", projectID)
+	return store.ProjectName(projectID, project.Name, ok)
 }
 
 // Color is the color a project shows: its own, or the palette color of
 // its id (for a new project, the next one after the existing ids).
 func (service *Projects) Color(project store.Project) string {
-	if project.Color != "" {
-		return project.Color
-	}
-
-	id := project.ID
-
-	if id == 0 {
+	if project.ID == 0 {
 		for _, existing := range service.registry.List() {
-			id = max(id, existing.ID)
+			project.ID = max(project.ID, existing.ID)
 		}
 
-		id++
+		project.ID++
 	}
 
-	return config.DefaultProjectColor(id)
+	return projects.ConfigOf(project).Color
 }
 
 // UnresolvedCounts gives the number of unresolved issues of each project
@@ -252,23 +239,25 @@ func (service *Projects) DroppedTotals(ctx context.Context, access store.Access)
 type Storage struct {
 	// UsedBytes is the data the database holds, as the cleanup measures it
 	// (store.ProjectUsage.Live).
-	UsedBytes  int64
-	LimitBytes int64 // 0: no size limit
+	UsedBytes int64 `json:"used_bytes"`
 	// Used and Limit are the sizes as the server writes them (config.FormatSize).
-	Used, Limit string
-	Percent     int // of the limit
+	Used       string `json:"used"`
+	LimitBytes int64  `json:"limit_bytes"` // 0: no size limit
+	Limit      string `json:"limit"`
+	Percent    int    `json:"percent"` // of the limit
 	// FilesBytes is what the files take: also the ingest queue, the write
 	// journal and deleted records until their next compaction.
-	FilesBytes int64
-	Files      string
+	FilesBytes int64  `json:"files_bytes"`
+	Files      string `json:"files"`
 	// The cleanup starts at CleanupStartPercent of the limit and deletes down to CleanupStopPercent.
-	CleanupStartPercent, CleanupStopPercent int
+	CleanupStartPercent int `json:"cleanup_start_percent"`
+	CleanupStopPercent  int `json:"cleanup_stop_percent"`
 	// Projects are the parts of UsedBytes of the current projects the
 	// viewer sees, in list order; Other is the rest (the projects not seen,
 	// users, sessions, settings, history, data of deleted projects).
-	Projects   []ProjectStorage
-	OtherBytes int64
-	Other      string
+	Projects   []ProjectStorage `json:"-"`
+	OtherBytes int64            `json:"other_bytes"`
+	Other      string           `json:"other"`
 }
 
 // ProjectStorage is a project's part of the database on disk, as the

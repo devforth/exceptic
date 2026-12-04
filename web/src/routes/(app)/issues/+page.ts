@@ -1,7 +1,7 @@
 import { levels } from '#lib/api/catalog.gen.ts';
 import { get, listAll } from '#lib/api/client.ts';
 import { deferred } from '#lib/deferred.ts';
-import { offered, pagedList, readPaging } from '#lib/filters.ts';
+import { filterChoices, pagedList, readPaging } from '#lib/filters.ts';
 import type { PageLoadEvent } from './$types';
 import { issueInput, readIssueFilters } from './issues.ts';
 
@@ -26,12 +26,12 @@ export const load = deferred(async ({ url }: PageLoadEvent) => {
 
 	return {
 		filters,
-		projectNames: offered(
-			projects.map((project) => project.name),
-			withIssues.projects,
-			filters.project
+		...filterChoices(
+			projects,
+			{ projects: withIssues.projects, levels: present.levels },
+			levels.event,
+			filters
 		),
-		levelChoices: offered(levels.event, present.levels, filters.level),
 		perPage: paging.perPage,
 		results
 	};

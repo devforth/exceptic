@@ -160,3 +160,13 @@ func TestSecretKeyFromKeyFile(t *testing.T) {
 		t.Fatalf("SECRET_KEY %q, key file %q", config.Notifications.SecretKey, key)
 	}
 }
+
+func TestNotificationsLink(t *testing.T) {
+	if got := (Notifications{}).Link("/issues/k3x9q2mf"); got != "" {
+		t.Errorf("without PUBLIC_URL: %q", got)
+	}
+
+	if got := (Notifications{PublicURL: "https://errors.example.com/monitor"}).Link("/issues/k3x9q2mf"); got != "https://errors.example.com/monitor/issues/k3x9q2mf" {
+		t.Errorf("with PUBLIC_URL: %q", got)
+	}
+}

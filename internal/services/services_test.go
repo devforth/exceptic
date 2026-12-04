@@ -128,6 +128,10 @@ func TestVerificationDestinations(t *testing.T) {
 		t.Errorf("EmailDestination = %+v, %v", found, err)
 	}
 
+	if found, ok, err := verification.FindDestination(ctx, " Dev@Example.com "); err != nil || !ok || found.ID != first.ID {
+		t.Errorf("FindDestination as typed = %+v, %t, %v; want %s", found, ok, err, first.ID)
+	}
+
 	chatID, err := database.CreateDestination(ctx, store.Destination{Type: config.ChannelSlack, Secret: "x", Verified: true}, time.Now())
 
 	if err != nil {
@@ -254,7 +258,7 @@ func TestDeviceStamp(t *testing.T) {
 	ctx := context.Background()
 	database := openStore(t)
 	users := NewUsers(slog.New(slog.DiscardHandler), database)
-	root := store.User{ID: "root", Email: "root", Role: store.RoleAdmin}
+	root := storedUser(t, database, "root", store.RoleAdmin)
 
 	create := func() string {
 		id, _, problems, err := users.Create(ctx, root, UserInput{Email: "Dev@example.com", Role: store.RoleUser})

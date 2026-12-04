@@ -148,21 +148,17 @@ func (database *Store) SaveLogs(_ context.Context, logs []store.NewLog, keepPerM
 	return err
 }
 
-func (database *Store) SetIssuesStatus(_ context.Context, issueIDs []string, status string, actor store.Actor) ([]store.Issue, error) {
-	return database.setIssuesStatus(issueIDs, status, store.IgnoreBound{}, actor)
-}
-
-func (database *Store) IgnoreIssues(_ context.Context, issueIDs []string, bound store.IgnoreBound, actor store.Actor) ([]store.Issue, error) {
-	if bound.For < 0 || bound.Events < 0 || bound.Events > store.MaxIgnoreEvents {
-		return nil, fmt.Errorf("invalid ignore bound %+v", bound)
+func (database *Store) SetIssuesStatus(_ context.Context, issueIDs []string, status string, bound store.IgnoreBound, actor store.Actor) ([]store.Issue, error) {
+	if err := bound.CheckFor(status); err != nil {
+		return nil, err
 	}
 
-	return database.setIssuesStatus(issueIDs, store.StatusIgnored, bound, actor)
+	return database.setIssuesStatus(issueIDs, status, bound, actor)
 }
 
 // setIssuesStatus sets status; an ignore takes bound, any status change ends the previous one.
 func (database *Store) setIssuesStatus(issueIDs []string, status string, bound store.IgnoreBound, actor store.Actor) ([]store.Issue, error) {
-	ids, err := store.NormalizeIssueIDs(issueIDs)
+	ids, err := store.NormalizeIssueIDs(issueIDs, store.MaxIssueBatch)
 
 	if err != nil {
 		return nil, err
@@ -433,7 +429,7 @@ func (writer *batchWriter) overCap(issueID string, received time.Time, limit int
 
 	before := 0
 
-	if minute == writer.database.minute.minute {
+	if minute == writer.database.minute.minute && writer.database.minute.current() {
 		before = writer.database.minute.stored[issueID]
 	}
 
@@ -741,7 +737,7 @@ func (writer *batchWriter) findIssue(projectID int, fingerprint string) (*issueR
 		return issue, nil
 	}
 
-	existing, err := writer.database.issues.GetBy(writer.batch, "fingerprint", kv.K(kv.U32(uint32(projectID)), kv.Text(fingerprint)))
+	existing, err := writer.database.issues.GetBy(writer.batch, "fingerprint", kv.K(fingerprintParts(projectID, fingerprint)...))
 
 	switch {
 	case errors.Is(err, kv.ErrNotFound):
@@ -945,7 +941,7 @@ func (writer *batchWriter) trimMessages() error {
 	for name, group := range writer.messages {
 		var stored []kv.Key // oldest first
 
-		query := writer.database.logs.By("message", messageParts(group.projectID, group.fingerprint)...)
+		query := writer.database.logs.By("message", fingerprintParts(group.projectID, group.fingerprint)...)
 
 		if start := writer.database.messageStart[name]; start > 0 {
 			query = query.From(kv.U64(start))

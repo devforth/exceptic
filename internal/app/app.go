@@ -2,7 +2,6 @@
 package app
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -66,12 +65,12 @@ func New(ctx context.Context, options Options) (*App, error) {
 		Store: db, Channels: options.Factory, Logger: logger,
 		RetryFor: settings.Notifications.RetryFor, KeepSent: settings.Notifications.KeepSent, KeepFailed: settings.Notifications.KeepFailed,
 	})
-	sink := ingest.StoreSink{Logger: logger, Notifier: notifier, PublicURL: settings.Notifications.PublicURL, Recording: settings.Recording}
+	sink := ingest.StoreSink{Logger: logger, Notifier: notifier, Link: settings.Notifications.Link, Recording: settings.Recording}
 	pipeline := ingest.NewPipeline(logger, settings, registry, db, sink)
 	pipeline.MaxDatabaseBytes = settings.Retention.MaxDatabaseBytes
 	db.CompactionHoldsIngest = settings.Retention.CompactionHoldsIngest
 
-	if err := noticeStorage(db, registry, notifier, pipeline.Dropped(), logger, settings.Notifications.PublicURL); err != nil {
+	if err := noticeStorage(db, registry, notifier, pipeline.Dropped(), logger, settings.Notifications.Link); err != nil {
 		_ = notifier.Close(ctx)
 
 		return nil, err
@@ -126,15 +125,7 @@ func New(ctx context.Context, options Options) (*App, error) {
 
 // noticeStorage sends the connections of a project a notice at its first
 // dropped data in a day, and at every cleanup run done that deleted its data.
-func noticeStorage(db *database.Store, registry *projects.Registry, notifier *notify.Notifier, dropped *ingest.DropCounter, logger *slog.Logger, publicURL string) error {
-	page := func(path string) string {
-		if publicURL == "" {
-			return ""
-		}
-
-		return publicURL + path
-	}
-
+func noticeStorage(db *database.Store, registry *projects.Registry, notifier *notify.Notifier, dropped *ingest.DropCounter, logger *slog.Logger, page func(path string) string) error {
 	noticed, err := db.DropNotices()
 
 	if err != nil {
@@ -146,7 +137,6 @@ func noticeStorage(db *database.Store, registry *projects.Registry, notifier *no
 			logger.Error("record the notice of dropped data", "project", project.Name, "err", err)
 		}
 
-		project.Color = cmp.Or(project.Color, config.DefaultProjectColor(project.ID))
 		notifier.Notice([]int{project.ID}, notify.DroppedNotice(project, kind, reason, count, page("/projects")))
 	})
 
@@ -169,14 +159,14 @@ func cleanupNotice(run database.CleanupRun, projectList config.Projects, stepNam
 	byID := map[int]config.Project{}
 
 	for _, project := range projectList {
-		project.Color = cmp.Or(project.Color, config.DefaultProjectColor(project.ID))
 		byID[project.ID] = project
 	}
 
-	scope := "all projects"
+	scope := store.AllProjectsLabel
 
 	if run.Project != database.AllProjects {
-		scope = fmt.Sprintf("%s, down to its disk share of %d%%", byID[run.Project].Name, run.Share)
+		project, ok := byID[run.Project]
+		scope = fmt.Sprintf("%s, down to its disk share of %d%%", store.ProjectName(run.Project, project.Name, ok), run.Share)
 	}
 
 	return func(access store.Access) (notify.Notice, bool) {

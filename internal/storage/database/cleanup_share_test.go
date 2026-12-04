@@ -261,7 +261,7 @@ func levelLogs(t *testing.T, database *Store, project int, level string) []uint6
 
 	var sequences []uint64
 
-	err := database.logs.By("project", kv.U32(uint32(project)), kv.U8(levelRank(level))).Each(database.db, func(entry kv.Entry[logRecord]) (bool, error) {
+	err := database.logsOf(project, levelRank(level)).Each(database.db, func(entry kv.Entry[logRecord]) (bool, error) {
 		sequences = append(sequences, entry.Record.Sequence)
 
 		return true, nil
@@ -276,7 +276,7 @@ func levelLogs(t *testing.T, database *Store, project int, level string) []uint6
 
 // projectIssue is the issue of a project's fingerprint.
 func projectIssue(database *Store, project int, fingerprint string) *issueRecord {
-	issue, err := database.issues.GetBy(database.db, "fingerprint", kv.K(kv.U32(uint32(project)), kv.Text(fingerprint)))
+	issue, err := database.issues.GetBy(database.db, "fingerprint", kv.K(fingerprintParts(project, fingerprint)...))
 
 	if err != nil {
 		return nil
@@ -570,7 +570,7 @@ func TestDiskShareStepOrder(t *testing.T) {
 	for project := 1; project <= 2; project++ {
 		resolved += grown(func() { scenarioEvents(t, database, random, project, "resolved", 1, 6, "error", recent) })
 
-		if _, err := database.SetIssuesStatus(ctx, []string{projectIssue(database, project, "resolved-0").ID}, store.StatusResolved, store.Actor{}); err != nil {
+		if _, err := database.SetIssuesStatus(ctx, []string{projectIssue(database, project, "resolved-0").ID}, store.StatusResolved, store.IgnoreBound{}, store.Actor{}); err != nil {
 			t.Fatal(err)
 		}
 

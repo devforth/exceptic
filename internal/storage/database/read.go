@@ -226,15 +226,11 @@ func (database *Store) logQueries(ctx context.Context, filter store.LogFilter) [
 		}
 	case filter.TraceID != "":
 		queries = append(queries, database.logs.By("trace", kv.Text(filter.TraceID)))
-	case len(filter.ProjectIDs) > 0:
-		for _, project := range filter.ProjectIDs {
-			for _, rank := range ranksOf(filter.Levels) {
-				queries = append(queries, database.logs.By("project", kv.U32(uint32(project)), kv.U8(rank)))
-			}
-		}
 	default:
-		for _, rank := range ranksOf(filter.Levels) {
-			queries = append(queries, database.logs.Primary(kv.U8(rank)))
+		for _, project := range projectsOrAll(filter.ProjectIDs) {
+			for _, rank := range ranksOf(filter.Levels) {
+				queries = append(queries, database.logsOf(project, rank))
+			}
 		}
 	}
 
@@ -373,22 +369,48 @@ func logView(record logRecord) store.LogRecord {
 
 func (database *Store) ListLogs(ctx context.Context, filter store.LogFilter) (store.LogPage, error) {
 	page := store.LogPage{Logs: []store.LogRecord{}}
-	skip := max(filter.Offset, 0)
 
-	scan, err := database.scanLogs(ctx, filter, func(record logRecord) bool {
-		if skip > 0 {
-			skip--
+	scan, err := database.scanLogs(ctx, filter, paged(filter.Offset, filter.Limit, &page.Logs, logView))
+	page.LogScan = scan
+
+	return page, err
+}
+
+// paged visits a list's rows: it passes over the first offset, appends the
+// next as view gives them and stops once limit (0: no limit) are in rows.
+func paged[R, T any](offset, limit int, rows *[]T, view func(R) T) func(R) bool {
+	offset = max(offset, 0)
+
+	return func(row R) bool {
+		if offset > 0 {
+			offset--
 
 			return true
 		}
 
-		page.Logs = append(page.Logs, logView(record))
+		*rows = append(*rows, view(row))
 
-		return filter.Limit <= 0 || len(page.Logs) < filter.Limit
-	})
-	page.LogScan = scan
+		return limit <= 0 || len(*rows) < limit
+	}
+}
 
-	return page, err
+// logsOf walks the logs of a level by arrival: of a project by the project
+// index, of AllProjects by their keys.
+func (database *Store) logsOf(project int, rank byte) kv.Query[logRecord] {
+	if project == AllProjects {
+		return database.logs.Primary(kv.U8(rank))
+	}
+
+	return database.logs.By("project", kv.U32(uint32(project)), kv.U8(rank))
+}
+
+// projectsOrAll is a filter's projects, or AllProjects when it names none.
+func projectsOrAll(projectIDs []int) []int {
+	if len(projectIDs) == 0 {
+		return []int{AllProjects}
+	}
+
+	return projectIDs
 }
 
 // LogLevels looks for one key per level: a log's key starts with its
@@ -397,14 +419,10 @@ func (database *Store) LogLevels(_ context.Context, projectIDs []int) ([]string,
 	var levels []string
 
 	for _, rank := range allRanks {
-		queries := []kv.Query[logRecord]{database.logs.Primary(kv.U8(rank))}
+		var queries []kv.Query[logRecord]
 
-		if len(projectIDs) > 0 {
-			queries = queries[:0]
-
-			for _, project := range projectIDs {
-				queries = append(queries, database.logs.By("project", kv.U32(uint32(project)), kv.U8(rank)))
-			}
+		for _, project := range projectsOrAll(projectIDs) {
+			queries = append(queries, database.logsOf(project, rank))
 		}
 
 		found, err := anyKey(database.db, queries)

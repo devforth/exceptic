@@ -3,6 +3,7 @@
 package projects
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -58,21 +59,21 @@ func (registry *Registry) Reload(ctx context.Context) error {
 	list := make(config.Projects, 0, len(stored))
 
 	for _, project := range stored {
-		color := project.Color
-
-		if color == "" {
-			color = config.DefaultProjectColor(project.ID)
-		}
-
-		list = append(list, config.Project{
-			ID: project.ID, Name: project.Name, PublicKey: project.PublicKey, Color: color,
-			LogLevels: project.LogLevels, DiskShare: project.Share(), AllowedOrigins: project.AllowedOrigins, Paused: project.Paused,
-		})
+		list = append(list, ConfigOf(project))
 	}
 
 	registry.current.Store(&list)
 
 	return nil
+}
+
+// ConfigOf is a stored project as the server uses it, its color the
+// palette's when it has none of its own.
+func ConfigOf(project store.Project) config.Project {
+	return config.Project{
+		ID: project.ID, Name: project.Name, PublicKey: project.PublicKey, Color: cmp.Or(project.Color, config.DefaultProjectColor(project.ID)),
+		LogLevels: project.LogLevels, DiskShare: project.Share(), AllowedOrigins: project.AllowedOrigins, Paused: project.Paused,
+	}
 }
 
 // Get returns a project as stored, for editing.

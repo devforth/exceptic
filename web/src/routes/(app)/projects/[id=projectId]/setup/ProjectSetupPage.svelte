@@ -6,10 +6,11 @@
 	import ActionRow from '#lib/components/ActionRow.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import { timeAgo } from '#lib/format.ts';
-	import { pauseConfirmation } from '#lib/projects.ts';
+	import { pauseConfirmation, pauseToggle, projectState, setProjectActive } from '#lib/projects.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import BackButton from '#lib/components/BackButton.svelte';
 	import Breadcrumbs from '#lib/components/Breadcrumbs.svelte';
+	import { section } from '#lib/nav.ts';
 	import Badge from '#lib/components/Badge.svelte';
 	import { titleClasses } from '#lib/components/heading.ts';
 	import CodeBlock from '#lib/components/CodeBlock.svelte';
@@ -19,9 +20,10 @@
 	import Steps from '#lib/components/Steps.svelte';
 	import Tabs from '#lib/components/Tabs.svelte';
 	import ConnectStatus from './ConnectStatus.svelte';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 
 	const setup = $derived(data.setup);
 	const platforms = $derived(setup.platforms ?? []);
@@ -56,10 +58,7 @@
 	const pause = $derived(pauseConfirmation(setup.name));
 
 	async function setActive(active: boolean) {
-		await post('set_project_active', { project: String(id), active });
-		toast.show(
-			active ? `Recording ${setup.name} again.` : `${setup.name} paused: nothing is stored.`
-		);
+		await setProjectActive({ id, name: setup.name }, active);
 		await invalidate('app:project-setup');
 	}
 
@@ -70,19 +69,18 @@
 	}
 
 	// The settings page is admins' only; for the others the path ends here.
-	const crumbs = $derived([
-		{ label: 'Projects', href: resolve('/(app)/projects') },
-		{ label: setup.name, href: resolve('/(app)/projects/[id=projectId]', { id }) },
-		{ label: 'Installation', href: resolve('/(app)/projects/[id=projectId]/setup', { id }) }
+	const parents = $derived([
+		section('projects'),
+		{ label: setup.name, href: resolve('/(app)/projects/[id=projectId]', { id }) }
 	]);
 </script>
 
-<Breadcrumbs items={crumbs} />
+<Breadcrumbs {parents} current="Installation" />
 <!-- The heading spans the steps, so Copy for agent ends where they do. -->
 <div class="max-w-guide">
 	<PageHeading title="Connect {setup.name}">
 		{#snippet leading()}
-			<BackButton fallback={crumbs[crumbs.length - 2].href} />
+			<BackButton fallback={parents[parents.length - 1].href} />
 		{/snippet}
 		{#snippet heading()}
 			<h1 class={[titleClasses, 'flex items-center gap-2.5']}>
@@ -150,23 +148,14 @@
 			description={keyAge}
 			onclick={() => (resetOpen = true)}
 		/>
-		{#if setup.paused}
-			<ActionRow
-				icon="resume"
-				label="Resume recording"
-				description="Its apps are answered, nothing is stored"
-				status={{ label: 'Paused', tone: 'muted' }}
-				onclick={() => void setActive(true)}
-			/>
-		{:else}
-			<ActionRow
-				icon="pause"
-				label="Pause recording"
-				description="What its apps send is stored"
-				status={{ label: 'Active', tone: 'success' }}
-				onclick={() => (pauseOpen = true)}
-			/>
-		{/if}
+		<ActionRow
+			{...pauseToggle(setup.paused)}
+			description={setup.paused
+				? 'Its apps are answered, nothing is stored'
+				: 'What its apps send is stored'}
+			status={projectState(setup.paused)}
+			onclick={() => (setup.paused ? void setActive(true) : (pauseOpen = true))}
+		/>
 	</ActionList>
 </div>
 <ConfirmDialog

@@ -149,7 +149,7 @@ func (handler *handlers) getIssueDetails(ctx context.Context, call Call, input i
 
 	output := issueDetailsOutput{
 		Issue:       handler.issueOutput(call, details.Issue),
-		AgentPrompt: services.AgentPrompt(handler.projectName(details.Issue.ProjectID), details.Issue, details.Parsed, details.RelatedLogs, details.LogsFromRequest),
+		AgentPrompt: services.AgentPrompt(handler.services.Projects.Name(details.Issue.ProjectID), details.Issue, details.Parsed, details.RelatedLogs, details.LogsFromRequest),
 		History:     []statusChangeOutput{},
 		Events:      eventsPage(call, details.Events, services.RecentEventsShown),
 		EventState:  details.EventState,

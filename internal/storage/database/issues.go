@@ -36,12 +36,17 @@ type dayCount struct {
 type minuteCounts struct {
 	minute int64
 	stored map[string]int
+	since  time.Time // with the monotonic clock: a clock set back holds the counts a minute at most
+}
+
+func (counts *minuteCounts) current() bool {
+	return counts.stored != nil && time.Since(counts.since) < time.Minute
 }
 
 // at moves the counts to minute and returns them.
 func (counts *minuteCounts) at(minute int64) map[string]int {
-	if minute > counts.minute || counts.stored == nil {
-		counts.minute, counts.stored = max(minute, counts.minute), map[string]int{}
+	if minute > counts.minute || !counts.current() {
+		counts.minute, counts.stored, counts.since = max(minute, counts.minute), map[string]int{}, time.Now()
 	}
 
 	return counts.stored
@@ -114,7 +119,7 @@ func (issue *issueRecord) copy() *issueRecord {
 
 // fingerprintKey names a fingerprint of a project, for the groups of one batch.
 func fingerprintKey(projectID int, fingerprint string) string {
-	return string(kv.K(kv.U32(uint32(projectID)), kv.Text(fingerprint)))
+	return string(kv.K(fingerprintParts(projectID, fingerprint)...))
 }
 
 type match int

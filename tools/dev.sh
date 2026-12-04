@@ -7,11 +7,6 @@
 # as in a container with --cpus and --memory (a systemd scope; Linux with systemd only).
 set -u
 
-set -a
-[ -f .env ] && . ./.env
-[ -f .env.local ] && . ./.env.local
-set +a
-
 port=${PORT:-8000}
 server_port=$((port + 1))
 

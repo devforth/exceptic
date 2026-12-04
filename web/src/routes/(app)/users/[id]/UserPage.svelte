@@ -6,22 +6,22 @@ A temporary password made here or on the way here is shown once.
 -->
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
+	import { reloadAfter } from '#lib/reload.ts';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { post } from '#lib/api/client.ts';
 	import ActionList from '#lib/components/ActionList.svelte';
 	import ActionRow from '#lib/components/ActionRow.svelte';
 	import Breadcrumbs from '#lib/components/Breadcrumbs.svelte';
+	import { section } from '#lib/nav.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
-	import Dialog from '#lib/components/Dialog.svelte';
 	import Facts from '#lib/components/Facts.svelte';
 	import PageHeading from '#lib/components/PageHeading.svelte';
 	import RoleBadge from '#lib/components/RoleBadge.svelte';
 	import SecretReveal from '#lib/components/SecretReveal.svelte';
-	import SignInActivity from '#lib/components/SignInActivity.svelte';
+	import SignInActivityRow from '#lib/components/SignInActivityRow.svelte';
 	import { takeOver } from '#lib/handoff.ts';
-	import { session } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import UserForm from '../UserForm.svelte';
 	import {
@@ -32,14 +32,14 @@ A temporary password made here or on the way here is shown once.
 		takeOverLock,
 		type UserInput
 	} from '../users.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 
 	const user = $derived(data.managed.user);
 	// Why the viewer may not rename, delete or reset the user, or change their role.
 	const takeOverLocked = $derived(takeOverLock(data.managed));
-	let activityOpen = $state(false);
 	let resetOpen = $state(false);
 	const editable = $derived(data.managed.can_take_over || data.managed.access_editable);
 
@@ -69,7 +69,7 @@ A temporary password made here or on the way here is shown once.
 		);
 
 		temporary = { owner: user.id, secret: temporary_password };
-		void invalidateAll();
+		reloadAfter();
 	}
 
 	async function remove() {
@@ -82,12 +82,7 @@ A temporary password made here or on the way here is shown once.
 	const facts: Fact[] = [{ label: 'Email' }, { label: 'Role' }];
 </script>
 
-<Breadcrumbs
-	items={[
-		{ label: 'Users', href: resolve('/(app)/users') },
-		{ label: user.display_name, href: resolve('/(app)/users/[id]', { id: user.id }) }
-	]}
-/>
+<Breadcrumbs parents={[section('users')]} current={user.display_name} />
 <PageHeading title={user.display_name}>
 	{#snippet actions()}
 		{#if data.managed.can_manage}
@@ -119,8 +114,6 @@ A temporary password made here or on the way here is shown once.
 {#if editable}
 	<UserForm
 		projects={data.projects}
-		viewerAll={session.current.all_projects}
-		roles={session.current.assignable_roles ?? []}
 		user={{
 			email: user.email,
 			name: user.display_name,
@@ -143,20 +136,10 @@ A temporary password made here or on the way here is shown once.
 				unavailable={takeOverLocked}
 				onclick={() => (resetOpen = true)}
 			/>
-			<ActionRow
-				icon="sessions"
-				label="Sessions and sign-ins"
-				description="Where they are signed in, every attempt and Google"
-				onclick={() => (activityOpen = true)}
-			/>
+			<SignInActivityRow {user} changeable={!takeOverLocked} reason={takeOverLocked} />
 		</ActionList>
 	</div>
 	<ConfirmDialog bind:open={resetOpen} {...resetConfirmation(user.email)} onconfirm={reset} />
-	<Dialog title="Sessions and sign-ins of {user.display_name}" bind:open={activityOpen} size="wide">
-		{#if activityOpen}
-			<SignInActivity userId={user.id} changeable={!takeOverLocked} reason={takeOverLocked} />
-		{/if}
-	</Dialog>
 {:else}
 	<Facts {facts}>
 		{#snippet value(fact: Fact)}

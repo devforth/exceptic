@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { reloadAfter } from '#lib/reload.ts';
 	import { resolve } from '$app/paths';
 	import { post, type Item } from '#lib/api/client.ts';
 	import Button from '#lib/components/Button.svelte';
@@ -22,11 +22,11 @@
 		shortError,
 		typeLabel
 	} from '#lib/notifications.ts';
-	import { toast } from '#lib/toast.svelte.ts';
 	import RetryNowButton from './RetryNowButton.svelte';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 
 	type Connection = Item<'list_connections'>;
 	type ConnectionColumn = TableColumn<
@@ -51,8 +51,7 @@
 
 	async function setActive(connection: Connection, active: boolean) {
 		await post('set_connection_active', { connection_id: connection.id, active });
-		toast.show(active ? 'Connection activated.' : 'Connection deactivated.');
-		void invalidateAll();
+		reloadAfter(active ? 'Connection activated.' : 'Connection deactivated.');
 	}
 
 	function menuOf(connection: Connection): MenuItem[] {
@@ -81,8 +80,7 @@
 			confirm: deleteConfirmation(connection.name),
 			action: async () => {
 				await deleteConnection(connection.id);
-				// The delete is done: a failed reload of the list is not a failed delete.
-				void invalidateAll();
+				reloadAfter();
 			}
 		});
 

@@ -423,7 +423,7 @@ func TestRecountAtOpen(t *testing.T) {
 	engine = newMemoryEngine()
 	db, tickets = define(true)
 
-	if value, err := db.Get(db.recountKey("ticket", "tickets")); err != nil || !bytes.Equal(value, []byte{backfillDone}) {
+	if value, err := db.Get(db.progressKey("recount", "ticket", "tickets")); err != nil || !bytes.Equal(value, []byte{progressDone}) {
 		t.Fatalf("a new database's recount %q %v, want done", value, err)
 	}
 

@@ -285,11 +285,7 @@ func writeExceptions(prompt *strings.Builder, exceptions sentry.ExceptionList) {
 		prompt.WriteString("\n")
 
 		frames := exception.Stacktrace.NewestFirst()
-		anyInApp := false
-
-		for _, frame := range frames {
-			anyInApp = anyInApp || frame.IsInApp()
-		}
+		anyInApp := slices.ContainsFunc(frames, sentry.Frame.IsInApp)
 
 		for _, frame := range frames[:min(len(frames), maxFrames)] {
 			if full(prompt) {

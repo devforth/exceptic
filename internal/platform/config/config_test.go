@@ -47,6 +47,7 @@ func TestLocalProxiesBehindHTTPS(t *testing.T) {
 		proxies string
 	}{
 		{"https, none set", map[string]string{"PUBLIC_URL": https}, true, "[127.0.0.0/8 ::1/128]"},
+		{"upper-case scheme", map[string]string{"PUBLIC_URL": "HTTPS://errors.example.com"}, true, "[127.0.0.0/8 ::1/128]"},
 		{"https in the image", map[string]string{"PUBLIC_URL": https, "EXCEPTIC_IMAGE": "1"}, true, "[127.0.0.0/8 ::1/128 172.17.0.1/32]"},
 		{"http", map[string]string{"PUBLIC_URL": "http://localhost:8000"}, false, "[]"},
 		{"no address", nil, false, "[]"},

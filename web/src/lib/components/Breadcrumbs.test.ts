@@ -2,16 +2,18 @@ import { render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Breadcrumbs from './Breadcrumbs.svelte';
 
+vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/projects/1/setup') } }));
+
 // Followed links: the click is stopped, jsdom does not navigate.
 const followed = vi.fn();
 
 function renderCrumbs() {
 	render(Breadcrumbs, {
-		items: [
+		parents: [
 			{ label: 'Projects', href: '/projects' },
-			{ label: 'backend', href: '/projects/1' },
-			{ label: 'Installation', href: '/projects/1/setup' }
-		]
+			{ label: 'backend', href: '/projects/1' }
+		],
+		current: 'Installation'
 	});
 
 	for (const link of screen.getAllByRole('link')) {
@@ -36,9 +38,10 @@ describe('Breadcrumbs', () => {
 		renderCrumbs();
 
 		expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeTruthy();
-		expect(screen.getByRole('link', { name: 'Installation' }).getAttribute('aria-current')).toBe(
-			'page'
-		);
+		const current = screen.getByRole('link', { name: 'Installation' });
+
+		expect(current.getAttribute('aria-current')).toBe('page');
+		expect(current.getAttribute('href')).toBe('/projects/1/setup');
 		expect(screen.getByRole('link', { name: 'backend' }).title).toBe('Back (Esc)');
 	});
 

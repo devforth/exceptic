@@ -201,12 +201,20 @@ func (database *Store) LinkGoogle(_ context.Context, userID, email, sub string, 
 
 func (database *Store) UnlinkGoogle(_ context.Context, userID, keepSession string, by store.User) error {
 	return database.changeUser(userID, func(batch *kv.Batch, user *userRecord) error {
-		if !by.CanAccessSignInsOf(user.User) {
-			return store.ErrTakeOverLocked
+		by, err := database.actorAsStored(batch, by)
+
+		if err == nil && !by.CanAccessSignInsOf(user.User) {
+			err = store.ErrTakeOverLocked
+		}
+
+		if err != nil {
+			return err
 		}
 
 		user.GoogleSub, user.GoogleLinkedAt, user.GoogleLinkOff = "", nil, true
 
-		return database.deleteGoogleSessions(batch, userID, keepSession)
+		return database.deleteSessions(batch, userID, func(session sessionRecord) bool {
+			return session.Method == store.SignInGoogle && store.SessionID(session.TokenHash) != keepSession
+		})
 	})
 }

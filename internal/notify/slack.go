@@ -14,7 +14,6 @@ import (
 
 	"github.com/devforth/exceptic/internal/agentprompt"
 	"github.com/devforth/exceptic/internal/platform/config"
-	"github.com/devforth/exceptic/internal/platform/textutil"
 	"github.com/devforth/exceptic/internal/server"
 )
 
@@ -54,32 +53,9 @@ const maxSlackText = 39000
 func (slack Slack) Name() string { return config.ChannelSlack }
 
 func (slack Slack) Send(ctx context.Context, notification Notification) error {
-	icon := ":rotating_light:"
+	timestamp, err := slack.deliver(ctx, strings.Join(alertLines(slackMarkup, slack.AppName, notification), "\n"))
 
-	if notification.Kind == Regression {
-		icon = ":repeat:"
-	}
-
-	lines := []string{
-		fmt.Sprintf("%s *%s* in `%s` · %s", icon, notification.Kind.label(), slackEscape(notification.Project), slackEscape(notification.Level)),
-		"*" + slackLink(notification.IssueURL, textutil.Shorten(notification.Title, titleLength)) + "*",
-	}
-
-	if details := notification.details(); details != "" {
-		lines = append(lines, slackText(textutil.Shorten(details, detailsLength)))
-	}
-
-	if reference := mcpReference(slack.AppName, notification); reference != "" {
-		lines = append(lines, "`"+slackEscape(reference)+"`")
-	}
-
-	if slack.BotToken == "" {
-		return slack.post(ctx, strings.Join(lines, "\n"))
-	}
-
-	timestamp, err := slack.postMessage(ctx, strings.Join(lines, "\n"), "")
-
-	if err != nil || notification.Event == nil {
+	if err != nil || slack.BotToken == "" || notification.Event == nil {
 		return err
 	}
 
@@ -90,62 +66,45 @@ func (slack Slack) Send(ctx context.Context, notification Notification) error {
 	return nil
 }
 
+// deliver posts text as the bot when it has a token, else to the webhook;
+// the timestamp of the message is the bot's only.
+func (slack Slack) deliver(ctx context.Context, text string) (string, error) {
+	if slack.BotToken != "" {
+		return slack.postMessage(ctx, text, "")
+	}
+
+	return "", slack.post(ctx, text)
+}
+
+// slackCode is text for a code block, which ends at the next three backticks.
+func slackCode(text string) string {
+	return slackEscape(strings.ReplaceAll(text, "```", "ʼʼʼ"))
+}
+
 // slackPrompt is the agent prompt as a code block for the thread.
 func slackPrompt(notification Notification) string {
 	header := promptCaption + "\n"
-	prompt := agentprompt.BuildWithin(promptInput(notification), maxSlackText-utf8.RuneCountInString(header)-6, func(text string) string {
-		// A code block ends at the next three backticks: keep them out of it.
-		return slackEscape(strings.ReplaceAll(text, "```", "ʼʼʼ"))
-	})
+	prompt := agentprompt.BuildWithin(promptInput(notification), maxSlackText-utf8.RuneCountInString(header)-6, slackCode)
 
 	return header + "```" + prompt + "```"
 }
 
 func (slack Slack) SendSummary(ctx context.Context, summary Summary) error {
-	lines := []string{":warning: *" + summary.heading() + "*"}
+	_, err := slack.deliver(ctx, strings.Join(summaryLines(slackMarkup, slack.AppName, summary), "\n"))
 
-	// Each issue a numbered block of its own, its MCP request under it, an empty line between.
-	for index, item := range summary.Items {
-		lines = append(lines, "", fmt.Sprintf("*%d.* `%s` %s", index+1, slackEscape(item.Project), slackLink(item.IssueURL, textutil.Shorten(item.Title, shortTitleLength))))
-
-		if reference := mcpReference(slack.AppName, item); reference != "" {
-			lines = append(lines, "`"+slackEscape(reference)+"`")
-		}
-	}
-
-	lines = append(lines, "", "_"+summary.note()+"_")
-
-	if slack.BotToken != "" {
-		_, err := slack.postMessage(ctx, strings.Join(lines, "\n"), "")
-
-		return err
-	}
-
-	return slack.post(ctx, strings.Join(lines, "\n"))
+	return err
 }
 
 func (slack Slack) SendNotice(ctx context.Context, notice Notice) error {
-	lines := []string{":information_source: *" + slackEscape(notice.Heading) + "*"}
-
-	for _, line := range notice.Lines {
-		lines = append(lines, slackEscape(line))
-	}
+	table := ""
 
 	if notice.Table != nil {
-		lines = append(lines, "```"+slackEscape(strings.ReplaceAll(notice.Table.text(chatTableWidth), "```", "ʼʼʼ"))+"```")
+		table = "```" + slackCode(notice.Table.text(chatTableWidth)) + "```"
 	}
 
-	if notice.URL != "" {
-		lines = append(lines, slackLink(notice.URL, notice.LinkText))
-	}
+	_, err := slack.deliver(ctx, strings.Join(noticeLines(slackMarkup, notice, table), "\n"))
 
-	if slack.BotToken != "" {
-		_, err := slack.postMessage(ctx, strings.Join(lines, "\n"), "")
-
-		return err
-	}
-
-	return slack.post(ctx, strings.Join(lines, "\n"))
+	return err
 }
 
 // postMessage posts as the bot (https://api.slack.com/methods/chat.postMessage),

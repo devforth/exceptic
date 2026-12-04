@@ -1,6 +1,8 @@
 package store
 
 import (
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/devforth/exceptic/internal/platform/textutil"
@@ -37,6 +39,23 @@ var IgnoreDurations = []string{"1h", "24h", "7d", "30d"}
 
 // MaxIgnoreEvents is the most events an ignore may wait for.
 const MaxIgnoreEvents = 1_000_000
+
+// ErrBoundWithoutIgnore: an ignore bound was given with another status.
+var ErrBoundWithoutIgnore = errors.New("ignore_for and ignore_until_events only go with ignoring")
+
+// CheckFor refuses a bound given with a status other than ignored, or out of range.
+func (bound IgnoreBound) CheckFor(status string) error {
+	switch {
+	case bound == IgnoreBound{}:
+		return nil
+	case status != StatusIgnored:
+		return ErrBoundWithoutIgnore
+	case bound.For < 0 || bound.Events < 0 || bound.Events > MaxIgnoreEvents:
+		return fmt.Errorf("invalid ignore bound %+v", bound)
+	}
+
+	return nil
+}
 
 // ParseIgnoreFor reads a name of IgnoreDurations; "" is no time bound.
 func ParseIgnoreFor(name string) (time.Duration, bool) {

@@ -73,7 +73,7 @@ func newNotificationsServer(t *testing.T, configure ...func(*config.Config)) *no
 		Settings: settings, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Store: database, Version: "test",
 		Factory: notify.Factory{
 			SMTP: settings.Notifications.SMTP, Box: box, TelegramURL: telegram.URL, PrivateWebhooks: true,
-			PublicURL: settings.Notifications.PublicURL, Unsubscribe: notify.NewUnsubscriber(notificationsKey),
+			Link: settings.Notifications.Link, Unsubscribe: notify.NewUnsubscriber(notificationsKey),
 		},
 	})
 
@@ -533,7 +533,7 @@ func TestUIEmailSteps(t *testing.T) {
 		wrongCode = "111111"
 	}
 
-	if body := server.refused("confirm_email", map[string]any{"email": "ops@example.com", "code": wrongCode}); body.Fields["code"] != "Wrong code." {
+	if body := server.refused("confirm_email", map[string]any{"email": "ops@example.com", "code": wrongCode}); body.Fields["code"] != "Wrong code." || body.Error != "Wrong code." {
 		t.Errorf("wrong code: %+v", body)
 	}
 
@@ -956,7 +956,7 @@ func TestUnsubscribeLink(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	link := notify.NewUnsubscriber(notificationsKey).URL("https://errors.example.com", connection.DestinationID)
+	link := notify.NewUnsubscriber(notificationsKey).URL(config.Notifications{PublicURL: "https://errors.example.com"}.Link, connection.DestinationID)
 	path := strings.TrimPrefix(link, "https://errors.example.com")
 	open := func(method, path string) (int, string) {
 		request := httptest.NewRequest(method, path, nil)

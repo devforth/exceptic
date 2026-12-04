@@ -7,6 +7,7 @@ caught it, its value and its stack trace (closed), newest frame first.
 	import Badge from '#lib/components/Badge.svelte';
 	import Details from '#lib/components/Details.svelte';
 	import { boxClasses } from '#lib/components/surface.ts';
+	import { plural } from '#lib/format.ts';
 	import { handledLabel, type Exception } from './issue.ts';
 	import StackFrame from './StackFrame.svelte';
 
@@ -32,7 +33,7 @@ caught it, its value and its stack trace (closed), newest frame first.
 			variant="nested"
 			title="Stack trace"
 			count={frames.length}
-			unit={frames.length === 1 ? 'frame' : 'frames'}
+			unit={plural(frames.length, 'frames')}
 		>
 			{#each frames as frame, index (index)}
 				<StackFrame {frame} />

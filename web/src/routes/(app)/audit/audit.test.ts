@@ -28,7 +28,7 @@ describe('audit filters', () => {
 			project: ['frontend'],
 			user_id: ['k3x9q2mf'],
 			query: 'ann',
-			since: '2026-11-10T00:00:00Z',
+			since: '2026-11-10T00:00:00.000Z',
 			until: '2026-11-21T00:00:00.000Z'
 		});
 	});

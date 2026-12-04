@@ -195,10 +195,30 @@ func (database *Store) changeUser(id string, change func(batch *kv.Batch, user *
 	})
 }
 
+// actorAsStored is by as the batch reads it, so a role or access changed meanwhile
+// decides; no ID is taken as given, a deleted user is ErrTakeOverLocked.
+func (database *Store) actorAsStored(batch *kv.Batch, by store.User) (store.User, error) {
+	if by.ID == "" {
+		return by, nil
+	}
+
+	stored, err := database.user(batch, by.ID)
+
+	if errors.Is(err, store.ErrNotFound) {
+		return by, store.ErrTakeOverLocked
+	}
+
+	return stored.User, err
+}
+
 // signInsOf refuses by ending the sessions or agents of user id unless by
-// may (store.User.CanAccessSignInsOf), read in the batch of the change.
+// may (store.User.CanAccessSignInsOf), both read in the batch of the change.
 func (database *Store) signInsOf(batch *kv.Batch, id string, by store.User) error {
 	user, err := database.user(batch, id)
+
+	if err == nil {
+		by, err = database.actorAsStored(batch, by)
+	}
 
 	if err == nil && !by.CanAccessSignInsOf(user.User) {
 		err = store.ErrTakeOverLocked
@@ -220,9 +240,15 @@ func emailTaken(err error) error {
 // merged with the stored one (store.Access.Replace).
 func (database *Store) UpdateUser(_ context.Context, id string, change store.UserChange) error {
 	return emailTaken(database.changeUser(id, func(batch *kv.Batch, user *userRecord) error {
-		viewer := change.By.ProjectAccess()
+		by, err := database.actorAsStored(batch, change.By)
 
-		if !change.By.CanManage(user.User) || (user.Role != change.Role || user.DisplayName() != change.Name) && !user.CoveredBy(viewer) {
+		if err != nil {
+			return err
+		}
+
+		viewer := by.ProjectAccess()
+
+		if !by.CanManage(user.User) || (user.Role != change.Role || user.DisplayName() != change.Name) && !user.CoveredBy(viewer) {
 			return store.ErrTakeOverLocked
 		}
 
@@ -299,13 +325,21 @@ func (database *Store) UpdateUserTheme(_ context.Context, id string, theme strin
 // SetPassword replaces a user's password, ends their other sessions and, if asked, disconnects their agents.
 func (database *Store) SetPassword(_ context.Context, id string, change store.PasswordChange) error {
 	return database.changeUser(id, func(batch *kv.Batch, user *userRecord) error {
-		if change.By != nil && !change.By.CanTakeOver(user.User) {
-			return store.ErrTakeOverLocked
+		if change.By != nil {
+			by, err := database.actorAsStored(batch, *change.By)
+
+			if err == nil && !by.CanTakeOver(user.User) {
+				err = store.ErrTakeOverLocked
+			}
+
+			if err != nil {
+				return err
+			}
 		}
 
 		user.PasswordHash, user.MustChangePassword = change.Hash, change.MustChangePassword
 
-		err := database.deleteSessionsOf(batch, id, change.KeepSession)
+		err := database.deleteSessions(batch, id, func(session sessionRecord) bool { return session.TokenHash != change.KeepSession })
 
 		if err == nil && change.RevokeAgents {
 			err = database.deleteAgentsOf(batch, id)
@@ -324,6 +358,10 @@ func (database *Store) DeleteUser(_ context.Context, id string, by store.User) e
 			return err
 		}
 
+		if by, err = database.actorAsStored(batch, by); err != nil {
+			return err
+		}
+
 		if !by.CanTakeOver(user.User) {
 			return store.ErrTakeOverLocked
 		}
@@ -338,7 +376,7 @@ func (database *Store) DeleteUser(_ context.Context, id string, by store.User) e
 			return err
 		}
 
-		if err := database.deleteSessionsOf(batch, id, ""); err != nil {
+		if err := database.deleteSessions(batch, id, func(sessionRecord) bool { return true }); err != nil {
 			return err
 		}
 
@@ -369,12 +407,7 @@ func (database *Store) CreateSession(_ context.Context, login store.NewSession) 
 	now := login.CreatedAt
 
 	return database.db.Update(true, func(batch *kv.Batch) error {
-		err := database.sessions.Primary().Where(func(session sessionRecord) bool { return !session.ExpiresAt.After(now) }).
-			Each(batch, func(entry kv.Entry[sessionRecord]) (bool, error) {
-				database.sessions.DeleteEntry(batch, entry)
-
-				return true, nil
-			})
+		err := database.sessions.Primary().Where(func(session sessionRecord) bool { return !session.ExpiresAt.After(now) }).Delete(batch)
 
 		if err != nil {
 			return err
@@ -412,24 +445,7 @@ func (database *Store) DeleteSession(_ context.Context, tokenHash string) error 
 	})
 }
 
-// deleteGoogleSessions ends a user's sessions opened through Google but the one of ID keep.
-func (database *Store) deleteGoogleSessions(batch *kv.Batch, userID, keep string) error {
-	return database.sessions.By("user", kv.Text(userID)).Each(batch, func(entry kv.Entry[sessionRecord]) (bool, error) {
-		if entry.Record.Method == store.SignInGoogle && store.SessionID(entry.Record.TokenHash) != keep {
-			database.sessions.DeleteEntry(batch, entry)
-		}
-
-		return true, nil
-	})
-}
-
-// deleteSessionsOf ends a user's sessions but keep.
-func (database *Store) deleteSessionsOf(batch *kv.Batch, userID string, keep string) error {
-	return database.sessions.By("user", kv.Text(userID)).Each(batch, func(entry kv.Entry[sessionRecord]) (bool, error) {
-		if entry.Record.TokenHash != keep {
-			database.sessions.DeleteEntry(batch, entry)
-		}
-
-		return true, nil
-	})
+// deleteSessions ends the user's sessions that ends picks.
+func (database *Store) deleteSessions(batch *kv.Batch, userID string, ends func(sessionRecord) bool) error {
+	return database.sessions.By("user", kv.Text(userID)).Where(ends).Delete(batch)
 }

@@ -5,8 +5,8 @@
 # reads them (AdminForth): a breaking change ("feat!:", "BREAKING CHANGE") the major, a "feat:"
 # the minor, a "fix:" or "perf:" the patch; with none of them there is nothing to release.
 # Checks that main is clean, pushed and green on CI, that Cloudflare's networks are the built-in
-# ones (TRUSTED_PROXIES=cloudflare), that the image keeps its size, then builds
-# devforth/exceptic for amd64 and arm64 and pushes :1.2.3, :1.2 and :latest (a pre-release only
+# ones (TRUSTED_PROXIES=cloudflare), that the image keeps its size, then builds the image (IMAGE
+# of the Makefile) for amd64 and arm64 and pushes :1.2.3, :1.2 and :latest (a pre-release only
 # its own tag) with the docker login of this machine, tags the commit v1.2.3 and makes its GitHub
 # release (the commits since the previous tag).
 # With DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (a token with Read, Write & Delete) in the
@@ -14,7 +14,7 @@
 # with docs/dockerhub.md.
 set -eu
 
-image=devforth/exceptic
+image=${IMAGE:?run it with make release}
 version=${1:-}
 cd "$(dirname "$0")/.."
 fail() { echo "release: $*" >&2 && exit 1; }
@@ -70,7 +70,7 @@ listed=$(curl -fsS https://api.cloudflare.com/client/v4/ips | jq -r '.result.ipv
 built=$(grep -o '"[0-9a-f.:]*/[0-9]*"' internal/platform/config/cloudflare.go | tr -d '"' | sort)
 [ "$listed" = "$built" ] || fail "Cloudflare's networks changed: update internal/platform/config/cloudflare.go to https://api.cloudflare.com/client/v4/ips"
 
-make docker image-size VERSION="$version"
+make docker image-size VERSION="$version" IMAGE="$image"
 
 tags="--tag $image:$version"
 

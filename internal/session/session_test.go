@@ -577,6 +577,30 @@ func TestFullAddressCounter(t *testing.T) {
 	}
 }
 
+// A /48 whose count is used up is logged once, as the other blocks are.
+func TestWideNetworkBlockIsLogged(t *testing.T) {
+	var logged strings.Builder
+
+	auth := &Auth{logger: slog.New(slog.NewTextHandler(&logged, nil))}
+	limiter := newLoginLimiter(slog.New(slog.DiscardHandler))
+	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+	limiter.swept = now
+
+	for index := range maxWideNetworkFailures + 5 {
+		if attempt, ok := limiter.begin(subnet(index), fmt.Sprintf("made-up-%d", index), false, now); ok {
+			auth.failed(subnet(index), attempt)
+		}
+	}
+
+	if count := strings.Count(logged.String(), "network blocked"); count != 1 {
+		t.Fatalf("the /48's block logged %d times:\n%s", count, logged.String())
+	}
+
+	if !strings.Contains(logged.String(), " network=2001:db8:1::/48 ") {
+		t.Fatalf("the block does not name the /48:\n%s", logged.String())
+	}
+}
+
 // One IPv6 /48 holds 65536 /64s: together they get maxWideNetworkFailures
 // attempts, so one customer's network cannot fill the limiter; the right
 // password is taken off, so its users still log in.
@@ -614,5 +638,22 @@ func TestWideNetworkLimit(t *testing.T) {
 		}
 
 		other.succeeded(attempt)
+	}
+}
+
+// TestSignedCookiesKeepTheirBytes pins the signatures, so cookies issued before a change stay valid.
+func TestSignedCookiesKeepTheirBytes(t *testing.T) {
+	auth := &Auth{deviceKey: deviceKey("0123456789abcdef0123456789abcdef"), adminEmail: "Admin@Example.com", adminPassword: "root-password"}
+
+	if got := auth.deviceToken("admin@example.com", "stamp-1", time.Unix(1893456000, 0)); got != "1893456000.4879da33e1edc09ccfec0ecf95b2e46482dd2c0802c5c4f25078e807f471bf53.48c74305962f35c7a798aca9068de5ce8f80b8067ac963a0ca1551ee578d30e3" {
+		t.Errorf("device token %q", got)
+	}
+
+	if got := auth.setupTag("1893456000"); got != "ea242aa4a74bc73581e267286e01bb3327c99b4235540c1548d1c805b51c1092" {
+		t.Errorf("setup tag %q", got)
+	}
+
+	if got := auth.googleTag("eyJzdGF0ZSI6ImsifQ"); got != "zUnvGScgB1acIZJZWejxsjnerBS0pgegslra1-yGdKo" {
+		t.Errorf("google tag %q", got)
 	}
 }

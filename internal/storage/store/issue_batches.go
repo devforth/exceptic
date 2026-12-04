@@ -6,11 +6,11 @@ import (
 
 const MaxIssueBatch = 100
 
-// NormalizeIssueIDs validates the entire batch before any query or mutation.
+// NormalizeIssueIDs validates a batch of 1 to most IDs before any query or mutation.
 // Duplicate IDs are handled once, preserving the supplied order.
-func NormalizeIssueIDs(ids []string) ([]string, error) {
-	if len(ids) == 0 || len(ids) > MaxIssueBatch {
-		return nil, fmt.Errorf("issue_ids must contain between 1 and %d IDs", MaxIssueBatch)
+func NormalizeIssueIDs(ids []string, most int) ([]string, error) {
+	if len(ids) == 0 || len(ids) > most {
+		return nil, fmt.Errorf("issue_ids must contain between 1 and %d IDs", most)
 	}
 
 	unique := make([]string, 0, len(ids))

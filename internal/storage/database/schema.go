@@ -39,8 +39,8 @@ type collections struct {
 
 	projects     *kv.Collection[store.Project]
 	purges       *kv.Collection[projectPurge]
-	contacts     *kv.Collection[projectContact]
-	dropNotices  *kv.Collection[dropNotice]
+	contacts     *kv.Collection[projectTime]
+	dropNotices  *kv.Collection[projectTime]
 	dropped      *kv.Collection[store.DroppedTotal]
 	goneIssues   *kv.Collection[goneIssue]
 	destinations *kv.Collection[destinationRecord]
@@ -82,7 +82,7 @@ func defineCollections(schema *kv.Schema) collections {
 			Indexes: []kv.Index[issueRecord]{
 				// issue.fingerprint/<project>/<fingerprint>: one issue per fingerprint of a project.
 				{Name: "fingerprint", Key: func(issue issueRecord) kv.Key {
-					return kv.K(kv.U32(uint32(issue.ProjectID)), kv.Text(issue.Fingerprint))
+					return kv.K(fingerprintParts(issue.ProjectID, issue.Fingerprint)...)
 				}, Unique: true},
 				{Name: "seen", Key: func(issue issueRecord) kv.Key { return issueSortKey(issue, issue.LastSeen.UnixNano()) }},
 				{Name: "first", Key: func(issue issueRecord) kv.Key { return issueSortKey(issue, issue.FirstSeen.UnixNano()) }},
@@ -181,7 +181,7 @@ func defineCollections(schema *kv.Schema) collections {
 				}},
 				// The copies of a repeated message, oldest first.
 				{Name: "message", Key: func(record logRecord) kv.Key {
-					return kv.KIf(record.Fingerprint != "", append(messageParts(record.ProjectID, record.Fingerprint), kv.U64(record.Sequence))...)
+					return kv.KIf(record.Fingerprint != "", append(fingerprintParts(record.ProjectID, record.Fingerprint), kv.U64(record.Sequence))...)
 				}},
 			},
 			Encode:     encodeLog,
@@ -288,14 +288,14 @@ func defineCollections(schema *kv.Schema) collections {
 			Key:  func(purge projectPurge) kv.Key { return projectKey(purge.ProjectID) },
 		}),
 		// project_contact/<id>: when a project first sent a request with its key.
-		contacts: kv.Define(schema, kv.Definition[projectContact]{
+		contacts: kv.Define(schema, kv.Definition[projectTime]{
 			Name: "project_contact",
-			Key:  func(contact projectContact) kv.Key { return projectKey(contact.ProjectID) },
+			Key:  func(contact projectTime) kv.Key { return projectKey(contact.ProjectID) },
 		}),
 		// drop_notice/<id>: when a project's dropped data was last notified.
-		dropNotices: kv.Define(schema, kv.Definition[dropNotice]{
+		dropNotices: kv.Define(schema, kv.Definition[projectTime]{
 			Name: "drop_notice",
-			Key:  func(notice dropNotice) kv.Key { return projectKey(notice.ProjectID) },
+			Key:  func(notice projectTime) kv.Key { return projectKey(notice.ProjectID) },
 		}),
 		// dropped/<id>: what ingest dropped of a project in its current streak.
 		dropped: kv.Define(schema, kv.Definition[store.DroppedTotal]{
@@ -371,12 +371,16 @@ func projectKey(id int) kv.Key { return kv.K(kv.U32(uint32(id))) }
 // emailKey is the key of the "name" index of users: emails are unique in any case.
 func emailKey(email string) kv.Key { return textKey(strings.ToLower(email)) }
 
-// eventIDKey and messageParts lead the "id" and "message" index keys.
+// destinationAddress is an email destination's address as stored, so as its "email" index key, and looked up.
+func destinationAddress(address string) string { return strings.ToLower(strings.TrimSpace(address)) }
+
+// eventIDKey and fingerprintParts lead the "id" and "message" index keys,
+// fingerprintParts the issues' "fingerprint" too.
 func eventIDKey(projectID int, eventID string) kv.Key {
 	return kv.K(kv.U32(uint32(projectID)), kv.Text(eventID))
 }
 
-func messageParts(projectID int, fingerprint string) []kv.Part {
+func fingerprintParts(projectID int, fingerprint string) []kv.Part {
 	return []kv.Part{kv.U32(uint32(projectID)), kv.Text(fingerprint)}
 }
 
@@ -667,8 +671,19 @@ func splitTail(value []byte, head any) ([]byte, error) {
 // issueSortKey is an issue's key in a sort index: its stored status,
 // project and level, the value it sorts by, then its ID for ties.
 func issueSortKey(issue issueRecord, value int64) kv.Key {
-	return kv.K(kv.U8(statusRank(issue.Status)), kv.U32(uint32(issue.ProjectID)), kv.U8(levelRank(issue.Level)),
-		kv.U64(uint64(max(value, 0))), kv.Text(issue.ID))
+	prefix := issueIndexPrefix(tallyPrefix{status: issue.Status, project: issue.ProjectID, level: issue.Level})
+
+	return kv.K(append(prefix, kv.U64(uint64(max(value, 0))), kv.Text(issue.ID))...)
+}
+
+// issueIndexPrefix leads an issue's key in a sort index: status, project and level.
+func issueIndexPrefix(prefix tallyPrefix) []kv.Part {
+	return []kv.Part{kv.U8(statusRank(prefix.status)), kv.U32(uint32(prefix.project)), kv.U8(levelRank(prefix.level))}
+}
+
+// issueIndex walks the issues of one status, project and level in a sort index.
+func (database *Store) issueIndex(index string, prefix tallyPrefix) kv.Query[issueRecord] {
+	return database.issues.By(index, issueIndexPrefix(prefix)...)
 }
 
 // issueTally counts the issues of a project with a status and level.

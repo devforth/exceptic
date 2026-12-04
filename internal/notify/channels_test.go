@@ -129,6 +129,17 @@ func TestSlackKeepsTextPlain(t *testing.T) {
 		strings.Contains(message.Text, strings.Repeat("r", detailsLength)) || !strings.Contains(message.Text, "Errors &lt;dev&gt; MCP") {
 		t.Errorf("message:\n%s", message.Text)
 	}
+
+	// The summary's heading starts with the project name, escaped too.
+	if err := (Slack{privateWebhook: true, WebhookURL: server.URL}).SendSummary(context.Background(), Summary{Project: "Shop <eu> & co", Count: 2, Window: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = json.Unmarshal(*payload, &message)
+
+	if !strings.Contains(message.Text, "*Shop &lt;eu&gt; &amp; co: 2 more issues") {
+		t.Errorf("summary:\n%s", message.Text)
+	}
 }
 
 func TestSlackRateLimit(t *testing.T) {

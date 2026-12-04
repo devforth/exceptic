@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
+	import { reloadAfter } from '#lib/reload.ts';
 	import { resolve } from '$app/paths';
 	import { help } from '#lib/api/catalog.gen.ts';
 	import { errorMessage, post, type Item } from '#lib/api/client.ts';
@@ -21,7 +21,7 @@
 	import type { TableColumn } from '#lib/components/table.ts';
 	import Time from '#lib/components/Time.svelte';
 	import UsageBar from '#lib/components/UsageBar.svelte';
-	import { withQuery } from '#lib/nav.ts';
+	import { issuesWith, logsWith } from '#lib/nav.ts';
 	import {
 		deleteConfirmation,
 		deleteProject,
@@ -30,20 +30,23 @@
 		droppedTotals,
 		errorsKept,
 		pauseConfirmation,
+		pauseToggle,
+		projectState,
+		setProjectActive,
 		bySize,
 		partsBySize,
 		usageSegments
 	} from '#lib/projects.ts';
 	import { FormState } from '#lib/form.svelte.ts';
-	import { sharePercent } from '#lib/format.ts';
-	import { toast } from '#lib/toast.svelte.ts';
+	import { formatCount, sharePercent } from '#lib/format.ts';
 	import ColorField from '#lib/components/ColorField.svelte';
 	import ProjectNameField from './ProjectNameField.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import { Pending } from '#lib/pending.svelte.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 
 	type Project = Item<'list_projects'>;
 	type ProjectColumn = TableColumn<
@@ -70,19 +73,14 @@
 	const droppedAll = $derived(storage ? droppedTotals(storage) : []);
 	const droppedAllLine = $derived(droppedLine(droppedAcross(data.projects), droppedAll));
 
-	// Paused: what the project's apps send is answered but not stored.
 	async function setActive(project: Project, active: boolean) {
-		await post('set_project_active', { project: String(project.id), active });
-		toast.show(
-			active ? `Recording ${project.name} again.` : `${project.name} paused: nothing is stored.`
-		);
-		void invalidateAll();
+		await setProjectActive(project, active);
+		reloadAfter();
 	}
 
 	async function remove(project: Project) {
 		await deleteProject(project.id);
-		// The delete is done: a failed reload of the list is not a failed delete.
-		void invalidateAll();
+		reloadAfter();
 	}
 
 	// Rename and recolor in one dialog; the server checks both (a refused value stays in the
@@ -125,9 +123,7 @@
 			name: newName.trim(),
 			color: newColor
 		});
-		toast.show('Project saved.');
-		// Saved: a failed reload of the list is not a failed save.
-		void invalidateAll();
+		reloadAfter('Project saved.');
 	}
 
 	function menuOf(project: Project): MenuItem[] {
@@ -152,19 +148,14 @@
 		items.push({
 			label: 'Logs',
 			icon: 'logs',
-			href: withQuery(resolve('/(app)/logs'), { project: project.name })
+			href: logsWith({ project: project.name })
 		});
 
-		items.push(
-			project.paused
-				? { label: 'Resume recording', icon: 'resume', action: () => setActive(project, true) }
-				: {
-						label: 'Pause recording',
-						icon: 'pause',
-						confirm: pauseConfirmation(project.name),
-						action: () => setActive(project, false)
-					}
-		);
+		items.push({
+			...pauseToggle(project.paused),
+			confirm: project.paused ? undefined : pauseConfirmation(project.name),
+			action: () => setActive(project, Boolean(project.paused))
+		});
 
 		if (canAdminister) {
 			items.push({
@@ -214,7 +205,7 @@
 							<Badge
 								tone="project"
 								label={part.name}
-								href={withQuery(resolve('/(app)/issues'), { project: part.name })}
+								href={issuesWith({ project: part.name })}
 								title="Issues of {part.name}"
 							/>{[part.size, errorsKept(part.oldest)].filter(Boolean).join(' · ')}
 						</span>
@@ -290,7 +281,7 @@
 				</div>
 			{/if}
 		{:else if column.key === 'unresolved'}
-			<Button variant="link" href={withQuery(resolve('/(app)/issues'), { project: project.name })}>
+			<Button variant="link" href={issuesWith({ project: project.name })}>
 				{project.unresolved_issues}
 			</Button>
 		{:else if column.key === 'logs'}
@@ -304,17 +295,12 @@
 		{:else if column.key === 'received'}
 			{#if !storage}
 				<span class="text-muted">…</span>
-			{:else if part?.last_received}
-				<Time at={part.last_received} />
 			{:else}
-				<span class="text-xs text-muted">nothing yet</span>
+				<Time at={part?.last_received} missing="nothing yet" />
 			{/if}
 		{:else if column.key === 'status'}
-			{#if project.paused}
-				<StatusText tone="muted">Paused</StatusText>
-			{:else}
-				<StatusText tone="success">Active</StatusText>
-			{/if}
+			{@const state = projectState(project.paused)}
+			<StatusText tone={state.tone}>{state.label}</StatusText>
 		{:else}
 			<RowMenu label="Actions for {project.name}" items={menuOf(project)} />
 		{/if}
@@ -345,7 +331,7 @@
 				{row.reason_text}
 				<Hint text={reasonHelp[row.reason_text] ?? ''} />
 			{:else}
-				{row.count.toLocaleString('en-US')}
+				{formatCount(row.count)}
 			{/if}
 		{/snippet}
 	</Table>

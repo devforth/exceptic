@@ -3,6 +3,8 @@ import {
 	changed,
 	cleared,
 	dayRange,
+	filterChoices,
+	pageAddress,
 	pagedList,
 	readChoice,
 	readChoices,
@@ -13,6 +15,19 @@ import {
 } from './filters.ts';
 
 const params = (query: string) => new URLSearchParams(query);
+
+describe('filterChoices', () => {
+	it('offers the values some record has and the chosen ones, in the known order', () => {
+		expect(
+			filterChoices(
+				[{ name: 'backend' }, { name: 'frontend' }, { name: 'worker' }],
+				{ projects: ['worker'], levels: ['error'] },
+				['fatal', 'error', 'warning'],
+				{ project: ['backend'], level: ['fatal'] }
+			)
+		).toEqual({ projectNames: ['backend', 'worker'], levelChoices: ['fatal', 'error'] });
+	});
+});
 
 describe('reading a list address', () => {
 	it('keeps only known values, in the known order', () => {
@@ -59,7 +74,7 @@ describe('reading a list address', () => {
 		});
 		expect(readDays(params('from=nope'))).toEqual({ from: '', to: '' });
 		expect(dayRange('2026-11-01', '2026-11-10')).toEqual({
-			since: '2026-11-01T00:00:00Z',
+			since: '2026-11-01T00:00:00.000Z',
 			until: '2026-11-11T00:00:00.000Z'
 		});
 	});
@@ -77,6 +92,11 @@ describe('changing it', () => {
 
 	it('changes only the page when asked', () => {
 		expect(changed(url, { page: '4' })).toBe('/logs?project=a&level=error&per_page=50&page=4');
+	});
+
+	it('writes the address of a page, the first without one', () => {
+		expect(pageAddress(url, 2)).toBe('/logs?project=a&level=error&per_page=50&page=2');
+		expect(pageAddress(url, 1)).toBe('/logs?project=a&level=error&per_page=50');
 	});
 
 	it('clears every filter but the page size', () => {

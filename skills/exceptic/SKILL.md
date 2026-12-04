@@ -38,7 +38,7 @@ Read the page for the task before acting, rather than relying on memory: it matc
 If the tools `list_projects`, `list_issues` and `get_issue` are already available, skip this.
 
 1. The endpoint is `<server>/mcp` (the **MCP** page of the UI shows it and the server's name). Use HTTPS unless the server is on this machine.
-2. Prefer OAuth: add the server without a token, e.g. `claude mcp add --transport http <name> <server>/mcp` or `codex mcp add <name> --url <server>/mcp`. The user then signs in and allows access in the browser: in Claude Code through `/mcp`, in Codex at the address `codex mcp add` prints.
+2. Prefer OAuth: add the server without a token, as mcp.md (Connect with OAuth) shows. The user then signs in and allows access in the browser: in Claude Code through `/mcp`, in Codex at the address `codex mcp add` prints.
 3. Without a browser, the user generates a personal token on the MCP page (tab **Other**) and you add it at user level only, as mcp.md shows; never into a project file.
 4. If the client must restart to load the server, say so. Then call `list_projects` and tell the user which projects you see.
 

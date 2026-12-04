@@ -180,6 +180,7 @@ type loginAttempt struct {
 	addressCount, emailCount int    // addressCount is the pair's for a known device
 	addressStart, emailStart time.Time
 	wideKey                  string // the IPv6 /48 it was counted in
+	wideCount                int
 	wideStart, overflowStart time.Time
 }
 
@@ -237,7 +238,7 @@ func (limiter *loginLimiter) begin(client netip.Addr, email string, knownDevice 
 	}
 
 	if wide != "" && !limiter.byWide.full(wide) {
-		limiter.byWide.add(wide, now)
+		attempt.wideCount = limiter.byWide.add(wide, now)
 		attempt.wideKey, attempt.wideStart = wide, limiter.byWide[wide].start
 	}
 
@@ -388,7 +389,7 @@ func (auth *Auth) secure(r *http.Request) bool {
 func NewAuth(logger *slog.Logger, settings *config.Config, users *services.Users, sessions *services.Sessions) *Auth {
 	return &Auth{
 		logger: logger, sessions: sessions, passwords: users, trustedProxies: settings.TrustedProxies, sessionLife: settings.SessionLifetime,
-		httpsOnly: strings.HasPrefix(strings.ToLower(settings.Notifications.PublicURL), "https://"),
+		httpsOnly: settings.Notifications.HTTPS(),
 		limiter:   newLoginLimiter(logger), deviceKey: deviceKey(settings.Notifications.SecretKey),
 		checks: make(chan struct{}, passwordChecks()), knownChecks: make(chan struct{}, 1), checkWait: passwordCheckWait, now: time.Now,
 		google: newGoogleSignIn(settings, users), recording: make(chan struct{}, maxRecording),
@@ -584,6 +585,10 @@ func (auth *Auth) failed(client netip.Addr, attempt loginAttempt) {
 	if attempt.emailCount == MaxLoginFailures {
 		auth.logger.Warn("too many wrong passwords, email blocked for browsers that never logged in as it", "email", attempt.email, "client", client.String(), "attempts", MaxLoginFailures, "for", LoginWindow)
 	}
+
+	if attempt.wideCount == maxWideNetworkFailures {
+		auth.logger.Warn("too many wrong passwords from one IPv6 /48, network blocked", "network", attempt.wideKey, "client", client.String(), "attempts", maxWideNetworkFailures, "for", LoginWindow)
+	}
 }
 
 // ChangePassword replaces the viewer's own password after checking the
@@ -652,10 +657,23 @@ func (auth *Auth) deviceToken(email, stamp string, expires time.Time) string {
 }
 
 func (auth *Auth) deviceTag(kind, seconds, value string) string {
-	mac := hmac.New(sha256.New, auth.deviceKey)
-	_, _ = mac.Write([]byte(kind + "\x00" + seconds + "\x00" + value))
+	return hex.EncodeToString(auth.sign(kind, seconds, value))
+}
 
-	return hex.EncodeToString(mac.Sum(nil))
+// sign is the HMAC-SHA256 under the device key of parts joined by NUL bytes,
+// the one signature of the device, setup and Google state cookies.
+func (auth *Auth) sign(parts ...string) []byte {
+	mac := hmac.New(sha256.New, auth.deviceKey)
+	_, _ = mac.Write([]byte(strings.Join(parts, "\x00")))
+
+	return mac.Sum(nil)
+}
+
+// setCookie sets one of the login cookies, always HttpOnly and Secure behind HTTPS.
+func (auth *Auth) setCookie(w http.ResponseWriter, r *http.Request, cookie *http.Cookie) {
+	cookie.HttpOnly = true
+	cookie.Secure = auth.secure(r)
+	http.SetCookie(w, cookie)
 }
 
 // knownDevice reports whether the browser last logged in as the user behind
@@ -700,17 +718,16 @@ func (auth *Auth) setDeviceCookie(w http.ResponseWriter, r *http.Request, email 
 
 	expires := now.Add(deviceLifetime)
 
-	http.SetCookie(w, &http.Cookie{
-		Name: deviceCookie, Value: auth.deviceToken(email, stamp, expires), Path: "/", Expires: expires,
-		HttpOnly: true, Secure: auth.secure(r), SameSite: http.SameSiteLaxMode,
+	auth.setCookie(w, r, &http.Cookie{
+		Name: deviceCookie, Value: auth.deviceToken(email, stamp, expires), Path: "/", Expires: expires, SameSite: http.SameSiteLaxMode,
 	})
 }
 
 // startSession creates a new session and sets its cookie. A session cookie
 // the browser already had (possibly planted) is ended, never reused.
 func (auth *Auth) startSession(ctx context.Context, w http.ResponseWriter, r *http.Request, userID, method string, now time.Time) error {
-	if cookie, err := r.Cookie(CookieName); err == nil && cookie.Value != "" {
-		if err := auth.sessions.End(ctx, secret.Hash(cookie.Value)); err != nil {
+	if hash := SessionHash(r); hash != "" {
+		if err := auth.sessions.End(ctx, hash); err != nil {
 			auth.logger.Error("delete previous session", "err", err)
 		}
 	}
@@ -734,8 +751,8 @@ func (auth *Auth) startSession(ctx context.Context, w http.ResponseWriter, r *ht
 
 // EndSession deletes the session of the request and clears its cookie.
 func (auth *Auth) EndSession(ctx context.Context, w http.ResponseWriter, r *http.Request) {
-	if cookie, err := r.Cookie(CookieName); err == nil {
-		if err := auth.sessions.End(ctx, secret.Hash(cookie.Value)); err != nil {
+	if hash := SessionHash(r); hash != "" {
+		if err := auth.sessions.End(ctx, hash); err != nil {
 			auth.logger.Error("delete session", "err", err)
 		}
 	}
@@ -744,13 +761,11 @@ func (auth *Auth) EndSession(ctx context.Context, w http.ResponseWriter, r *http
 }
 
 func (auth *Auth) setSessionCookie(w http.ResponseWriter, r *http.Request, token string, expires time.Time) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     CookieName,
-		Value:    token,
-		Path:     "/",
-		Expires:  expires,
-		HttpOnly: true,
-		Secure:   auth.secure(r),
+	auth.setCookie(w, r, &http.Cookie{
+		Name:    CookieName,
+		Value:   token,
+		Path:    "/",
+		Expires: expires,
 		// Lax: the cookie is not sent with cross-site POSTs, which blocks CSRF
 		// together with the Origin check of the web app's API (server.SameOrigin).
 		SameSite: http.SameSiteLaxMode,

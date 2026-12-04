@@ -66,8 +66,7 @@ func (handler *UI) Register(router *http.ServeMux, protect func(http.Handler) ht
 
 	for _, request := range PlainRequests {
 		if plain, ok := handler.plain[request.Name]; ok {
-			router.Handle(request.Method+" "+server.UIAPIPrefix+request.Name, guarded(plain))
-			router.Handle(server.UIAPIPrefix+request.Name, guarded(wrongMethod(request.Method, handler.caller)))
+			handleRoute(router, request.Method, server.UIAPIPrefix+request.Name, plain, guarded, handler.caller)
 		}
 	}
 }
@@ -85,9 +84,10 @@ func (handler *UI) caller(w http.ResponseWriter, r *http.Request) (Call, bool) {
 		return Call{}, false
 	}
 
-	return Call{Transport: TransportUI, Viewer: viewer, Actor: viewer.Actor(store.SourceUI),
-		Address: server.PublicURL(r, handler.publicURL, handler.trustedProxies), Session: store.SessionID(session.SessionHash(r)),
-		IP: server.ClientIP(r, handler.trustedProxies).String()}, true
+	call := requestCall(r, TransportUI, handler.publicURL, handler.trustedProxies)
+	call.Viewer, call.Actor, call.Session = viewer, viewer.Actor(store.SourceUI), store.SessionID(session.SessionHash(r))
+
+	return call, true
 }
 
 // sessionViewer is the user of the request's session: without one it

@@ -139,7 +139,7 @@ func TestFirstContact(t *testing.T) {
 
 	// Removed behind the store's back: a second mark must not write it again.
 	if err := database.db.Update(true, func(batch *kv.Batch) error {
-		return database.contacts.Delete(batch, projectContact{ProjectID: 1})
+		return database.contacts.Delete(batch, projectTime{ProjectID: 1})
 	}); err != nil {
 		t.Fatal(err)
 	}

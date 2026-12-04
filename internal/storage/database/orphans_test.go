@@ -53,7 +53,7 @@ func flipStatus(t *testing.T, database *Store, id string) {
 	t.Helper()
 
 	for _, status := range []string{store.StatusResolved, store.StatusUnresolved} {
-		if _, err := database.SetIssuesStatus(context.Background(), []string{id}, status, store.Actor{Source: store.SourceUI}); err != nil {
+		if _, err := database.SetIssuesStatus(context.Background(), []string{id}, status, store.IgnoreBound{}, store.Actor{Source: store.SourceUI}); err != nil {
 			t.Fatal(err)
 		}
 	}

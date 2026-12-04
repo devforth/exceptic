@@ -346,13 +346,11 @@ func (handler *Handler) warnLimited(project config.Project, decision rateDecisio
 // storesItems reports whether the envelope has an event or a log, the only
 // items that are stored.
 func storesItems(envelope *sentry.Envelope) bool {
-	for _, item := range envelope.Items {
-		if item.Header.Type == sentry.ItemEvent || item.Header.Type == sentry.ItemLog {
-			return true
-		}
-	}
+	return slices.ContainsFunc(envelope.Items, func(item sentry.Item) bool {
+		_, ok := categoryOf(item.Header.Type)
 
-	return false
+		return ok
+	})
 }
 
 // Errors use Sentry's {"detail": "..."} shape; SDKs log it on failure.
