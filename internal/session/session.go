@@ -42,6 +42,12 @@ const (
 	// Known devices get this many attempts at one email from all networks
 	// together, so a copied device cookie is no way around the limit.
 	maxKnownDeviceFailures = 3 * MaxLoginFailures
+
+	// An IPv6 /48, often one customer's, gets this many attempts from all its /64s.
+	maxWideNetworkFailures = 5 * MaxLoginFailures
+
+	// Networks and emails past maxLimiterKeys share this many attempts.
+	maxOverflowFailures = 10 * MaxLoginFailures
 )
 
 func newToken() string {
@@ -58,12 +64,14 @@ func newToken() string {
 // counted per network and email, and per email up to
 // maxKnownDeviceFailures, so strangers' guesses cannot lock its owner out;
 // any other attempt counts per network and per email, so guessing from
-// many networks stays at MaxLoginFailures.
+// many networks stays at MaxLoginFailures, and per IPv6 /48.
 type loginLimiter struct {
 	mutex        sync.Mutex
 	logger       *slog.Logger
 	byAddress    loginCounter
 	byEmail      loginCounter
+	byWide       loginCounter // an IPv6 /48
+	overflow     loginCounter // one key: the attempts of networks and emails past maxLimiterKeys
 	byDevice     loginCounter // a network and an email, for known devices
 	byKnownEmail loginCounter // known-device attempts at an email
 	blockLogged  loginCounter // a network and an email whose block is in the sign-in log
@@ -91,12 +99,28 @@ func (state *loginWindowState) attemptAt(email string) {
 type loginCounter map[string]*loginWindowState
 
 // maxLimiterKeys bounds the memory a flood of made-up addresses or emails
-// can take: past it a new one is refused until its window ends. Known
-// devices are counted apart, so their owners still log in.
+// can take: past it new ones share the overflow count until windows end.
+// Known devices are counted apart, so their owners still log in.
 const maxLimiterKeys = 10_000
 
 func newLoginLimiter(logger *slog.Logger) *loginLimiter {
-	return &loginLimiter{logger: logger, byAddress: loginCounter{}, byEmail: loginCounter{}, byDevice: loginCounter{}, byKnownEmail: loginCounter{}, blockLogged: loginCounter{}}
+	return &loginLimiter{
+		logger: logger, byAddress: loginCounter{}, byEmail: loginCounter{}, byWide: loginCounter{}, overflow: loginCounter{},
+		byDevice: loginCounter{}, byKnownEmail: loginCounter{}, blockLogged: loginCounter{},
+	}
+}
+
+// wideNetwork is the /48 of an IPv6 client, none ("") for IPv4.
+func wideNetwork(client netip.Addr) string {
+	network := server.ClientNetwork(client)
+
+	if !network.Addr().Is6() {
+		return ""
+	}
+
+	wide, _ := network.Addr().Prefix(48)
+
+	return wide.String()
 }
 
 // full reports a counter with no room for key.
@@ -155,6 +179,8 @@ type loginAttempt struct {
 	pairKey                  string // a network and the email, for a known device
 	addressCount, emailCount int    // addressCount is the pair's for a known device
 	addressStart, emailStart time.Time
+	wideKey                  string // the IPv6 /48 it was counted in
+	wideStart, overflowStart time.Time
 }
 
 // begin counts an attempt, or refuses it when its count is used up.
@@ -164,7 +190,7 @@ func (limiter *loginLimiter) begin(client netip.Addr, email string, knownDevice 
 
 	// Drop finished windows so the maps do not grow with every key ever seen.
 	if now.Sub(limiter.swept) >= time.Minute {
-		for _, counter := range []loginCounter{limiter.byAddress, limiter.byEmail, limiter.byDevice, limiter.byKnownEmail, limiter.blockLogged} {
+		for _, counter := range []loginCounter{limiter.byAddress, limiter.byEmail, limiter.byWide, limiter.overflow, limiter.byDevice, limiter.byKnownEmail, limiter.blockLogged} {
 			counter.sweep(now)
 		}
 
@@ -190,27 +216,47 @@ func (limiter *loginLimiter) begin(client netip.Addr, email string, knownDevice 
 	}
 
 	attempt.addressKey = network
+	wide := wideNetwork(client)
+	addressFull, emailFull := limiter.byAddress.full(attempt.addressKey), limiter.byEmail.full(attempt.email)
 
-	if limiter.byAddress.full(attempt.addressKey) || limiter.byEmail.full(attempt.email) {
+	if addressFull || emailFull {
 		if limiter.fullWarned.IsZero() || now.Sub(limiter.fullWarned) >= LoginWindow {
 			limiter.fullWarned = now
-			limiter.logger.Warn("login limit full: new addresses and emails are refused, likely a distributed guessing attack; known devices still log in",
-				"keys", maxLimiterKeys, "for", LoginWindow)
+			limiter.logger.Warn("login limit full: new addresses and emails share one count, likely a distributed guessing attack; known devices still log in",
+				"keys", maxLimiterKeys, "shared", maxOverflowFailures, "for", LoginWindow)
 		}
 
+		if limiter.overflow.count("", now) >= maxOverflowFailures {
+			return attempt, false
+		}
+	}
+
+	if limiter.byAddress.count(attempt.addressKey, now) >= MaxLoginFailures || limiter.byEmail.count(attempt.email, now) >= MaxLoginFailures ||
+		wide != "" && limiter.byWide.count(wide, now) >= maxWideNetworkFailures {
 		return attempt, false
 	}
 
-	if limiter.byAddress.count(attempt.addressKey, now) >= MaxLoginFailures || limiter.byEmail.count(attempt.email, now) >= MaxLoginFailures {
-		return attempt, false
+	if wide != "" && !limiter.byWide.full(wide) {
+		limiter.byWide.add(wide, now)
+		attempt.wideKey, attempt.wideStart = wide, limiter.byWide[wide].start
 	}
 
-	attempt.addressCount = limiter.byAddress.add(attempt.addressKey, now)
-	address := limiter.byAddress[attempt.addressKey]
-	address.attemptAt(attempt.email)
-	attempt.addressStart = address.start
-	attempt.emailCount = limiter.byEmail.add(attempt.email, now)
-	attempt.emailStart = limiter.byEmail[attempt.email].start
+	if addressFull || emailFull {
+		limiter.overflow.add("", now)
+		attempt.overflowStart = limiter.overflow[""].start
+	}
+
+	if !addressFull {
+		attempt.addressCount = limiter.byAddress.add(attempt.addressKey, now)
+		address := limiter.byAddress[attempt.addressKey]
+		address.attemptAt(attempt.email)
+		attempt.addressStart = address.start
+	}
+
+	if !emailFull {
+		attempt.emailCount = limiter.byEmail.add(attempt.email, now)
+		attempt.emailStart = limiter.byEmail[attempt.email].start
+	}
 
 	return attempt, true
 }
@@ -248,6 +294,8 @@ func (limiter *loginLimiter) succeeded(attempt loginAttempt) {
 	}
 
 	limiter.byEmail.forgive(attempt.email, attempt.emailStart)
+	limiter.byWide.forgive(attempt.wideKey, attempt.wideStart)
+	limiter.overflow.forgive("", attempt.overflowStart)
 }
 
 // emailKey is the email as the limit counts it: in any case (emails

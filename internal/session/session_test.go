@@ -187,8 +187,8 @@ func TestKnownDeviceLimit(t *testing.T) {
 	}
 }
 
-// Past maxLimiterKeys new addresses and emails are refused, with one
-// warning per window; counted ones and known devices go on as before.
+// Past maxLimiterKeys new addresses and emails share maxOverflowFailures,
+// with one warning per window; counted ones and known devices go on as before.
 func TestFullLimiter(t *testing.T) {
 	var logged strings.Builder
 
@@ -200,10 +200,18 @@ func TestFullLimiter(t *testing.T) {
 		limiter.byEmail[fmt.Sprintf("made-up-%d", index)] = &loginWindowState{start: now, count: 1}
 	}
 
-	for index := range 3 {
-		if _, allowed := limiter.begin(network(index), "admin", false, now); allowed {
-			t.Fatal("a new email is counted past the full counter")
+	for index := range maxOverflowFailures {
+		if _, allowed := limiter.begin(network(index%200), fmt.Sprintf("new-%d", index), false, now); !allowed {
+			t.Fatalf("new email %d refused within the shared count", index)
 		}
+	}
+
+	if _, allowed := limiter.begin(network(201), "admin", false, now); allowed {
+		t.Fatal("a new email is counted past the shared count")
+	}
+
+	if len(limiter.byEmail) != maxLimiterKeys {
+		t.Fatalf("the full counter grew to %d keys", len(limiter.byEmail))
 	}
 
 	if _, allowed := limiter.begin(network(10), "made-up-7", false, now); !allowed {
@@ -535,7 +543,8 @@ func TestSucceededKeepsOthersGuesses(t *testing.T) {
 	}
 }
 
-// A full address counter refuses a new network and still counts known ones.
+// A full address counter lets a new network into the shared count, its
+// email still counted, and still counts known ones.
 func TestFullAddressCounter(t *testing.T) {
 	limiter := newLoginLimiter(slog.New(slog.DiscardHandler))
 	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
@@ -547,11 +556,63 @@ func TestFullAddressCounter(t *testing.T) {
 		limiter.byAddress[fmt.Sprintf("made-up-%d", index)] = &loginWindowState{start: now, count: 1}
 	}
 
-	if _, allowed := limiter.begin(network(2), "admin", false, now); allowed {
-		t.Fatal("a new network is counted past the full counter")
+	attempt, allowed := limiter.begin(network(2), "admin", false, now)
+
+	if !allowed {
+		t.Fatal("a new network is refused while the shared count has room")
+	}
+
+	if attempt.emailCount != 2 || limiter.overflow.count("", now) != 1 {
+		t.Fatalf("email count %d, shared count %d; want 2 and 1", attempt.emailCount, limiter.overflow.count("", now))
+	}
+
+	limiter.succeeded(attempt)
+
+	if limiter.overflow.count("", now) != 0 {
+		t.Fatal("the right password is not taken off the shared count")
 	}
 
 	if _, allowed := limiter.begin(network(1), "admin", false, now); !allowed {
 		t.Fatal("a counted network is refused")
+	}
+}
+
+// One IPv6 /48 holds 65536 /64s: together they get maxWideNetworkFailures
+// attempts, so one customer's network cannot fill the limiter; the right
+// password is taken off, so its users still log in.
+func TestWideNetworkLimit(t *testing.T) {
+	limiter := newLoginLimiter(slog.New(slog.DiscardHandler))
+	now := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+	limiter.swept = now
+	allowed := 0
+
+	for index := range maxLimiterKeys {
+		if _, ok := limiter.begin(subnet(index), fmt.Sprintf("made-up-%d", index), false, now); ok {
+			allowed++
+		}
+	}
+
+	if allowed != maxWideNetworkFailures || len(limiter.byAddress) != maxWideNetworkFailures {
+		t.Fatalf("one /48 made %d attempts and %d keys, want %d", allowed, len(limiter.byAddress), maxWideNetworkFailures)
+	}
+
+	if _, ok := limiter.begin(netip.MustParseAddr("2001:db8:2::1"), "admin", false, now); !ok {
+		t.Fatal("another /48 is limited")
+	}
+
+	if _, ok := limiter.begin(network(1), "admin", false, now); !ok {
+		t.Fatal("an IPv4 network is limited")
+	}
+
+	other := newLoginLimiter(slog.New(slog.DiscardHandler))
+
+	for index := range 2 * maxWideNetworkFailures {
+		attempt, ok := other.begin(subnet(index), fmt.Sprintf("user-%d", index), false, now)
+
+		if !ok {
+			t.Fatalf("login %d of users who type their password right is refused", index)
+		}
+
+		other.succeeded(attempt)
 	}
 }
