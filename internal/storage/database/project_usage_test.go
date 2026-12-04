@@ -79,7 +79,7 @@ func TestProjectUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := database.PurgeProjects(ctx); err != nil {
+	if err := purgeDeleted(ctx, database); err != nil {
 		t.Fatal(err)
 	}
 
@@ -185,8 +185,17 @@ func TestFirstContact(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Kept for a restore until the purge.
+	if _, ok := reopened.FirstContact(1); !ok {
+		t.Fatal("first contact lost at the project's deletion")
+	}
+
+	if err := purgeDeleted(ctx, reopened); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, ok := reopened.FirstContact(1); ok {
-		t.Fatal("first contact kept after the project's deletion")
+		t.Fatal("first contact kept after the project's purge")
 	}
 
 	if stored, _ := reopened.contacts.Primary().All(reopened.db); len(stored) != 0 {

@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/devforth/exceptic/internal/platform/config"
@@ -84,9 +86,19 @@ func (handler *handlers) management() []Endpoint {
 		}, handler.updateProject),
 		Define(Endpoint{
 			Name:        "delete_project",
-			Description: "Delete a project with all its issues, events and logs; apps using its DSN are rejected afterwards.",
-			Destructive: true, Admin: true, Transports: ActsAsUser,
+			Description: fmt.Sprintf("Delete a project: apps using its DSN are rejected at once; its issues, events and logs stay %d days, restorable by an admin (restore_project), then are deleted; sooner when the database fills up, as the cleanup by size deletes them first.", keptDays),
+			Confirm:     true, Admin: true, Transports: ActsAsUser,
 		}, handler.deleteProject),
+		Define(Endpoint{
+			Name:        "list_deleted_projects",
+			Description: "Deleted projects not purged yet, newest deletion first: when each was deleted, when its data is purged and its size on disk.",
+			ReadOnly:    true, Admin: true, Transports: ActsAsUser,
+		}, handler.listDeletedProjects),
+		Define(Endpoint{
+			Name:        "restore_project",
+			Description: "Restore a deleted project before its purge, with its data, its DSN and its place in users' access and notification connections; name renames it when another project took its name meanwhile.",
+			Confirm:     true, Admin: true, Transports: ActsAsUser,
+		}, handler.restoreProject),
 
 		Define(Endpoint{
 			Name:        "list_users",
@@ -512,7 +524,70 @@ func (handler *handlers) deleteProject(ctx context.Context, call Call, input pro
 
 	handler.audit(ctx, call, projectChange(store.AuditDelete, project, handler.projectAudit(project), nil))
 
-	return doneOutput{Done: "deleted project " + project.Name}, nil
+	return doneOutput{Done: fmt.Sprintf("deleted project %s; restore it within %d days with restore_project, unless the database fills up first", project.Name, keptDays)}, nil
+}
+
+// keptDays is how long a deleted project stays restorable.
+const keptDays = int(config.DeletedProjectKeep / (24 * time.Hour))
+
+// deletedProjectOutput is a row of list_deleted_projects.
+type deletedProjectOutput struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+	// Label is how its records show it: "name (deleted)".
+	Label     string    `json:"label"`
+	Color     string    `json:"color"`
+	DeletedAt time.Time `json:"deleted_at"`
+	// PurgeAt is when its data is deleted, unless the cleanup by size takes it first.
+	PurgeAt   time.Time `json:"purge_at"`
+	SizeBytes int64     `json:"size_bytes"`
+	Size      string    `json:"size"`
+}
+
+func (handler *handlers) listDeletedProjects(ctx context.Context, _ Call, _ noInput) (Page[deletedProjectOutput], error) {
+	deleted, err := handler.services.Projects.Deleted(ctx)
+	output := Page[deletedProjectOutput]{Items: []deletedProjectOutput{}}
+
+	for _, row := range deleted {
+		output.Items = append(output.Items, deletedProjectOutput{
+			ID: row.Project.ID, Name: row.Project.Name, Label: handler.services.Projects.Name(row.Project.ID), Color: handler.services.Projects.Color(row.Project),
+			DeletedAt: *row.Project.DeletedAt, PurgeAt: row.PurgeAt, SizeBytes: row.Bytes, Size: config.FormatSize(row.Bytes),
+		})
+	}
+
+	return output, err
+}
+
+type restoreProjectInput struct {
+	Project string `json:"project" jsonschema:"A deleted project's name or ID (list_deleted_projects)."`
+	Name    string `json:"name,omitempty" jsonschema:"A new name, needed when another project took its name meanwhile."`
+}
+
+func (handler *handlers) restoreProject(ctx context.Context, call Call, input restoreProjectInput) (doneOutput, error) {
+	deleted, ok := handler.services.Projects.FindDeleted(input.Project)
+
+	if !ok {
+		return doneOutput{}, services.Missing("deleted project", strconv.Quote(input.Project)+" (see list_deleted_projects)")
+	}
+
+	restored, problems, err := handler.services.Projects.Restore(ctx, deleted.ID, input.Name)
+
+	if err != nil {
+		return doneOutput{}, formError(err)
+	}
+
+	if err := problemsError(problems); err != nil {
+		return doneOutput{}, err
+	}
+
+	before := restored
+	before.Name = deleted.Name
+	change := projectChange(store.AuditRestore, restored, handler.projectAudit(before), handler.projectAudit(restored))
+	change.Always = true
+
+	handler.audit(ctx, call, change)
+
+	return doneOutput{Done: "restored project " + restored.Name + "; its old DSN works again: reset it on the Installation page if it leaked"}, nil
 }
 
 // Users.

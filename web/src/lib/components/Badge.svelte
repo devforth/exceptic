@@ -2,8 +2,8 @@
 @component
 A short label: a level or role filled in its tone, or a project outlined in its color (from
 the session, or `color` for one not saved yet; set through the style: directive, which the CSP
-allows), with `size="heading"` beside a page's title. With an href it is a link (a project only
-while the session knows it: a deleted one's "#N" has no list); with `onclick`
+allows), with `size="heading"` beside a page's title. A project the session does not know (a
+deleted one's "name (deleted)" or "#N") is muted and never a link. With an href it is a link; with `onclick`
 a button (`expanded`: what it opens is open, a popup); with `remove` the whole badge
 links to where it goes away (a filter's value), a × inside it. A state (on, off) is a StatusText.
 -->
@@ -57,13 +57,15 @@ links to where it goes away (a filter's value), a × inside it. A state (on, off
 
 	const project = $derived(tone === 'project' ? label : undefined);
 	const known = $derived(session.value?.project_colors);
-	const color = $derived(project ? (chosen ?? known?.[project]) : undefined);
-	const link = $derived(project && known && !(project in known) ? undefined : href);
+	// Not a current project (a preview's chosen color is one about to be saved).
+	const gone = $derived(Boolean(project && !chosen && known && !(project in known)));
+	const color = $derived(project && !gone ? (chosen ?? known?.[project]) : undefined);
+	const link = $derived(gone ? undefined : href);
 
 	const classes = $derived([
 		'inline-block rounded-full font-semibold whitespace-nowrap forced-colors:border',
 		size === 'heading' ? 'text-h2' : 'text-2xs',
-		tones[tone],
+		gone ? `${tones.outline} first-letter:uppercase` : tones[tone],
 		(link || remove || onclick) && 'no-underline hover:no-underline hover:brightness-92',
 		onclick && 'cursor-pointer border-0 focus-ring',
 		remove && 'group inline-flex items-center gap-0.5 pr-[3px] focus-ring'

@@ -20,6 +20,9 @@ type ProjectChange struct {
 	AllowedOrigins *[]string
 }
 
+// projectNameProblem is the name field's problem of an invalid name.
+const projectNameProblem = "Use lowercase letters, digits, '-' and '_', starting with a letter or digit, not digits only."
+
 // applyProjectChange applies change to project and checks every value,
 // the stored ones it keeps too, returning the problems by input field.
 // paletteColor is the color the project has without its own one; empty for
@@ -30,7 +33,7 @@ func applyProjectChange(change ProjectChange, project *store.Project, recording 
 	project.Name = strings.TrimSpace(keepOr(change.Name, project.Name))
 
 	if !config.ValidProjectName(project.Name) {
-		problems["name"] = "Use lowercase letters, digits, '-' and '_', starting with a letter or digit, not digits only."
+		problems["name"] = projectNameProblem
 	}
 
 	// The palette color is stored as "" so the project keeps following the

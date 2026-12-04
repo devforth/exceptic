@@ -50,7 +50,7 @@ export interface Endpoints {
 			/** Only changes of these kinds of record. */
 			resource?: ('issue' | 'log' | 'project' | 'connection' | 'user' | 'session' | 'agent')[] | null;
 			/** Only these actions. */
-			action?: ('create' | 'edit' | 'delete' | 'pause' | 'resume' | 'reset_key' | 'reset_password' | 'retry' | 'confirm' | 'unlink_google')[] | null;
+			action?: ('create' | 'edit' | 'delete' | 'restore' | 'pause' | 'resume' | 'reset_key' | 'reset_password' | 'retry' | 'confirm' | 'unlink_google')[] | null;
 			/** Project names or IDs: only changes about one of them. */
 			project?: string[] | null;
 			/** Text in the user's name or email, the agent, the address, or the record's name or ID. */
@@ -700,7 +700,7 @@ export interface Endpoints {
 			/** Only changes of these kinds of record. */
 			resource?: ('issue' | 'log' | 'project' | 'connection' | 'user' | 'session' | 'agent')[] | null;
 			/** Only these actions. */
-			action?: ('create' | 'edit' | 'delete' | 'pause' | 'resume' | 'reset_key' | 'reset_password' | 'retry' | 'confirm' | 'unlink_google')[] | null;
+			action?: ('create' | 'edit' | 'delete' | 'restore' | 'pause' | 'resume' | 'reset_key' | 'reset_password' | 'retry' | 'confirm' | 'unlink_google')[] | null;
 			/** Project names or IDs: only changes about one of them. */
 			project?: string[] | null;
 			/** Text in the user's name or email, the agent, the address, or the record's name or ID. */
@@ -835,6 +835,22 @@ export interface Endpoints {
 					failing?: boolean;
 				} | null;
 			})[] | null;
+			next_cursor?: string;
+		};
+	};
+	list_deleted_projects: {
+		in: Record<string, never>;
+		out: {
+			items: {
+				id: number;
+				name: string;
+				label: string;
+				color: string;
+				deleted_at: IsoTime;
+				purge_at: IsoTime;
+				size_bytes: number;
+				size: string;
+			}[] | null;
 			next_cursor?: string;
 		};
 	};
@@ -1110,6 +1126,17 @@ export interface Endpoints {
 			note: string;
 		};
 	};
+	restore_project: {
+		in: {
+			/** A deleted project's name or ID (list_deleted_projects). */
+			project: string;
+			/** A new name, needed when another project took its name meanwhile. */
+			name?: string;
+		};
+		out: {
+			done: string;
+		};
+	};
 	retry_connection: {
 		in: {
 			/** id from list_connections. */
@@ -1371,7 +1398,7 @@ export const endpoints = {
 	create_user: { method: 'POST', admin: false, destructive: false, confirm: true },
 	delete_connection: { method: 'POST', admin: false, destructive: true, confirm: false },
 	delete_logs: { method: 'POST', admin: true, destructive: true, confirm: false },
-	delete_project: { method: 'POST', admin: true, destructive: true, confirm: false },
+	delete_project: { method: 'POST', admin: true, destructive: false, confirm: true },
 	delete_user: { method: 'POST', admin: false, destructive: true, confirm: false },
 	disconnect_agent: { method: 'POST', admin: false, destructive: true, confirm: false },
 	end_session: { method: 'POST', admin: false, destructive: false, confirm: true },
@@ -1392,6 +1419,7 @@ export const endpoints = {
 	list_audit_choices: { method: 'GET', admin: false, destructive: false, confirm: false },
 	list_cleanups: { method: 'GET', admin: false, destructive: false, confirm: false },
 	list_connections: { method: 'GET', admin: false, destructive: false, confirm: false },
+	list_deleted_projects: { method: 'GET', admin: true, destructive: false, confirm: false },
 	list_deliveries: { method: 'GET', admin: false, destructive: false, confirm: false },
 	list_issue_events: { method: 'GET', admin: false, destructive: false, confirm: false },
 	list_issue_levels: { method: 'GET', admin: false, destructive: false, confirm: false },
@@ -1404,6 +1432,7 @@ export const endpoints = {
 	list_users: { method: 'GET', admin: false, destructive: false, confirm: false },
 	reset_project_key: { method: 'POST', admin: false, destructive: false, confirm: true },
 	reset_user_password: { method: 'POST', admin: false, destructive: true, confirm: false },
+	restore_project: { method: 'POST', admin: true, destructive: false, confirm: true },
 	retry_connection: { method: 'POST', admin: false, destructive: false, confirm: false },
 	send_test_message: { method: 'POST', admin: false, destructive: false, confirm: false },
 	set_connection_active: { method: 'POST', admin: false, destructive: false, confirm: true },
@@ -1520,7 +1549,7 @@ export const choices = {
 		ignore_for: ['1h', '24h', '7d', '30d'],
 	},
 	count_audit: {
-		action: ['create', 'edit', 'delete', 'pause', 'resume', 'reset_key', 'reset_password', 'retry', 'confirm', 'unlink_google'],
+		action: ['create', 'edit', 'delete', 'restore', 'pause', 'resume', 'reset_key', 'reset_password', 'retry', 'confirm', 'unlink_google'],
 		resource: ['issue', 'log', 'project', 'connection', 'user', 'session', 'agent'],
 	},
 	count_deliveries: {
@@ -1544,7 +1573,7 @@ export const choices = {
 		role: ['admin', 'user'],
 	},
 	list_audit: {
-		action: ['create', 'edit', 'delete', 'pause', 'resume', 'reset_key', 'reset_password', 'retry', 'confirm', 'unlink_google'],
+		action: ['create', 'edit', 'delete', 'restore', 'pause', 'resume', 'reset_key', 'reset_password', 'retry', 'confirm', 'unlink_google'],
 		resource: ['issue', 'log', 'project', 'connection', 'user', 'session', 'agent'],
 	},
 	list_deliveries: {
@@ -1624,6 +1653,9 @@ export const eventsPerIssuePerMinute = 10;
 /** How long one log search runs before it stops (count_logs, list_logs: stopped). */
 export const logSearchSeconds = 20;
 
+/** The days a deleted project stays restorable before its data is purged. */
+export const deletedProjectKeepDays = 30;
+
 /** The kind of a connected agent that is a personal token (list_agents). */
 export const personalTokenKind = 'token';
 
@@ -1677,6 +1709,12 @@ export const roleSummaries = {
 /** The help of the settings pages: docs/ui.md by section and field label, docs/configuration.md by variable. */
 export const help = {
 	fields: {
+		'Deleted projects': {
+			'Deleted': 'When the project was deleted. Users and notification connections lost it then.',
+			'Purged': 'When its issues, events and logs are deleted for good, unless the database fills up first: then deleted projects\' data goes before any other (Retention).',
+			'Restore': 'Brings the project back with its data, its DSN and its place in the users and notification connections that had it; a connection the delete turned off is turned on again unless it was changed meanwhile (an unsubscribe too). Its old DSN works again: reset it on the Installation page if it leaked. When another project took its name meanwhile, it asks for a new one.',
+			'Size': 'The data it still holds.',
+		},
 		'Dropped': {
 			'database full, the cleanup catching up': 'The data reached MAX_DATABASE_SIZE before the cleanup freed room; logs stop first, errors a little later.',
 			'held back by the SDK during a rate limit': 'The SDK reported it dropped these while the server told it to pause.',

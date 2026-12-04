@@ -42,6 +42,8 @@ type Project struct {
 	AllowedOrigins []string
 	// Paused: ingest answers its apps but stores nothing.
 	Paused bool
+	// Deleted: its data is kept until the purge; never in a registry's List.
+	Deleted bool
 }
 
 // DSN is what a Sentry SDK is configured with: the server address (base,

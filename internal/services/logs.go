@@ -4,18 +4,16 @@ import (
 	"context"
 	"maps"
 
-	"github.com/devforth/exceptic/internal/platform/config"
-
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
 // Logs reads the logs list and deletes logs, within the viewer's access as Issues does.
 type Logs struct {
 	store    store.Store
-	projects config.ProjectList
+	projects *Projects
 }
 
-func newLogs(database store.Store, projects config.ProjectList) *Logs {
+func newLogs(database store.Store, projects *Projects) *Logs {
 	return &Logs{store: database, projects: projects}
 }
 
@@ -41,11 +39,11 @@ func (service *Logs) Levels(ctx context.Context, access store.Access) ([]string,
 }
 
 // Projects returns the projects within access that have at least one log,
-// in the projects' order: the choices of the logs list's project filter.
+// in the projects' order, the deleted ones last: the choices of the logs list's project filter.
 func (service *Logs) Projects(ctx context.Context, access store.Access) ([]int, error) {
 	var projectIDs []int
 
-	for _, project := range access.Visible(service.projects.List()) {
+	for _, project := range access.Visible(service.projects.Named()) {
 		projectIDs = append(projectIDs, project.ID)
 	}
 

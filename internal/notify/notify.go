@@ -107,6 +107,7 @@ type Store interface {
 	ListConnections(ctx context.Context) ([]store.Connection, error)
 	GetConnection(ctx context.Context, id string) (store.Connection, error)
 	GetEvent(ctx context.Context, projectID int, eventID string) (store.Event, error)
+	GetProject(ctx context.Context, id int) (store.Project, error)
 
 	EnqueueOutbox(ctx context.Context, channels []string, projectIDs []int, kind string, payload []byte, now time.Time) error
 	DueOutbox(ctx context.Context, channel string, now time.Time, limit int) ([]store.OutboxMessage, error)

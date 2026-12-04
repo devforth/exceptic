@@ -8,7 +8,6 @@ import (
 	"slices"
 
 	"github.com/devforth/exceptic/internal/platform/config"
-	"github.com/devforth/exceptic/internal/storage/kv"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
@@ -22,7 +21,8 @@ type cleanupTarget struct {
 }
 
 // cleanupTargets are the runs a check may start, in order: each project with
-// a disk share below 100%, the smallest share first, then all projects.
+// a disk share below 100%, the smallest share first, then all projects; a
+// deleted project's run does not start (cleanupScope.share).
 func (database *Store) cleanupTargets(maxBytes int64) ([]cleanupTarget, error) {
 	if maxBytes <= 0 {
 		return nil, nil
@@ -60,9 +60,9 @@ func (database *Store) stopReason(run CleanupRun, maxBytes int64) (string, error
 	limit, share := max(maxBytes, 0), 0
 
 	if run.Project != AllProjects && maxBytes > 0 {
-		project, err := database.projects.Get(database.db, projectKey(run.Project))
+		project, err := database.liveProject(database.db, run.Project)
 
-		if errors.Is(err, kv.ErrNotFound) {
+		if errors.Is(err, store.ErrNotFound) {
 			return "stopped: the project was deleted", nil
 		}
 

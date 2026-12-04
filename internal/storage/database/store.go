@@ -49,8 +49,8 @@ type Store struct {
 
 	// messageStart is the oldest stored sequence per log message; used only inside updates.
 	messageStart map[string]uint64
-	// goneProjects are deleted projects, whose events and logs are no longer
-	// stored; used only inside updates.
+	// goneProjects are deleted projects (marked in project_purge), whose events
+	// and logs are no longer stored; used only inside updates.
 	goneProjects map[int]bool
 
 	// contacted is the first contact of each project (project_contact), so
@@ -62,7 +62,7 @@ type Store struct {
 	cleanupWake chan struct{}
 	// compactionWake ticks when a run ends that waits for its compaction.
 	compactionWake chan struct{}
-	// purgeWake ticks when a project is deleted, for the purge of its data.
+	// purgeWake ticks when the size check stopped a purge it started, to finish it.
 	purgeWake chan struct{}
 	checkedAt atomic.Int64
 	// lastAppend is when the newest envelope came or a batch was stored, in
@@ -112,6 +112,8 @@ type Store struct {
 	whileCompacting func()
 	// cleanupDone is told of every run done that deleted something (OnCleanupDone).
 	cleanupDone func(CleanupRun)
+	// projectPurged is told of every project purged (OnProjectPurged).
+	projectPurged func(id int)
 
 	closeOnce sync.Once
 	closeErr  error

@@ -228,6 +228,8 @@ func (database *Store) CreateConnection(_ context.Context, connection store.Conn
 			return err
 		}
 
+		connection.ProjectIDs = database.withoutDeleted(connection.ProjectIDs)
+
 		var err error
 
 		if connection.ID, err = freeID(batch, database.connections); err != nil {
@@ -257,8 +259,31 @@ func (database *Store) UpdateConnection(_ context.Context, connection store.Conn
 		}
 
 		connection.DestinationID, connection.CreatedAt = stored.DestinationID, stored.CreatedAt
+		connection.ProjectIDs = database.withoutDeleted(connection.ProjectIDs)
+
+		if err := database.keepConnectionAsSaved(batch, connection.ID); err != nil {
+			return err
+		}
 
 		return database.connections.Save(batch, connectionRecordOf(connection))
+	})
+}
+
+// keepConnectionAsSaved: a connection saved after a project's delete turned it off (resumed,
+// paused, unsubscribed) keeps its saved state at the restore, never turned on by it.
+func (database *Store) keepConnectionAsSaved(batch *kv.Batch, id string) error {
+	return database.purges.Primary().Each(batch, func(entry kv.Entry[projectPurge]) (bool, error) {
+		purge := entry.Record
+		index := slices.IndexFunc(purge.Connections, func(held heldConnection) bool { return held.ID == id && held.TurnedOff })
+
+		if index < 0 {
+			return true, nil
+		}
+
+		purge.Connections = slices.Clone(purge.Connections)
+		purge.Connections[index].TurnedOff = false
+
+		return true, database.purges.Save(batch, purge)
 	})
 }
 
@@ -292,21 +317,64 @@ func (database *Store) DeleteConnection(_ context.Context, id string) error {
 	})
 }
 
+// heldConnection is a connection a project's delete took it from; TurnedOff:
+// the delete turned it off, as it was left without projects.
+type heldConnection struct {
+	ID        string `json:"id"`
+	TurnedOff bool   `json:"turned_off,omitempty"`
+}
+
 // dropProjectFromConnections removes a deleted project from the connections
 // that list it; one left without projects is turned off, as it matches nothing.
-func (database *Store) dropProjectFromConnections(batch *kv.Batch, projectID int) error {
-	return database.connections.Primary().Each(batch, func(entry kv.Entry[connectionRecord]) (bool, error) {
+func (database *Store) dropProjectFromConnections(batch *kv.Batch, projectID int) ([]heldConnection, error) {
+	var changed []heldConnection
+
+	err := database.connections.Primary().Each(batch, func(entry kv.Entry[connectionRecord]) (bool, error) {
 		if !slices.Contains(entry.Record.ProjectIDs, projectID) {
 			return true, nil
 		}
 
 		connection := entry.Record
 		connection.ProjectIDs = slices.DeleteFunc(slices.Clone(connection.ProjectIDs), func(id int) bool { return id == projectID })
+		held := heldConnection{ID: connection.ID}
 
-		if !connection.AllProjects && len(connection.ProjectIDs) == 0 {
-			connection.Active = false
+		if !connection.AllProjects && len(connection.ProjectIDs) == 0 && connection.Active {
+			connection.Active, held.TurnedOff = false, true
 		}
+
+		changed = append(changed, held)
 
 		return true, database.connections.Save(batch, connection)
 	})
+
+	return changed, err
+}
+
+// returnProjectToConnections gives a restored project back to the connections still stored;
+// one the delete turned off is turned on while it is still off and has no other project.
+func (database *Store) returnProjectToConnections(batch *kv.Batch, projectID int, held []heldConnection) error {
+	for _, entry := range held {
+		connection, err := database.connections.Get(batch, textKey(entry.ID))
+
+		switch {
+		case errors.Is(err, kv.ErrNotFound):
+			continue
+		case err != nil:
+			return err
+		case connection.AllProjects || slices.Contains(connection.ProjectIDs, projectID):
+			continue
+		}
+
+		if entry.TurnedOff && !connection.Active && len(connection.ProjectIDs) == 0 {
+			connection.Active = true
+		}
+
+		connection.ProjectIDs = slices.Sorted(slices.Values(append(slices.Clone(connection.ProjectIDs), projectID)))
+
+		if err := database.connections.Save(batch, connection); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }

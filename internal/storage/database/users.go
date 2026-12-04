@@ -60,7 +60,7 @@ func (database *Store) CreateUser(_ context.Context, user store.User, passwordHa
 		}
 
 		if user.Access.Limited {
-			user.Access = store.OnlyProjects(user.Access.ProjectIDs...)
+			user.Access = store.OnlyProjects(database.withoutDeleted(user.Access.ProjectIDs)...)
 		}
 
 		return database.users.Insert(batch, userRecord{User: user, PasswordHash: passwordHash})
@@ -261,6 +261,7 @@ func (database *Store) UpdateUser(_ context.Context, id string, change store.Use
 		}
 
 		access, err := user.Access.Replace(viewer, *change.Access)
+		access.ProjectIDs = database.withoutDeleted(access.ProjectIDs)
 		user.Access = access
 
 		// Merged with the projects the viewer does not see: none left at all is refused.
@@ -273,25 +274,42 @@ func (database *Store) UpdateUser(_ context.Context, id string, change store.Use
 }
 
 // dropProjectFromUsers removes a deleted project from the users who have
-// it; one left without projects sees none.
-func (database *Store) dropProjectFromUsers(batch *kv.Batch, projectID int) error {
-	return database.users.Primary().Each(batch, func(entry kv.Entry[userRecord]) (bool, error) {
+// it, one left without projects then sees none; it returns their ids.
+func (database *Store) dropProjectFromUsers(batch *kv.Batch, projectID int) ([]string, error) {
+	var changed []string
+
+	err := database.users.Primary().Each(batch, func(entry kv.Entry[userRecord]) (bool, error) {
 		if !entry.Record.Access.Limited || !slices.Contains(entry.Record.Access.ProjectIDs, projectID) {
 			return true, nil
 		}
 
 		user := entry.Record
 		user.Access.ProjectIDs = slices.DeleteFunc(slices.Clone(user.Access.ProjectIDs), func(id int) bool { return id == projectID })
+		changed = append(changed, user.ID)
 
 		return true, database.users.Save(batch, user)
 	})
+
+	return changed, err
 }
 
-// addProjectToUser gives a limited user a project they created.
+// returnProjectToUsers gives a restored project back to the users its delete
+// took it from, those still stored.
+func (database *Store) returnProjectToUsers(batch *kv.Batch, projectID int, userIDs []string) error {
+	for _, id := range userIDs {
+		if err := database.addProjectToUser(batch, id, projectID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// addProjectToUser gives a limited user a project (one they created, or restored).
 func (database *Store) addProjectToUser(batch *kv.Batch, userID string, projectID int) error {
 	user, err := database.user(batch, userID)
 
-	if err != nil || user.ProjectAccess().All() {
+	if err != nil || user.ProjectAccess().All() || slices.Contains(user.Access.ProjectIDs, projectID) {
 		return err
 	}
 

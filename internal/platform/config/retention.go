@@ -44,6 +44,8 @@ const (
 	CleanupAge          = 30 * 24 * time.Hour
 	CleanupRecentAge    = 7 * 24 * time.Hour
 	OldEventsPerIssue   = 20
+	// DeletedProjectKeep: a deleted project's data stays restorable this long, then is purged.
+	DeletedProjectKeep = 30 * 24 * time.Hour
 	// StalePercent: once deleted and replaced records may take more than
 	// this part of the bytes counted, the size check compacts them away.
 	StalePercent = 10

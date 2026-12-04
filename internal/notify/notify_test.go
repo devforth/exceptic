@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/exceptic/internal/fixtures"
 	"github.com/devforth/exceptic/internal/storage/storetest"
 
 	"github.com/devforth/exceptic/internal/storage/database"
@@ -134,6 +135,7 @@ func newSetup(t *testing.T) *testSetup {
 	t.Helper()
 
 	database := storetest.Open(t)
+	storetest.AddProjects(t, database, fixtures.Projects())
 
 	return &testSetup{t: t, database: database, factory: &fakeFactory{channels: map[string]Channel{}}}
 }
@@ -601,6 +603,46 @@ func TestDisabledConnectionFailsQueuedMessages(t *testing.T) {
 	if channel.sentCount() != 0 {
 		t.Fatal("a disabled connection must not receive the retry")
 	}
+}
+
+// An alert queued before its project was deleted is not sent: it fails at
+// its next attempt. A row stored without projects still goes.
+func TestDeletedProjectFailsQueuedAlerts(t *testing.T) {
+	setup := newSetup(t)
+	channel := &fakeChannel{failFirst: 1}
+	id := setup.connect(channel, nil)
+	ctx := context.Background()
+
+	notifier := setup.start(Options{Schedule: []time.Duration{50 * time.Millisecond}})
+
+	notifier.Notify(issue(1, "error"))
+	waitFor(t, "the first failed attempt", func() bool { return channel.attemptCount() == 1 })
+
+	if err := setup.database.DeleteProject(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	waitFor(t, "the message to fail", func() bool { return setup.outboxCounts()["failed"] == 1 })
+
+	messages, err := setup.database.ListOutbox(ctx, store.OutboxFilter{})
+
+	if err != nil || len(messages) != 1 || !strings.Contains(messages[0].LastError, "the project was deleted") {
+		t.Fatalf("outbox %+v %v", messages, err)
+	}
+
+	payload, err := json.Marshal(issue(2, "error"))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := setup.database.EnqueueOutbox(ctx, []string{id}, nil, kindNotification, payload, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	notifier.RetryNow(id)
+	waitFor(t, "the row without projects to be sent", func() bool { return channel.sentCount() == 1 })
+	closeNotifier(t, notifier)
 }
 
 // The outbox keeps no copy of the event, so a large one sent to connections

@@ -19,8 +19,9 @@ vi.mock('$app/paths', () => ({
 }));
 
 describe('audit', () => {
-	it('tones a create green, an edit blue, a delete red and the rest plain', () => {
+	it('tones a create or restore green, an edit blue, a delete red and the rest plain', () => {
 		expect(actionTone('create')).toBe('success');
+		expect(actionTone('restore')).toBe('success');
 		expect(actionTone('edit')).toBe('info');
 		expect(actionTone('delete')).toBe('error');
 		expect(actionTone('pause')).toBe('plain');
@@ -204,6 +205,7 @@ describe('entryMessage', () => {
 		expect(entryMessage({ action: 'reset_key', resource: 'project' })).toEqual({
 			lead: 'Reset the DSN of'
 		});
+		expect(entryMessage({ action: 'restore', resource: 'project' })).toEqual({ lead: 'Restored' });
 		expect(entryMessage({ action: 'delete', resource: 'session' })).toEqual({
 			lead: 'Ended a session of'
 		});

@@ -5,6 +5,7 @@ import ArrowDown from '@lucide/svelte/icons/arrow-down';
 import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 import ArrowUp from '@lucide/svelte/icons/arrow-up';
 import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
+import ArchiveRestore from '@lucide/svelte/icons/archive-restore';
 import Bell from '@lucide/svelte/icons/bell';
 import Check from '@lucide/svelte/icons/check';
 import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -66,6 +67,7 @@ export const icons = {
 	add: Plus,
 	edit: PencilLine,
 	delete: Trash,
+	restore: ArchiveRestore,
 	more: Ellipsis,
 	copy: Copy,
 	check: Check,

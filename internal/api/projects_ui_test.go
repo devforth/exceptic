@@ -186,13 +186,23 @@ func TestUIProjectLifecycle(t *testing.T) {
 
 	admin.request(http.MethodPost, "delete_project", `{"project":"`+strconv.Itoa(created.ID)+`"}`, &struct{}{})
 
-	if err := server.database.PurgeProjects(ctx); err != nil {
-		t.Fatal(err)
+	// Its data is kept until the purge, config.DeletedProjectKeep later.
+	for _, purge := range []struct {
+		after  time.Duration
+		issues int
+	}{{0, 2}, {config.DeletedProjectKeep, 0}} {
+		server.database.SetClock(func() time.Time { return time.Now().Add(purge.after) })
+
+		if err := server.database.PurgeProjects(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		if count, _, _ := server.database.CountIssues(ctx, store.IssueFilter{ProjectIDs: []int{created.ID}}); count != purge.issues {
+			t.Errorf("%s after the delete: %d issues of the deleted project, want %d", purge.after, count, purge.issues)
+		}
 	}
 
-	if count, _, _ := server.database.CountIssues(ctx, store.IssueFilter{ProjectIDs: []int{created.ID}}); count != 0 {
-		t.Errorf("%d issues of the deleted project", count)
-	}
+	server.database.SetClock(time.Now)
 
 	if code := send("{}\n{\"type\":\"event\"}\n{\"message\":\"late\"}"); code != http.StatusForbidden {
 		t.Errorf("DSN of a deleted project: %d", code)

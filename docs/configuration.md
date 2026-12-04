@@ -66,14 +66,14 @@ Where notifications go is set on the **Notifications** page. Telegram and Slack 
 
 ## Retention
 
-Nothing is deleted by age: data stays until the database nears its size limit; only events turning a month old are thinned (below).
+Nothing is deleted by age: data stays until the database nears its size limit; only events turning a month old are thinned (below), and a deleted project's data is kept 30 days (it can be restored meanwhile), then deleted.
 
 | Variable | Default | |
 |---|---|---|
 | `MAX_DATABASE_SIZE` | `2GB` | When the data reaches 90% of it, the least useful data is deleted until it is at 70%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Under a flood the files exceed it for a while (deleted data not yet compacted), so give the disk more ([Resources](deployment.md#resources)). At least `500MB`. |
 | `COMPACTION_HOLDS_INGEST` | `1` | While a compaction runs, new data waits in the queue (429 once it is full) and is stored when it ends. A compaction starts only while ingest is quiet (nothing came for 2 seconds, or under 256 KiB a second received or stored over the last 10 seconds) and stops between its parts once more comes, unless the files pass 1.25 times `MAX_DATABASE_SIZE`. `0` lets new data be stored meanwhile; under a steady flow the compaction then goes on for as long as data comes, and the cleanup waits for it. |
 
-The cleanup deletes in this order:
+When the cleanup starts (`MAX_DATABASE_SIZE` above), deleted projects' data goes first, whole projects, the oldest deletion first, while the data is still over that start; then the cleanup deletes in this order:
 
 1. Logs older than a month.
 2. Events older than a month, keeping the newest 20 of each issue.

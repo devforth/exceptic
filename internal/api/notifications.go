@@ -695,8 +695,15 @@ type deliveryOutput struct {
 	NextAttemptAt time.Time `json:"next_attempt_at"`
 }
 
-func deliveryItem(call Call, description notify.Description) deliveryItemOutput {
-	return deliveryItemOutput{Message: description.Label, Project: description.Project, Title: call.Text(description.Title), IssueID: description.IssueID}
+// deliveryItem names a current project as the message was queued, a deleted one by its label.
+func (handler *handlers) deliveryItem(call Call, description notify.Description) deliveryItemOutput {
+	project := description.Project
+
+	if _, ok := handler.services.Projects.List().ByID(description.ProjectID); !ok && description.ProjectID != 0 {
+		project = handler.services.Projects.Name(description.ProjectID)
+	}
+
+	return deliveryItemOutput{Message: description.Label, Project: project, Title: call.Text(description.Title), IssueID: description.IssueID}
 }
 
 func (handler *handlers) listDeliveries(ctx context.Context, call Call, input listDeliveriesInput) (Page[deliveryOutput], error) {
@@ -721,13 +728,13 @@ func (handler *handlers) listDeliveries(ctx context.Context, call Call, input li
 	return offsetPage(records, offset, limit, func(record store.OutboxRecord) deliveryOutput {
 		message := notify.Describe(record.Kind, record.Payload)
 		row := deliveryOutput{
-			ID: record.ID, ConnectionID: record.Channel, deliveryItemOutput: deliveryItem(call, message), More: message.More,
+			ID: record.ID, ConnectionID: record.Channel, deliveryItemOutput: handler.deliveryItem(call, message), More: message.More,
 			Status: record.Status, Retrying: record.Retrying(), Attempts: record.Attempts, LastError: call.Text(record.LastError),
 			CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, NextAttemptAt: record.NextAttemptAt,
 		}
 
 		for _, item := range message.Items {
-			row.Items = append(row.Items, deliveryItem(call, item))
+			row.Items = append(row.Items, handler.deliveryItem(call, item))
 		}
 
 		return row

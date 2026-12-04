@@ -2,6 +2,7 @@ import { levels } from '#lib/api/catalog.gen.ts';
 import { get, listAll } from '#lib/api/client.ts';
 import {
 	dayRange,
+	deletedNames,
 	filterChoices,
 	pageWithin,
 	readChoices,
@@ -27,18 +28,20 @@ export const load = ({ url }: PageLoadEvent) => {
 	};
 	const paging = readPaging(params);
 	const projects = listAll('list_projects');
-	// The filters offer the projects and levels some log has, and whatever the address chose.
-	const choices = Promise.all([projects, get('list_log_levels'), get('list_log_projects')]).then(
+	const withLogs = get('list_log_projects');
+	// The filters offer the projects and levels some log has (deleted ones too), and whatever the
+	// address chose.
+	const choices = Promise.all([projects, get('list_log_levels'), withLogs]).then(
 		([projects, present, withLogs]) =>
 			filterChoices(projects, { projects: withLogs.projects, levels: present.levels }, levels.log, {
-				project: readProjects(params, projects),
+				project: readProjects(params, projects, deletedNames(projects, withLogs.projects)),
 				level: filters.level
 			})
 	);
 	// The count, then the rows it found: a text search can take a while.
-	const results = projects.then(async (projects) => {
+	const results = Promise.all([projects, withLogs]).then(async ([projects, withLogs]) => {
 		const input = {
-			project: readProjects(params, projects),
+			project: readProjects(params, projects, deletedNames(projects, withLogs.projects)),
 			level: filters.level,
 			query: filters.query || undefined,
 			trace_id: filters.traceId || undefined,

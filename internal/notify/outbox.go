@@ -196,6 +196,10 @@ func (notifier *Notifier) attempt(current *worker, message store.OutboxMessage, 
 	err := channelErr
 
 	if err == nil {
+		err = notifier.projectGone(message)
+	}
+
+	if err == nil {
 		ctx, cancel := context.WithTimeout(notifier.ctx, sendTimeout)
 		err = notifier.sendOrFail(ctx, channel, message)
 
@@ -271,6 +275,28 @@ func (notifier *Notifier) channel(outboxChannel string) (Channel, error) {
 	}
 
 	return notifier.options.Channels.Channel(connection)
+}
+
+// projectGone fails an alert whose projects were all deleted; notices about
+// storage, and rows stored without projects, still go.
+func (notifier *Notifier) projectGone(message store.OutboxMessage) error {
+	if message.Kind == kindNotice || len(message.ProjectIDs) == 0 {
+		return nil
+	}
+
+	for _, projectID := range message.ProjectIDs {
+		project, err := notifier.options.Store.GetProject(notifier.ctx, projectID)
+
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+		case err != nil:
+			return err
+		case project.DeletedAt == nil:
+			return nil
+		}
+	}
+
+	return fmt.Errorf("%w: the project was deleted", errGone)
 }
 
 // sendOrFail sends a message; one that panics would panic again at every

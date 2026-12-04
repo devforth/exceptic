@@ -146,7 +146,7 @@ func (database *Store) Lane(maxBytes int64, logger *slog.Logger) background.Lane
 			Wake: database.compactionWake, Note: "after every cleanup that deleted something",
 			Run: func(ctx context.Context) error { return database.CompactCleanups(ctx, logger) }},
 		{Name: "project purge", AtStart: true, First: config.ProjectPurgeAt, Every: config.ProjectPurgeInterval, Timeout: config.ProjectPurgeTimeout,
-			Wake: database.purgeWake, Note: "the data of deleted projects, woken by a deletion", Run: database.PurgeProjects},
+			Wake: database.purgeWake, Note: "deleted projects past their keep, woken by a purge the size check stopped", Run: database.PurgeProjects},
 		{Name: "project sizes", AtStart: true, First: config.BackfillAt, Every: config.CleanupInterval, Timeout: config.BackfillTimeout,
 			Note: "counts data stored before them, once", Run: func(ctx context.Context) error {
 				filled := database.olderReady.Load()
@@ -299,6 +299,10 @@ func (database *Store) cleanupPass(ctx context.Context, maxBytes int64) ([]Clean
 		return runs, err
 	}
 
+	if err := database.purgeDeletedFirst(ctx, maxBytes); err != nil || ctx.Err() != nil {
+		return runs, err
+	}
+
 	targets, err := database.cleanupTargets(maxBytes)
 
 	if err != nil {
@@ -322,6 +326,83 @@ func (database *Store) cleanupPass(ctx context.Context, maxBytes int64) ([]Clean
 	}
 
 	return runs, nil
+}
+
+// purgeDeletedFirst purges deleted projects whole (purgeOrder) while the data is at the
+// cleanup's start: no run, no step. One ctx stops is finished by PurgeProjects, which it wakes.
+func (database *Store) purgeDeletedFirst(ctx context.Context, maxBytes int64) error {
+	if maxBytes <= 0 {
+		return nil
+	}
+
+	deleted, err := database.purgeOrder()
+
+	if err != nil {
+		return fmt.Errorf("purge deleted projects: %w", err)
+	}
+
+	for _, id := range deleted {
+		size, _, err := database.liveSize()
+
+		if err != nil || float64(size) < cleanupStart*float64(maxBytes) || database.backups.Load() > 0 {
+			return err
+		}
+
+		_, err = database.purgeProject(ctx, id, true)
+
+		if ctx.Err() != nil {
+			select {
+			case database.purgeWake <- struct{}{}:
+			default:
+			}
+
+			return nil
+		}
+
+		if err != nil {
+			return fmt.Errorf("purge deleted project %d: %w", id, err)
+		}
+	}
+
+	return nil
+}
+
+// purgeOrder is the deleted projects in the order purgeDeletedFirst takes
+// them: the purges started (old markers too), then by deletion, oldest first.
+func (database *Store) purgeOrder() ([]int, error) {
+	type deletion struct {
+		id int
+		at time.Time // zero for a purge started
+	}
+
+	var deletions []deletion
+
+	err := database.purges.Primary().Each(database.db, func(entry kv.Entry[projectPurge]) (bool, error) {
+		next := deletion{id: entry.Record.ProjectID}
+		project, err := database.projects.Get(database.db, projectKey(next.id))
+
+		if err != nil && !errors.Is(err, kv.ErrNotFound) {
+			return false, err
+		}
+
+		if err == nil && project.DeletedAt != nil && entry.Record.Kept && !entry.Record.Started {
+			next.at = *project.DeletedAt
+		}
+
+		deletions = append(deletions, next)
+
+		return true, nil
+	})
+
+	slices.SortStableFunc(deletions, func(first, second deletion) int { return first.at.Compare(second.at) })
+
+	ids := make([]int, 0, len(deletions))
+
+	for _, deletion := range deletions {
+		ids = append(ids, deletion.id)
+	}
+
+	return ids, err
 }
 
 // compactStaleUnlessPending runs compactStale unless a run's compaction is
@@ -732,7 +813,7 @@ func (scope cleanupScope) name() string {
 
 	stored, err := scope.database.projects.Get(scope.database.db, projectKey(scope.project))
 
-	return store.ProjectName(scope.project, stored.Name, err == nil)
+	return store.ProjectName(scope.project, stored.Name, err == nil, stored.DeletedAt != nil)
 }
 
 // share is a project's disk share, 0 over all projects; found is false
@@ -742,9 +823,9 @@ func (scope cleanupScope) share() (int, bool, error) {
 		return 0, true, nil
 	}
 
-	project, err := scope.database.projects.Get(scope.database.db, projectKey(scope.project))
+	project, err := scope.database.liveProject(scope.database.db, scope.project)
 
-	if errors.Is(err, kv.ErrNotFound) {
+	if errors.Is(err, store.ErrNotFound) {
 		return 0, false, nil
 	}
 
