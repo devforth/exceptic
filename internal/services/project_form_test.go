@@ -1,7 +1,6 @@
 package services
 
 import (
-	"net/url"
 	"slices"
 	"testing"
 
@@ -14,9 +13,7 @@ func TestProjectFormLevels(t *testing.T) {
 
 	var project store.Project
 
-	problems := readProjectForm(url.Values{
-		"name": {"api"}, "log_level": {"fatal", "warn", "error"},
-	}, &project, recording, "#2563eb")
+	problems := applyProjectChange(ProjectChange{Name: new("api"), LogLevels: &[]string{"fatal", "warn", "error"}}, &project, recording, "#2563eb")
 
 	if len(problems) > 0 {
 		t.Fatalf("problems = %v", problems)
@@ -27,14 +24,21 @@ func TestProjectFormLevels(t *testing.T) {
 	}
 
 	// Levels the list does not know are dropped.
-	readProjectForm(url.Values{"name": {"api"}, "log_level": {"info", "bogus"}}, &project, recording, "#2563eb")
+	applyProjectChange(ProjectChange{LogLevels: &[]string{"info", "bogus"}}, &project, recording, "#2563eb")
 
 	if project.LogLevels == nil || !slices.Equal(*project.LogLevels, []string{"info"}) {
 		t.Errorf("log levels = %v, want [info]", project.LogLevels)
 	}
 
-	// Nothing checked records nothing.
-	readProjectForm(url.Values{"name": {"api"}}, &project, recording, "#2563eb")
+	// Levels not given keep the stored ones.
+	applyProjectChange(ProjectChange{}, &project, recording, "#2563eb")
+
+	if project.LogLevels == nil || !slices.Equal(*project.LogLevels, []string{"info"}) {
+		t.Errorf("log levels = %v, want [info] kept", project.LogLevels)
+	}
+
+	// An empty list records nothing.
+	applyProjectChange(ProjectChange{LogLevels: &[]string{}}, &project, recording, "#2563eb")
 
 	if project.LogLevels == nil || len(*project.LogLevels) != 0 {
 		t.Errorf("log levels = %v, want an empty list (record none)", project.LogLevels)
@@ -43,9 +47,7 @@ func TestProjectFormLevels(t *testing.T) {
 
 func TestProjectFormValidation(t *testing.T) {
 	project := store.Project{Name: "backend", Color: "#123456"}
-	problems := readProjectForm(url.Values{
-		"name": {"backend"}, "color": {"#2563EB"},
-	}, &project, config.Recording{}, "#2563eb")
+	problems := applyProjectChange(ProjectChange{Color: new("#2563EB")}, &project, config.Recording{}, "#2563eb")
 
 	if len(problems) > 0 {
 		t.Errorf("problems = %v", problems)
@@ -58,39 +60,39 @@ func TestProjectFormValidation(t *testing.T) {
 
 	// Digits only would read as a project ID wherever a name or ID is taken.
 	for _, name := range []string{"Not Valid", "3", "-web"} {
-		if problems := readProjectForm(url.Values{"name": {name}}, &project, config.Recording{}, ""); problems["name"] == "" {
+		if problems := applyProjectChange(ProjectChange{Name: &name}, &project, config.Recording{}, ""); problems["name"] == "" {
 			t.Errorf("invalid name %q accepted", name)
 		}
 	}
 
 	for _, name := range []string{"web", "3d", "1_api", "v2-api"} {
-		if problems := readProjectForm(url.Values{"name": {name}}, &project, config.Recording{}, ""); problems["name"] != "" {
+		if problems := applyProjectChange(ProjectChange{Name: &name}, &project, config.Recording{}, ""); problems["name"] != "" {
 			t.Errorf("valid name %q refused: %s", name, problems["name"])
 		}
 	}
 }
 
-// The disk share takes 5% to 100% in steps of 5%; a form without it keeps the stored one.
+// The disk share takes 5% to 100% in steps of 5%; a change without it keeps the stored one.
 func TestProjectFormDiskShare(t *testing.T) {
 	project := store.Project{Name: "backend", DiskShare: 40}
 
-	if problems := readProjectForm(url.Values{"name": {"backend"}}, &project, config.Recording{}, ""); len(problems) > 0 || project.DiskShare != 40 {
+	if problems := applyProjectChange(ProjectChange{}, &project, config.Recording{}, ""); len(problems) > 0 || project.DiskShare != 40 {
 		t.Fatalf("without the field: share %d, problems %v", project.DiskShare, problems)
 	}
 
-	for value, want := range map[string]int{"5": 5, "35": 35, "100": 100} {
-		if problems := readProjectForm(url.Values{"name": {"backend"}, "disk_share": {value}}, &project, config.Recording{}, ""); len(problems) > 0 || project.DiskShare != want {
-			t.Errorf("%s: share %d, problems %v", value, project.DiskShare, problems)
+	for _, want := range []int{5, 35, 100} {
+		if problems := applyProjectChange(ProjectChange{DiskShare: &want}, &project, config.Recording{}, ""); len(problems) > 0 || project.DiskShare != want {
+			t.Errorf("%d: share %d, problems %v", want, project.DiskShare, problems)
 		}
 	}
 
-	for _, value := range []string{"0", "3", "42", "105", "half", ""} {
-		if problems := readProjectForm(url.Values{"name": {"backend"}, "disk_share": {value}}, &project, config.Recording{}, ""); problems["disk_share"] == "" {
-			t.Errorf("%q accepted", value)
+	for _, value := range []int{0, 3, 42, 105, -5} {
+		if problems := applyProjectChange(ProjectChange{DiskShare: &value}, &project, config.Recording{}, ""); problems["disk_share"] == "" {
+			t.Errorf("%d accepted", value)
 		}
 	}
 
-	if values := (&Projects{}).FormValues(store.Project{}); values.Get("disk_share") != "100" {
-		t.Errorf("a new project's share: %q, want 100", values.Get("disk_share"))
+	if fresh := (store.Project{Name: "backend"}); len(applyProjectChange(ProjectChange{}, &fresh, config.Recording{}, "")) > 0 || fresh.DiskShare != 100 {
+		t.Errorf("a new project's share: %d, want 100", fresh.DiskShare)
 	}
 }

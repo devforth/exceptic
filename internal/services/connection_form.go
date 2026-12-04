@@ -5,10 +5,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,13 +15,37 @@ import (
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
-// Save applies the connection form (built by the catalog from a request's
-// input, under the form's field names) to connection and stores it, choosing
-// among the projects of access (a connection outside it is ErrHidden;
-// what the viewer may not choose or an unconfirmed address a Refusal): a new one when its ID is empty (the type comes from the form; an email connection needs the
-// destination_id of a confirmed address), the stored one otherwise (an
-// empty chat field keeps the stored token).
-func (service *Connections) Save(ctx context.Context, access store.Access, form url.Values, connection store.Connection) (SavedConnection, error) {
+// ConnectionChange is what a save sets on a connection; a nil field keeps
+// the stored value (a new connection's: New).
+type ConnectionChange struct {
+	// Type and DestinationID (an email connection's confirmed address) are a new connection's.
+	Type          string
+	DestinationID string
+	Name          *string
+	// AllProjects not given follows ProjectIDs when they are: an empty list is every project.
+	AllProjects      *bool
+	ProjectIDs       *[]int
+	Levels           *[]string
+	Active           *bool
+	IncludeIssueLink *bool
+	Chat             ChatTokens
+}
+
+// ChatTokens are the tokens of a chat; an empty one keeps the stored token.
+type ChatTokens struct {
+	BotToken      string
+	ChatID        string
+	WebhookURL    string
+	SlackBotToken string
+	SlackChannel  string
+}
+
+// Save applies change to connection and stores it, choosing among the
+// projects of access (a connection outside it is ErrHidden; what the viewer
+// may not choose or an unconfirmed address a Refusal): a new one when its
+// ID is empty (an email connection needs the DestinationID of a confirmed
+// address), the stored one otherwise (an empty chat token keeps the stored one).
+func (service *Connections) Save(ctx context.Context, access store.Access, change ConnectionChange, connection store.Connection) (SavedConnection, error) {
 	isNew := connection.ID == ""
 
 	if !isNew && !Visible(access, connection) {
@@ -31,10 +53,10 @@ func (service *Connections) Save(ctx context.Context, access store.Access, form 
 	}
 
 	if isNew {
-		connection = store.Connection{Type: strings.TrimSpace(form.Get("type"))}
+		connection = service.New(strings.TrimSpace(change.Type), access)
 	}
 
-	problems := readConnectionForm(form, &connection, access.Visible(service.projects.List()))
+	problems := applyConnectionChange(change, &connection, access.Visible(service.projects.List()))
 	// What the viewer may not choose, and what the stored records refuse.
 	forbidden, conflicts := Problems{}, Problems{}
 
@@ -55,19 +77,19 @@ func (service *Connections) Save(ctx context.Context, access store.Access, form 
 	switch {
 	case isNew && connection.Type == config.ChannelEmail:
 		// The address must have been confirmed first (Verification.StartEmail, Verification.ConfirmCode).
-		destination, err := emailDestination(ctx, service.store, form.Get("destination_id"))
+		destination, err := emailDestination(ctx, service.store, change.DestinationID)
 
 		if err != nil || !destination.Verified {
-			conflicts["address"] = confirmFirst
+			conflicts["email"] = confirmFirst
 		} else {
 			connection.DestinationID, connection.Address, connection.Verified = destination.ID, destination.Address, true
 			chat.Key = destination.Address
 		}
 	case isNew:
-		chat = readChatSecret(form, service.factory, connection.Type, "", formValid)
+		chat = readChatSecret(change.Chat, service.factory, connection.Type, "", formValid)
 		maps.Copy(problems, chat.Problems)
 	default:
-		chat = readChatSecret(form, service.factory, connection.Type, connection.Secret, formValid)
+		chat = readChatSecret(change.Chat, service.factory, connection.Type, connection.Secret, formValid)
 		maps.Copy(problems, chat.Problems)
 
 		if connection.Active && !connection.Verified {
@@ -123,15 +145,23 @@ func (service *Connections) Save(ctx context.Context, access store.Access, form 
 // confirmFirst refuses an unconfirmed address what needs a confirmed one.
 const confirmFirst = "Confirm the email address first."
 
-// TestChat sends a test message with the chat settings of the form before
-// they are saved. existing is the stored connection, if any: its empty
-// fields keep the stored tokens.
-func (service *Connections) TestChat(ctx context.Context, form url.Values, channelType string, existing store.Connection) ChatTest {
+// ChatSettings are what a chat test sends with: the form's values before they are saved.
+type ChatSettings struct {
+	Type, Name       string
+	IncludeIssueLink bool
+	Chat             ChatTokens
+}
+
+// TestChat sends a test message with chat settings before they are saved.
+// existing is the stored connection, if any: an empty token keeps its stored one.
+func (service *Connections) TestChat(ctx context.Context, settings ChatSettings, existing store.Connection) ChatTest {
+	channelType := settings.Type
+
 	if channelType != config.ChannelTelegram && channelType != config.ChannelSlack {
 		return ChatTest{Message: "Choose Telegram or Slack."}
 	}
 
-	secret := readChatSecret(form, service.factory, channelType, existing.Secret, true)
+	secret := readChatSecret(settings.Chat, service.factory, channelType, existing.Secret, true)
 
 	if len(secret.Problems) > 0 {
 		problems := slices.Sorted(maps.Values(secret.Problems))
@@ -139,8 +169,8 @@ func (service *Connections) TestChat(ctx context.Context, form url.Values, chann
 		return ChatTest{Message: strings.Join(problems, " ")}
 	}
 
-	name := cmp.Or(strings.TrimSpace(form.Get("name")), existing.Name, "new connection")
-	connection := store.Connection{Type: channelType, Name: name, Secret: secret.Secret, HideIssueLink: form.Get("include_issue_link") != "on"}
+	name := cmp.Or(strings.TrimSpace(settings.Name), existing.Name, "new connection")
+	connection := store.Connection{Type: channelType, Name: name, Secret: secret.Secret, HideIssueLink: !settings.IncludeIssueLink}
 
 	if err := service.sendTest(ctx, connection); err != nil {
 		return ChatTest{Message: "Not delivered: " + err.Error()}
@@ -177,27 +207,31 @@ var (
 // anchored matches the whole value, as a pattern attribute does.
 func anchored(pattern string) *regexp.Regexp { return regexp.MustCompile(`^(?:` + pattern + `)$`) }
 
-// readConnectionForm applies the rule fields (name, projects, levels,
-// active) to connection and returns the field errors; projects are those
-// that may be chosen, others are left out.
-func readConnectionForm(form url.Values, connection *store.Connection, projects config.Projects) Problems {
+// applyConnectionChange applies the rule fields (name, projects, levels,
+// active, issue link) of change to connection and checks every value, the
+// stored ones it keeps too; projects are those that may be chosen, others are left out.
+func applyConnectionChange(change ConnectionChange, connection *store.Connection, projects config.Projects) Problems {
 	problems := Problems{}
 
 	// An empty name is filled in on save (see Connections.defaultName).
-	connection.Name = strings.TrimSpace(form.Get("name"))
+	connection.Name = strings.TrimSpace(keepOr(change.Name, connection.Name))
 
 	if len([]rune(connection.Name)) > config.MaxConnectionName {
 		problems["name"] = fmt.Sprintf("Enter a name of up to %d characters, or leave it empty.", config.MaxConnectionName)
 	}
 
-	connection.AllProjects = form.Get("all_projects") == "on"
+	chosen := keepOr(change.ProjectIDs, connection.ProjectIDs)
+	connection.AllProjects = keepOr(change.AllProjects, connection.AllProjects)
+
+	if change.AllProjects == nil && change.ProjectIDs != nil {
+		connection.AllProjects = len(chosen) == 0
+	}
+
 	connection.ProjectIDs = nil
 
 	if !connection.AllProjects {
-		for _, value := range form["project"] {
-			projectID, err := strconv.Atoi(value)
-
-			if _, ok := projects.ByID(projectID); err == nil && ok {
+		for _, projectID := range chosen {
+			if _, ok := projects.ByID(projectID); ok {
 				connection.ProjectIDs = append(connection.ProjectIDs, projectID)
 			}
 		}
@@ -207,10 +241,11 @@ func readConnectionForm(form url.Values, connection *store.Connection, projects 
 		}
 	}
 
+	levels := keepOr(change.Levels, connection.Levels)
 	connection.Levels = nil
 
 	for _, level := range config.Levels {
-		if slices.Contains(form["level"], level) {
+		if slices.Contains(levels, level) {
 			connection.Levels = append(connection.Levels, level)
 		}
 	}
@@ -219,29 +254,28 @@ func readConnectionForm(form url.Values, connection *store.Connection, projects 
 		problems["levels"] = "Select at least one level."
 	}
 
-	connection.Active = form.Get("active") == "on"
-
-	connection.HideIssueLink = form.Get("include_issue_link") != "on"
+	connection.Active = keepOr(change.Active, connection.Active)
+	connection.HideIssueLink = !keepOr(change.IncludeIssueLink, !connection.HideIssueLink)
 
 	return problems
 }
 
-// chatSecret is what readChatSecret read from the form.
+// chatSecret is what readChatSecret read from the tokens.
 type chatSecret struct {
-	// Secret is the encrypted tokens, to store; empty when the form has problems.
+	// Secret is the encrypted tokens, to store; empty when the change has problems.
 	Secret string
 	// Key is the chat's identity (what services.Connections compares to find
-	// duplicates); empty when the form has problems.
+	// duplicates); empty when the change has problems.
 	Key string
 	// Problems are the field errors of the chat fields.
 	Problems Problems
 }
 
 // readChatSecret reads the tokens of a chat. existing is the stored secret:
-// an empty field keeps its value. formValid tells whether the rest of the
-// form is valid: only then is the secret encrypted and its key given, since
-// a form with problems is shown again without being saved or compared.
-func readChatSecret(form url.Values, factory notify.Factory, channelType, existing string, formValid bool) chatSecret {
+// an empty token keeps its value. formValid tells whether the rest of the
+// change is valid: only then is the secret encrypted and its key given,
+// since a change with problems is neither saved nor compared.
+func readChatSecret(given ChatTokens, factory notify.Factory, channelType, existing string, formValid bool) chatSecret {
 	var (
 		tokens  any
 		key     string
@@ -258,11 +292,11 @@ func readChatSecret(form url.Values, factory notify.Factory, channelType, existi
 			_ = factory.DecryptSecret(existing, &telegram)
 		}
 
-		if value := strings.TrimSpace(form.Get("bot_token")); value != "" {
+		if value := strings.TrimSpace(given.BotToken); value != "" {
 			telegram.BotToken, changed = value, true
 		}
 
-		if value := strings.TrimSpace(form.Get("chat_id")); value != "" {
+		if value := strings.TrimSpace(given.ChatID); value != "" {
 			telegram.ChatID, changed = value, true
 		}
 
@@ -282,11 +316,11 @@ func readChatSecret(form url.Values, factory notify.Factory, channelType, existi
 			_ = factory.DecryptSecret(existing, &slack)
 		}
 
-		webhook := strings.TrimSpace(form.Get("webhook_url"))
-		botToken := strings.TrimSpace(form.Get("slack_bot_token"))
-		channel := strings.TrimSpace(form.Get("slack_channel"))
+		webhook := strings.TrimSpace(given.WebhookURL)
+		botToken := strings.TrimSpace(given.SlackBotToken)
+		channel := strings.TrimSpace(given.SlackChannel)
 
-		// A new webhook alone replaces a stored bot (the form posts its channel back), a new bot token alone a stored webhook.
+		// A new webhook alone replaces a stored bot (a channel sent with it is dropped), a new bot token alone a stored webhook.
 		switch {
 		case webhook != "" && botToken == "":
 			slack.BotToken, slack.Channel, channel = "", "", ""
@@ -344,27 +378,4 @@ func readChatSecret(form url.Values, factory notify.Factory, channelType, existi
 	result.Secret, result.Key = encrypted, key
 
 	return result
-}
-
-// FormValues is connection as its form would post it unchanged (chat
-// fields empty: the stored tokens are kept), for a tool that changes some
-// fields.
-func (service *Connections) FormValues(connection store.Connection) url.Values {
-	form := url.Values{"name": {connection.Name}, "level": append([]string{}, connection.Levels...)}
-
-	checkbox := func(name string, checked bool) {
-		if checked {
-			form.Set(name, "on")
-		}
-	}
-
-	checkbox("all_projects", connection.AllProjects)
-	checkbox("active", connection.Active)
-	checkbox("include_issue_link", !connection.HideIssueLink)
-
-	for _, id := range connection.ProjectIDs {
-		form.Add("project", strconv.Itoa(id))
-	}
-
-	return form
 }

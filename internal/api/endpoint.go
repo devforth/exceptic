@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -408,38 +409,33 @@ func duplicateError(duplicate services.Duplicate, what string) error {
 const hiddenDuplicate = "Another connection already sends there."
 
 // problemsError reports the field errors of a form as one InputError
-// ("name: ...; levels: ..."), nil when there are none. fields renames form
-// fields to the tool's input names.
-func problemsError(problems map[string]string, fields map[string]string) error {
+// ("name: ...; levels: ..."), nil when there are none.
+func problemsError(problems map[string]string) error {
 	if len(problems) == 0 {
 		return nil
 	}
 
-	var lines []string
-
-	named := make(map[string]string, len(problems))
+	lines := make([]string, 0, len(problems))
 
 	for field, problem := range problems {
-		name := cmp.Or(fields[field], field)
-		named[name] = problem
-		lines = append(lines, name+": "+problem)
+		lines = append(lines, field+": "+problem)
 	}
 
 	slices.Sort(lines)
 
-	return InputError{message: strings.Join(lines, "; "), fields: named}
+	return InputError{message: strings.Join(lines, "; "), fields: maps.Clone(problems)}
 }
 
 // formError is the error of a form: a services.Refusal with its status
-// (403 or 409) and its fields renamed, err as it is otherwise.
-func formError(err error, fields map[string]string) error {
+// (403 or 409) and its fields, err as it is otherwise.
+func formError(err error) error {
 	var refusal services.Refusal
 
 	if !errors.As(err, &refusal) {
 		return err
 	}
 
-	input, _ := problemsError(refusal.Problems, fields).(InputError)
+	input, _ := problemsError(refusal.Problems).(InputError)
 	input.status = refusalStatus(refusal.Kind)
 
 	return input
@@ -500,7 +496,7 @@ func OutcomeOf(err error) Outcome {
 		outcome.Status, outcome.RetryAfter, outcome.Hidden = cmp.Or(input.status, http.StatusBadRequest), input.retryAfter, input.hidden
 		outcome.Body = ErrorBody{Error: input.message, Fields: input.fields, Duplicate: input.duplicate}
 	case errors.As(err, &refusal):
-		return OutcomeOf(formError(refusal, nil))
+		return OutcomeOf(formError(refusal))
 	case errors.As(err, &reason):
 		outcome.Status, outcome.Body.Error = refusalStatus(reason.Kind), reason.Text
 	case errors.Is(err, ErrNotFound):

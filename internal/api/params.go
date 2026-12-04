@@ -93,7 +93,7 @@ func (handler *handlers) projectsField(call Call, field string, namesOrIDs []str
 	}
 
 	problem := strings.Replace(reason.Text, "not found: project", "unknown project", 1)
-	input, _ := problemsError(map[string]string{field: problem}, nil).(InputError)
+	input, _ := problemsError(map[string]string{field: problem}).(InputError)
 
 	if errors.Is(reason, services.ErrHidden) {
 		input.status, input.hidden = http.StatusForbidden, true

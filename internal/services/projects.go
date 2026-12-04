@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -96,19 +95,19 @@ func (service *Projects) Find(access store.Access, nameOrID string) (config.Proj
 // diskShareProblem: a user may change the rest of a project's settings.
 const diskShareProblem = "Only an admin changes the disk share."
 
-// Save applies the form to project and stores it as viewer: a new one when
+// Save applies change to project and stores it as viewer: a new one when
 // its ID is 0 (it joins a limited viewer's access), the stored one
 // otherwise (ErrHidden outside viewer's access). A taken name is
 // ErrConflict, a Refusal at its field.
-// It returns the project as read from the form (with its id once saved) and
-// the field errors when nothing was saved.
-func (service *Projects) Save(ctx context.Context, viewer store.User, form url.Values, project store.Project) (store.Project, Problems, error) {
+// It returns the project as changed (with its id once saved) and the
+// field errors when nothing was saved.
+func (service *Projects) Save(ctx context.Context, viewer store.User, change ProjectChange, project store.Project) (store.Project, Problems, error) {
 	if project.ID != 0 && !viewer.ProjectAccess().Sees(project.ID) {
 		return project, nil, Hidden("project", strconv.Itoa(project.ID))
 	}
 
 	// A new project's id is random, so its palette color is not known yet:
-	// the color the form showed is stored as chosen.
+	// the color its form showed is stored as chosen.
 	paletteColor := ""
 
 	if project.ID != 0 {
@@ -116,7 +115,7 @@ func (service *Projects) Save(ctx context.Context, viewer store.User, form url.V
 	}
 
 	share := project.Share()
-	problems := readProjectForm(form, &project, service.recording, paletteColor)
+	problems := applyProjectChange(change, &project, service.recording, paletteColor)
 	access := viewer.ProjectAccess()
 
 	if len(problems) > 0 {

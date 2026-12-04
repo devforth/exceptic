@@ -3,8 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"net/url"
-	"strconv"
 	"time"
 
 	"github.com/devforth/exceptic/internal/platform/config"
@@ -213,7 +211,7 @@ func (handler *handlers) updateAccountName(ctx context.Context, call Call, input
 		return userOutput{}, err
 	}
 
-	if err := problemsError(problems, nil); err != nil {
+	if err := problemsError(problems); err != nil {
 		return userOutput{}, err
 	}
 
@@ -366,11 +364,10 @@ type projectDefaults struct {
 }
 
 func (handler *handlers) getProjectDefaults(ctx context.Context, call Call, _ noInput) (projectDefaults, error) {
-	defaults := handler.services.Projects.FormValues(store.Project{})
 	storage, err := handler.services.Projects.Storage(ctx, call.Access(), []int{})
 
 	return projectDefaults{
-		ShownColor: handler.services.Projects.Color(store.Project{}), LogLevels: defaults["log_level"], DiskShare: store.Project{}.Share(),
+		ShownColor: handler.services.Projects.Color(store.Project{}), LogLevels: handler.services.Projects.RecordedLogLevels(config.Project{}), DiskShare: store.Project{}.Share(),
 		AllowedOrigins: []string{}, LimitBytes: storage.LimitBytes, Limit: storage.Limit, Used: storage.Used,
 	}, err
 }
@@ -465,42 +462,24 @@ type projectFields struct {
 
 var projectChoices = map[string][]string{"log_levels": config.LogLevels}
 
-// apply writes the given fields over the form.
-func (fields projectFields) apply(form url.Values) {
-	if fields.Color != nil {
-		form.Set("color", *fields.Color)
-	}
-
-	if fields.LogLevels != nil {
-		form["log_level"] = *fields.LogLevels
-	}
-
-	if fields.DiskShare != nil {
-		form.Set("disk_share", strconv.Itoa(*fields.DiskShare))
-	}
-
-	if fields.AllowedOrigins != nil {
-		// An empty list still sends the field, so it clears them.
-		form["allowed_origin"] = append([]string{""}, *fields.AllowedOrigins...)
-	}
+// change is the services' change of these fields and name.
+func (fields projectFields) change(name *string) services.ProjectChange {
+	return services.ProjectChange{Name: name, Color: fields.Color, LogLevels: fields.LogLevels, DiskShare: fields.DiskShare, AllowedOrigins: fields.AllowedOrigins}
 }
-
-// projectFormFields names the form's fields as the tools do.
-var projectFormFields = map[string]string{"log_level": "log_levels", "allowed_origin": "allowed_origins"}
 
 type createProjectInput struct {
 	Name string `json:"name" jsonschema:"Lowercase letters, digits, '-' and '_', starting with a letter or digit, not digits only (that reads as an ID): backend, frontend, worker."`
 	projectFields
 }
 
-func (handler *handlers) saveProject(ctx context.Context, call Call, form url.Values, project store.Project) (projectSettings, error) {
-	saved, problems, err := handler.services.Projects.Save(ctx, call.Viewer, form, project)
+func (handler *handlers) saveProject(ctx context.Context, call Call, change services.ProjectChange, project store.Project) (projectSettings, error) {
+	saved, problems, err := handler.services.Projects.Save(ctx, call.Viewer, change, project)
 
 	if err != nil {
-		return projectSettings{}, formError(err, projectFormFields)
+		return projectSettings{}, formError(err)
 	}
 
-	if err := problemsError(problems, projectFormFields); err != nil {
+	if err := problemsError(problems); err != nil {
 		return projectSettings{}, err
 	}
 
@@ -522,11 +501,7 @@ func (handler *handlers) saveProject(ctx context.Context, call Call, form url.Va
 }
 
 func (handler *handlers) createProject(ctx context.Context, call Call, input createProjectInput) (projectSettings, error) {
-	form := handler.services.Projects.FormValues(store.Project{})
-	form.Set("name", input.Name)
-	input.apply(form)
-
-	return handler.saveProject(ctx, call, form, store.Project{})
+	return handler.saveProject(ctx, call, input.change(&input.Name), store.Project{})
 }
 
 type updateProjectInput struct {
@@ -542,15 +517,7 @@ func (handler *handlers) updateProject(ctx context.Context, call Call, input upd
 		return projectSettings{}, err
 	}
 
-	form := handler.services.Projects.FormValues(project)
-
-	if input.Name != nil {
-		form.Set("name", *input.Name)
-	}
-
-	input.apply(form)
-
-	return handler.saveProject(ctx, call, form, project)
+	return handler.saveProject(ctx, call, input.change(input.Name), project)
 }
 
 func (handler *handlers) deleteProject(ctx context.Context, call Call, input projectInput) (doneOutput, error) {
@@ -649,7 +616,7 @@ func (handler *handlers) createUser(ctx context.Context, call Call, input create
 		return passwordOutput{}, err
 	}
 
-	if err := problemsError(problems, nil); err != nil {
+	if err := problemsError(problems); err != nil {
 		return passwordOutput{}, err
 	}
 
@@ -709,7 +676,7 @@ func (handler *handlers) updateUser(ctx context.Context, call Call, input update
 		return userOutput{}, err
 	}
 
-	if err := problemsError(problems, nil); err != nil {
+	if err := problemsError(problems); err != nil {
 		return userOutput{}, err
 	}
 
