@@ -59,7 +59,6 @@ func TestCleanupResult(t *testing.T) {
 			fmt.Sprintf("every step ran, still above %d%%", stop)},
 		{"every step ran short of the files' goal", started(store.CleanupRun{Reached: store.CleanupSteps, Files: 1600, Steps: freed(enough)}),
 			"every step ran, still short of what was needed"},
-		{"stored before the ratio", store.CleanupRun{Status: store.CleanupDone, Reached: store.CleanupSteps}, "every step ran"},
 		{"compacting was enough", store.CleanupRun{Status: store.CleanupDone}, "compacting was enough, nothing deleted"},
 		{"running", store.CleanupRun{Status: store.CleanupRunning, Reached: 3}, "running, at step 3"},
 		{"failed", started(store.CleanupRun{Status: store.CleanupFailed, Reached: 5, Error: "the limit changed"}), "failed in step 5"},
@@ -83,8 +82,8 @@ func TestCleanupSizesFromTheStart(t *testing.T) {
 			SizeAfter: sizeNow, Reached: 6, Steps: []store.CleanupStep{{Number: 5, Freed: 300 * megabyte}, {Number: 6, Freed: 500 * megabyte}},
 		}
 	}
-	output := cleanups(shownToAll(run(1700*megabyte), run(1605*megabyte), store.CleanupRun{Status: store.CleanupDone, SizeBefore: 900, SizeAfter: 700, Reached: 6}), func(id int) string { return fmt.Sprint(id) }, time.Now())
-	flood, quiet, before := output.Runs[0], output.Runs[1], output.Runs[2]
+	output := cleanups(shownToAll(run(1700*megabyte), run(1605*megabyte)), func(id int) string { return fmt.Sprint(id) }, time.Now())
+	flood, quiet := output.Runs[0], output.Runs[1]
 
 	if flood.SizeBefore != config.FormatSize(2000*megabyte) || flood.SizeAfter != config.FormatSize(1600*megabyte) || flood.Freed != config.FormatSize(400*megabyte) {
 		t.Errorf("during a flood: %s → %s (−%s)", flood.SizeBefore, flood.SizeAfter, flood.Freed)
@@ -96,15 +95,6 @@ func TestCleanupSizesFromTheStart(t *testing.T) {
 
 	if quiet.SizeAfter != config.FormatSize(1600*megabyte) || quiet.Arrived != "" || quiet.SizeNow != "" {
 		t.Errorf("a few MB arrived: %+v", quiet)
-	}
-
-	// Stored before the ratio: its sizes are the files', and one left running across the upgrade ends with the data held, so after is left out.
-	if !before.BeforeFiles || before.SizeBefore != config.FormatSize(900) || before.SizeAfter != "" || before.Freed != "" || before.Arrived != "" {
-		t.Errorf("stored before: %+v", before)
-	}
-
-	if flood.BeforeFiles {
-		t.Error("a run with its ratio reads as the data held")
 	}
 }
 

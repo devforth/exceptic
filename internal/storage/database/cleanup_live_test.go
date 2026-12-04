@@ -318,9 +318,9 @@ func TestRunFreedOnDiskMatchesTheDataHeld(t *testing.T) {
 	}
 
 	// The deletes' tombstones in the journal raise the ratio a little in so small a store.
-	left, known := run.Left()
+	left := run.Left()
 
-	if off := percentOff(left, run.SizeAfter); !known || math.Abs(off) > 5 {
+	if off := percentOff(left, run.SizeAfter); math.Abs(off) > 5 {
 		t.Errorf("left %d from the start, measured %d after (%.1f%% off)", left, run.SizeAfter, off)
 	}
 }

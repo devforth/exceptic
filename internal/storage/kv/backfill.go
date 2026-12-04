@@ -6,8 +6,7 @@ import (
 	"fmt"
 )
 
-// Backfill names what a collection gained after records were stored: its
-// Group counter (Group true) and the Indexes listed. A database that held
+// Backfill names the Indexes a collection gained after records were stored. A database that held
 // records then brings them up to date in steps (Collection.BackfillStep),
 // one Backfill after the other; until a step reaches a record, the record
 // is counted as before for that Backfill. A new database has nothing to
@@ -16,7 +15,6 @@ import (
 type Backfill struct {
 	Name    string
 	Indexes []string
-	Group   bool
 }
 
 // The state of a backfill under meta/backfill/<collection>/<name>: done, or the key it goes on from.
@@ -106,18 +104,6 @@ func (collection *Collection[T]) reached(number int, primary []byte) bool {
 // index no Backfill added, or one whose Backfill has reached the record.
 func (collection *Collection[T]) holds(entry indexKey, primary []byte) bool {
 	return entry.backfill < 0 || collection.reached(entry.backfill, primary)
-}
-
-// groupCounted says the record under primary is in its Group's counter: no
-// Backfill of the Group, or it has reached the record.
-func (collection *Collection[T]) groupCounted(primary []byte) bool {
-	for number, backfill := range collection.definition.Backfills {
-		if backfill.Group && !collection.reached(number, primary) {
-			return false
-		}
-	}
-
-	return true
 }
 
 // Indexed says index holds the record under key (without the prefix): it
@@ -220,11 +206,7 @@ func (collection *Collection[T]) fill(batch *Batch, number int, primary, value [
 	}
 
 	if group := collection.group(record); group != nil {
-		if collection.definition.Backfills[number].Group {
-			batch.Group(group, int64(recordSize(len(primary), len(value), keys)))
-		} else {
-			batch.Group(group, int64(added))
-		}
+		batch.Group(group, int64(added))
 	}
 
 	return nil

@@ -396,9 +396,8 @@ func (service *Projects) Cleanups(ctx context.Context, access store.Access) ([]S
 // database's, so Left (store.CleanupRun.Left) is read from every step,
 // those left out included.
 type ShownRun struct {
-	Run   store.CleanupRun
-	Left  int64
-	Known bool // false for a run stored before CleanupRun.Ratio
+	Run  store.CleanupRun
+	Left int64
 }
 
 // VisibleRun is a run as access shows it, in the Cleanup history and in the
@@ -407,8 +406,7 @@ type ShownRun struct {
 // as one store.OtherProjects, as the Projects page shows the rest of the
 // database; its sizes are the database's.
 func VisibleRun(access store.Access, run store.CleanupRun) (ShownRun, bool) {
-	shown := ShownRun{Run: run}
-	shown.Left, shown.Known = run.Left()
+	shown := ShownRun{Run: run, Left: run.Left()}
 
 	if access.All() {
 		return shown, true

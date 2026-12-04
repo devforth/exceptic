@@ -76,7 +76,7 @@ func TestCleanupBench(t *testing.T) {
 			}
 
 			waits := probe.waits
-			left, _ := run.Left()
+			left := run.Left()
 
 			slices.Sort(waits)
 			t.Logf("limit %s, size %s -> %s (%s left of the data it started with), reached step %d, total %s: steps %s, writes, syncs, rests and compaction %s; ingest batches %d, p50 %s, p99 %s, max %s",

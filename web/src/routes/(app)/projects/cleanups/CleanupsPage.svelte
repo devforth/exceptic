@@ -143,7 +143,6 @@
 			{run.limit}
 		{:else if column.key === 'before'}
 			{run.size_before}
-			{#if run.before_files}<span class="text-xs text-muted">files</span>{/if}
 		{:else if column.key === 'after'}
 			{#if run.status === 'running'}…{:else if run.size_after}<span class="whitespace-nowrap">
 					{run.size_after}

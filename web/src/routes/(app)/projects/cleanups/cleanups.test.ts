@@ -147,12 +147,6 @@ describe('the data a run started with', () => {
 			'Data held: 2.0 GB before, so about 400.0 MB to free; 1.6 GB of it after (−400.0 MB).'
 		);
 	});
-
-	it('is the files for a run recorded before it was measured apart', () => {
-		expect(heldLine({ ...run, before_files: true, size_after: '', freed: '' })).toBe(
-			'Files: 2.0 GB before, so about 400.0 MB to free (recorded before the data held was measured apart from the files).'
-		);
-	});
 });
 
 describe("where a run's time went", () => {
