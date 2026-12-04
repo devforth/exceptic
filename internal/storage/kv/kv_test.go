@@ -688,3 +688,36 @@ func TestStaleTakenWholeAfterRewrites(t *testing.T) {
 		t.Fatalf("took %d (%v), want %d stale at the mark", taken, err, deleted)
 	}
 }
+
+func TestQueryDeleteRemovesOnlyMatchingRecords(t *testing.T) {
+	store := newStore(t)
+	store.insert(t,
+		item{ID: 1, Project: 1, Level: 1, Trace: "a", Name: "one"},
+		item{ID: 2, Project: 1, Level: 2, Trace: "a", Name: "two"},
+		item{ID: 3, Project: 2, Level: 1, Trace: "b", Name: "three"},
+	)
+
+	err := store.db.Update(false, func(batch *Batch) error {
+		return store.items.By("project", U32(1)).Where(func(record item) bool { return record.Level == 1 }).Delete(batch)
+	})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	left, err := store.items.Primary().All(store.db)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := ids(left); !slices.Equal(got, []uint64{2, 3}) {
+		t.Fatalf("left %v, want [2 3]", got)
+	}
+
+	if traced, err := store.items.By("trace", Text("a")).All(store.db); err != nil || !slices.Equal(ids(traced), []uint64{2}) {
+		t.Fatalf("trace a: %v %v", ids(traced), err)
+	}
+
+	store.check(t)
+}

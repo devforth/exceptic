@@ -3,12 +3,13 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/devforth/exceptic/internal/fixtures"
 )
 
 // The table of the REST endpoints and the MCP tools (docs/api.md) and the
@@ -17,50 +18,9 @@ import (
 // a stale document fails, UPDATE_API_TYPES=1 (make api-types) rewrites it.
 func TestDocsCatalog(t *testing.T) {
 	endpoints := append(Endpoints(nil, nil), fetchSkill)
-	blocks := []struct{ file, name, content string }{
-		{"../../docs/mcp.md", "skills", skillList()},
-		{"../../docs/api.md", "endpoints", endpointTable(endpoints)},
-	}
 
-	for _, block := range blocks {
-		text, err := os.ReadFile(block.file)
-
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		updated, err := replaceBlock(string(text), block.name, block.content)
-
-		if err != nil {
-			t.Fatalf("%s: %v", block.file, err)
-		}
-
-		if updated == string(text) {
-			continue
-		}
-
-		if os.Getenv("UPDATE_API_TYPES") == "" {
-			t.Errorf("%s: the %s block is stale; run make api-types", block.file, block.name)
-
-			continue
-		}
-
-		if err := os.WriteFile(block.file, []byte(updated), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-// replaceBlock puts content between <!-- name --> and <!-- /name -->.
-func replaceBlock(text, name, content string) (string, error) {
-	begin, end := "<!-- "+name+": generated from internal/api by make api-types -->\n", "<!-- /"+name+" -->"
-	start, finish := strings.Index(text, begin), strings.Index(text, end)
-
-	if start < 0 || finish < start {
-		return "", fmt.Errorf("no %q … %q block", strings.TrimSpace(begin), end)
-	}
-
-	return text[:start+len(begin)] + content + text[finish:], nil
+	fixtures.DocBlock(t, "docs/mcp.md", "skills", skillList())
+	fixtures.DocBlock(t, "docs/api.md", "endpoints", endpointTable(endpoints))
 }
 
 // endpointTable is one table of the endpoints of the REST API and the MCP

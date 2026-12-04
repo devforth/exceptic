@@ -305,7 +305,7 @@ func (database *Store) SetPassword(_ context.Context, id string, change store.Pa
 
 		user.PasswordHash, user.MustChangePassword = change.Hash, change.MustChangePassword
 
-		err := database.deleteSessionsOf(batch, id, change.KeepSession)
+		err := database.deleteSessions(batch, id, func(session sessionRecord) bool { return session.TokenHash != change.KeepSession })
 
 		if err == nil && change.RevokeAgents {
 			err = database.deleteAgentsOf(batch, id)
@@ -338,7 +338,7 @@ func (database *Store) DeleteUser(_ context.Context, id string, by store.User) e
 			return err
 		}
 
-		if err := database.deleteSessionsOf(batch, id, ""); err != nil {
+		if err := database.deleteSessions(batch, id, func(sessionRecord) bool { return true }); err != nil {
 			return err
 		}
 
@@ -369,12 +369,7 @@ func (database *Store) CreateSession(_ context.Context, login store.NewSession) 
 	now := login.CreatedAt
 
 	return database.db.Update(true, func(batch *kv.Batch) error {
-		err := database.sessions.Primary().Where(func(session sessionRecord) bool { return !session.ExpiresAt.After(now) }).
-			Each(batch, func(entry kv.Entry[sessionRecord]) (bool, error) {
-				database.sessions.DeleteEntry(batch, entry)
-
-				return true, nil
-			})
+		err := database.sessions.Primary().Where(func(session sessionRecord) bool { return !session.ExpiresAt.After(now) }).Delete(batch)
 
 		if err != nil {
 			return err
@@ -412,24 +407,7 @@ func (database *Store) DeleteSession(_ context.Context, tokenHash string) error 
 	})
 }
 
-// deleteGoogleSessions ends a user's sessions opened through Google but the one of ID keep.
-func (database *Store) deleteGoogleSessions(batch *kv.Batch, userID, keep string) error {
-	return database.sessions.By("user", kv.Text(userID)).Each(batch, func(entry kv.Entry[sessionRecord]) (bool, error) {
-		if entry.Record.Method == store.SignInGoogle && store.SessionID(entry.Record.TokenHash) != keep {
-			database.sessions.DeleteEntry(batch, entry)
-		}
-
-		return true, nil
-	})
-}
-
-// deleteSessionsOf ends a user's sessions but keep.
-func (database *Store) deleteSessionsOf(batch *kv.Batch, userID string, keep string) error {
-	return database.sessions.By("user", kv.Text(userID)).Each(batch, func(entry kv.Entry[sessionRecord]) (bool, error) {
-		if entry.Record.TokenHash != keep {
-			database.sessions.DeleteEntry(batch, entry)
-		}
-
-		return true, nil
-	})
+// deleteSessions ends the user's sessions that ends picks.
+func (database *Store) deleteSessions(batch *kv.Batch, userID string, ends func(sessionRecord) bool) error {
+	return database.sessions.By("user", kv.Text(userID)).Where(ends).Delete(batch)
 }

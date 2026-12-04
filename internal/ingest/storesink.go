@@ -23,8 +23,9 @@ type StoreSink struct {
 	Logger *slog.Logger
 	// Notifier is told about new and regressed issues. Nil sends nothing.
 	Notifier Notifier
-	// PublicURL is the UI address for links in notifications; empty means no link.
-	PublicURL string
+	// Link gives the address of a web app path for notifications
+	// (config.Notifications.Link); nil or empty means no link.
+	Link func(path string) string
 	// Recording gives the log levels stored (a project may set its own); logs
 	// of other levels are dropped, events of every level are stored. The zero
 	// value stores every level.
@@ -108,8 +109,8 @@ func (sink *StoreSink) notify(kind notify.Kind, project config.Project, issueID 
 
 	issueURL := ""
 
-	if sink.PublicURL != "" {
-		issueURL = fmt.Sprintf("%s/issues/%s", sink.PublicURL, issueID)
+	if sink.Link != nil {
+		issueURL = sink.Link("/issues/" + issueID)
 	}
 
 	sink.Notifier.Notify(notify.Notification{

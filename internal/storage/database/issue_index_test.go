@@ -49,11 +49,11 @@ func TestIssueIndexesFollowTheIssues(t *testing.T) {
 		}
 	})
 
-	if _, err := database.SetIssuesStatus(ctx, all[:20], store.StatusResolved, store.Actor{Source: store.SourceAPI}); err != nil {
+	if _, err := database.SetIssuesStatus(ctx, all[:20], store.StatusResolved, store.IgnoreBound{}, store.Actor{Source: store.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := database.IgnoreIssues(ctx, all[20:30], store.IgnoreBound{For: time.Hour}, store.Actor{Source: store.SourceAPI}); err != nil {
+	if _, err := database.SetIssuesStatus(ctx, all[20:30], store.StatusIgnored, store.IgnoreBound{For: time.Hour}, store.Actor{Source: store.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -205,15 +205,15 @@ func TestIssueListsMatchEveryIssue(t *testing.T) {
 
 	now = start.Add(4 * 24 * time.Hour)
 
-	if _, err := database.SetIssuesStatus(ctx, ids[:10], store.StatusResolved, store.Actor{Source: store.SourceAPI}); err != nil {
+	if _, err := database.SetIssuesStatus(ctx, ids[:10], store.StatusResolved, store.IgnoreBound{}, store.Actor{Source: store.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := database.IgnoreIssues(ctx, ids[10:15], store.IgnoreBound{For: time.Hour}, store.Actor{Source: store.SourceAPI}); err != nil {
+	if _, err := database.SetIssuesStatus(ctx, ids[10:15], store.StatusIgnored, store.IgnoreBound{For: time.Hour}, store.Actor{Source: store.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := database.IgnoreIssues(ctx, ids[15:18], store.IgnoreBound{}, store.Actor{Source: store.SourceAPI}); err != nil {
+	if _, err := database.SetIssuesStatus(ctx, ids[15:18], store.StatusIgnored, store.IgnoreBound{}, store.Actor{Source: store.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 

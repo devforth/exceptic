@@ -9,8 +9,8 @@ import (
 )
 
 type listProjectsInput struct {
-	Limit  int    `json:"limit,omitempty" jsonschema:"Projects per page."`
-	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page."`
+	Limit int `json:"limit,omitempty" jsonschema:"Projects per page."`
+	cursorInput
 }
 
 // projectView is a project as list_projects and get_project show it.
@@ -23,6 +23,17 @@ type projectView struct {
 	LogLevels []string `json:"log_levels"`
 	// Paused: nothing its apps send is stored until it is resumed.
 	Paused bool `json:"paused,omitempty"`
+}
+
+// projectNamesOf names the projects of ids in their order, a deleted one too.
+func (handler *handlers) projectNamesOf(ids []int) []string {
+	names := make([]string, 0, len(ids))
+
+	for _, id := range ids {
+		names = append(names, handler.services.Projects.Name(id))
+	}
+
+	return names
 }
 
 func (handler *handlers) projectView(call Call, project config.Project) projectView {

@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/devforth/exceptic/internal/platform/config"
-	"github.com/devforth/exceptic/internal/platform/textutil"
 )
 
 // Telegram sends messages with a bot (https://core.telegram.org/bots/api#sendmessage).
@@ -33,25 +32,7 @@ type Telegram struct {
 func (telegram Telegram) Name() string { return config.ChannelTelegram }
 
 func (telegram Telegram) Send(ctx context.Context, notification Notification) error {
-	icon := "🚨"
-
-	if notification.Kind == Regression {
-		icon = "🔁"
-	}
-
-	lines := []string{
-		fmt.Sprintf("%s <b>%s</b> in <code>%s</code> · %s", icon, notification.Kind.label(), html.EscapeString(notification.Project), html.EscapeString(notification.Level)),
-		"<b>" + telegramLink(notification.IssueURL, textutil.Shorten(notification.Title, titleLength)) + "</b>",
-	}
-
-	// Capped so the text fits a file caption (1024 characters).
-	if details := notification.details(); details != "" {
-		lines = append(lines, html.EscapeString(textutil.Shorten(details, detailsLength)))
-	}
-
-	if reference := mcpReference(telegram.AppName, notification); reference != "" {
-		lines = append(lines, "<code>"+html.EscapeString(reference)+"</code>")
-	}
+	lines := alertLines(telegramMarkup, telegram.AppName, notification)
 
 	if notification.Event == nil {
 		return telegram.send(ctx, strings.Join(lines, "\n"))
@@ -81,32 +62,16 @@ func (err *telegramError) Error() string {
 }
 
 func (telegram Telegram) SendSummary(ctx context.Context, summary Summary) error {
-	lines := []string{"⚠️ <b>" + html.EscapeString(summary.heading()) + "</b>"}
-
-	// Each issue a numbered block of its own, its MCP request under it, an empty line between.
-	for index, item := range summary.Items {
-		lines = append(lines, "", fmt.Sprintf("<b>%d.</b> <code>%s</code> %s", index+1, html.EscapeString(item.Project), telegramLink(item.IssueURL, textutil.Shorten(item.Title, shortTitleLength))))
-
-		if reference := mcpReference(telegram.AppName, item); reference != "" {
-			lines = append(lines, "<code>"+html.EscapeString(reference)+"</code>")
-		}
-	}
-
-	lines = append(lines, "", "<i>"+html.EscapeString(summary.note())+"</i>")
-
-	return telegram.send(ctx, strings.Join(lines, "\n"))
+	return telegram.send(ctx, strings.Join(summaryLines(telegramMarkup, telegram.AppName, summary), "\n"))
 }
 
 // telegramTextLimit is the characters a message holds once its HTML is parsed.
 const telegramTextLimit = 4096
 
 func (telegram Telegram) SendNotice(ctx context.Context, notice Notice) error {
-	heading := "ℹ️ " + notice.Heading
-	lines := []string{"<b>" + html.EscapeString(heading) + "</b>"}
-	used := utf8.RuneCountInString(heading)
+	used := utf8.RuneCountInString(telegramMarkup.noticeIcon + " " + notice.Heading)
 
 	for _, line := range notice.Lines {
-		lines = append(lines, html.EscapeString(line))
 		used += 1 + utf8.RuneCountInString(line)
 	}
 
@@ -114,15 +79,13 @@ func (telegram Telegram) SendNotice(ctx context.Context, notice Notice) error {
 		used += 1 + utf8.RuneCountInString(notice.LinkText)
 	}
 
+	table := ""
+
 	if notice.Table != nil {
-		lines = append(lines, "<pre>"+html.EscapeString(notice.Table.fitText(chatTableWidth, telegramTextLimit-used-1))+"</pre>")
+		table = "<pre>" + html.EscapeString(notice.Table.fitText(chatTableWidth, telegramTextLimit-used-1)) + "</pre>"
 	}
 
-	if notice.URL != "" {
-		lines = append(lines, telegramLink(notice.URL, notice.LinkText))
-	}
-
-	return telegram.send(ctx, strings.Join(lines, "\n"))
+	return telegram.send(ctx, strings.Join(noticeLines(telegramMarkup, notice, table), "\n"))
 }
 
 func (telegram Telegram) send(ctx context.Context, text string) error {

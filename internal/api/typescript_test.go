@@ -330,8 +330,8 @@ func writeRules(file *strings.Builder) error {
 	return nil
 }
 
-// supportedKeywords are what typescriptType turns into types or comments (description, default; minimum and maximum it leaves to the server); any other fails the test.
-var supportedKeywords = []string{"type", "enum", "items", "properties", "required", "additionalProperties", "description", "default", "minimum", "maximum", "format"}
+// supportedKeywords are what typescriptType turns into types or comments (description, default; the bounds it leaves to the server); any other fails the test.
+var supportedKeywords = []string{"type", "enum", "items", "properties", "required", "additionalProperties", "description", "default", "minimum", "maximum", "minItems", "maxItems", "format"}
 
 func typescriptType(schema *jsonschema.Schema, indent string) (string, error) {
 	encoded, err := json.Marshal(schema)

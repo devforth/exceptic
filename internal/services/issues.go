@@ -177,9 +177,6 @@ var issueActions = map[string]string{
 
 var ErrUnknownAction = errors.New("unknown action")
 
-// ErrBoundWithoutIgnore: an ignore bound was given with another status.
-var ErrBoundWithoutIgnore = errors.New("ignore_for and ignore_until_events only go with ignoring")
-
 // ApplyAction runs action on the issues for the viewer, who is recorded in
 // the status history; deleting needs CanAdminister. Statuses change in
 // batches, each all or nothing. An issue that no longer exists (deleted
@@ -192,8 +189,8 @@ func (issues *Issues) ApplyAction(ctx context.Context, viewer store.User, action
 		return ErrUnknownAction
 	}
 
-	if action != ActionIgnore && bound != (store.IgnoreBound{}) {
-		return ErrBoundWithoutIgnore
+	if err := bound.CheckFor(status); err != nil {
+		return err
 	}
 
 	if action == ActionDelete && !viewer.CanAdminister() {
@@ -252,7 +249,7 @@ func (issues *Issues) setStatus(ctx context.Context, access store.Access, issueI
 			return err
 		}
 
-		_, err = issues.writeStatus(ctx, issueIDsOf(existing), status, bound, actor)
+		_, err = issues.store.SetIssuesStatus(ctx, issueIDsOf(existing), status, bound, actor)
 
 		if !errors.Is(err, store.ErrNotFound) {
 			return err
@@ -265,8 +262,8 @@ func (issues *Issues) setStatus(ctx context.Context, access store.Access, issueI
 // before missing ones (store.ErrNotFound, naming them); projects never
 // change, so the check before the write holds. An ignore ends by bound.
 func (issues *Issues) SetStatus(ctx context.Context, access store.Access, issueIDs []string, status string, bound store.IgnoreBound, actor store.Actor) ([]store.Issue, error) {
-	if status != store.StatusIgnored && bound != (store.IgnoreBound{}) {
-		return nil, ErrBoundWithoutIgnore
+	if err := bound.CheckFor(status); err != nil {
+		return nil, err
 	}
 
 	visible, hiddenIDs, err := issues.GetMany(ctx, access, issueIDs)
@@ -287,15 +284,7 @@ func (issues *Issues) SetStatus(ctx context.Context, access store.Access, issueI
 		return nil, Missing("issue", slices.Compact(missing)...)
 	}
 
-	return issues.writeStatus(ctx, issueIDs, status, bound, actor)
-}
-
-func (issues *Issues) writeStatus(ctx context.Context, issueIDs []string, status string, bound store.IgnoreBound, actor store.Actor) ([]store.Issue, error) {
-	if status == store.StatusIgnored {
-		return issues.store.IgnoreIssues(ctx, issueIDs, bound, actor)
-	}
-
-	return issues.store.SetIssuesStatus(ctx, issueIDs, status, actor)
+	return issues.store.SetIssuesStatus(ctx, issueIDs, status, bound, actor)
 }
 
 // Delete deletes an issue with its events; store.ErrNotFound when it does

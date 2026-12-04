@@ -207,6 +207,8 @@ func (database *Store) UnlinkGoogle(_ context.Context, userID, keepSession strin
 
 		user.GoogleSub, user.GoogleLinkedAt, user.GoogleLinkOff = "", nil, true
 
-		return database.deleteGoogleSessions(batch, userID, keepSession)
+		return database.deleteSessions(batch, userID, func(session sessionRecord) bool {
+			return session.Method == store.SignInGoogle && store.SessionID(session.TokenHash) != keepSession
+		})
 	})
 }

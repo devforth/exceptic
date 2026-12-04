@@ -94,10 +94,6 @@ const wrongLogin = "Wrong email or password."
 // login, setup_admin, logout, change_password) for NewUI. Every password check goes
 // through auth, so the login's limits apply to each.
 func LoginRequests(logger *slog.Logger, auth *session.Auth, appName string) map[string]http.Handler {
-	failed := func(w http.ResponseWriter, r *http.Request, name string, err error) {
-		fail(logger, TransportUI, w, r, Endpoint{Name: name}, err)
-	}
-
 	return map[string]http.Handler{
 		"login_state": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			state := LoginState{AppName: appName, Google: auth.GoogleEnabled()}
@@ -121,9 +117,9 @@ func LoginRequests(logger *slog.Logger, auth *session.Auth, appName string) map[
 
 			switch {
 			case err != nil:
-				failed(w, r, "login", err)
+				failPlain(logger, w, r, "login", err)
 			case result == session.LoginBlocked:
-				failed(w, r, "login", tooManyAttempts(nil))
+				failPlain(logger, w, r, "login", tooManyAttempts(nil))
 			case result == session.LoginWrongCredentials:
 				server.JSONError(w, http.StatusUnauthorized, wrongLogin)
 			case result == session.LoginSetup:
@@ -142,20 +138,7 @@ func LoginRequests(logger *slog.Logger, auth *session.Auth, appName string) map[
 			}
 
 			problems, err := auth.SetupAdmin(w, r, input.Email, input.Password, input.ConfirmPassword)
-
-			if errors.Is(err, session.ErrTooManyAttempts) {
-				err = tooManyAttempts(nil)
-			} else if err == nil {
-				err = problemsError(problems)
-			}
-
-			if err != nil {
-				failed(w, r, "setup_admin", err)
-
-				return
-			}
-
-			noContent(w)
+			answerPasswordChecked(logger, w, r, "setup_admin", nil, problems, err)
 		}),
 
 		// Also without a valid session: the cookie is cleared either way.
@@ -179,31 +162,35 @@ func LoginRequests(logger *slog.Logger, auth *session.Auth, appName string) map[
 			}
 
 			problems, err := auth.ChangePassword(w, r, viewer, input.CurrentPassword, input.Password, input.ConfirmPassword)
-			answerPasswordChecked(w, r, "change_password", problems, err, failed)
+			answerPasswordChecked(logger, w, r, "change_password", map[string]string{"current_password": session.TooManyAttempts}, problems, err)
 		}),
 
 		// Not with a temporary password: only replacing it is open then.
 	}
 }
 
-// answerPasswordChecked answers a change of the account that checked the
-// current password: 204, the form's problems, or the login limit at the
-// current password.
-func answerPasswordChecked(w http.ResponseWriter, r *http.Request, name string, problems map[string]string, err error, failed func(http.ResponseWriter, *http.Request, string, error)) {
+// answerPasswordChecked answers a form whose password went through the login
+// limit: 204, the form's problems, or the limit (at limitFields, if any).
+func answerPasswordChecked(logger *slog.Logger, w http.ResponseWriter, r *http.Request, name string, limitFields, problems map[string]string, err error) {
 	switch {
 	case errors.Is(err, session.ErrTooManyAttempts):
-		err = tooManyAttempts(map[string]string{"current_password": session.TooManyAttempts})
+		err = tooManyAttempts(limitFields)
 	case err == nil:
 		err = problemsError(problems)
 	}
 
 	if err != nil {
-		failed(w, r, name, err)
+		failPlain(logger, w, r, name, err)
 
 		return
 	}
 
 	noContent(w)
+}
+
+// failPlain answers a plain request's failure as the catalog's requests answer theirs.
+func failPlain(logger *slog.Logger, w http.ResponseWriter, r *http.Request, name string, err error) {
+	fail(logger, TransportUI, w, r, Endpoint{Name: name}, err)
 }
 
 // tooManyAttempts: the login limit refused a password check (429), for

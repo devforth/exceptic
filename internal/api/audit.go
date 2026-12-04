@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/platform/textutil"
 	"github.com/devforth/exceptic/internal/services"
+	"github.com/devforth/exceptic/internal/storage/projects"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
@@ -158,7 +157,7 @@ type projectAudit struct {
 }
 
 func (handler *handlers) projectAudit(project store.Project) projectAudit {
-	levels := handler.services.Projects.RecordedLogLevels(config.Project{LogLevels: project.LogLevels})
+	levels := handler.services.Projects.RecordedLogLevels(projects.ConfigOf(project))
 
 	return projectAudit{
 		Name: project.Name, Color: handler.services.Projects.Color(project), LogLevels: levels, DiskShare: project.Share(),
@@ -183,13 +182,7 @@ type userAudit struct {
 
 func (handler *handlers) userAudit(user store.User) userAudit {
 	access := user.ProjectAccess()
-	view := userAudit{Email: user.Email, Name: user.Name, Role: user.Role, AllProjects: access.All(), Projects: []string{}}
-
-	for _, id := range access.ProjectIDs {
-		view.Projects = append(view.Projects, handler.auditProjectName(id))
-	}
-
-	return view
+	return userAudit{Email: user.Email, Name: user.Name, Role: user.Role, AllProjects: access.All(), Projects: handler.projectNamesOf(access.ProjectIDs)}
 }
 
 // userProjects tags an entry about users: the projects they had; none
@@ -231,12 +224,8 @@ type connectionAudit struct {
 func (handler *handlers) connectionAudit(connection store.Connection) connectionAudit {
 	view := connectionAudit{
 		Name: connection.Name, Type: connection.Type, Destination: handler.services.Connections.Destination(connection),
-		AllProjects: connection.AllProjects, Projects: []string{}, Levels: connection.Levels, Active: connection.Active,
+		AllProjects: connection.AllProjects, Projects: handler.projectNamesOf(connection.ProjectIDs), Levels: connection.Levels, Active: connection.Active,
 		IncludeIssueLink: !connection.HideIssueLink,
-	}
-
-	for _, id := range connection.ProjectIDs {
-		view.Projects = append(view.Projects, handler.auditProjectName(id))
 	}
 
 	return view
@@ -328,9 +317,13 @@ func logChanges(logs []store.LogRecord) []auditChange {
 	return changes
 }
 
-// auditProjectName is a project's name, or its ID once it is deleted.
-func (handler *handlers) auditProjectName(id int) string {
-	return cmp.Or(handler.projectName(id), "#"+strconv.Itoa(id))
+// pauseAction is the audit action of pausing or resuming a record.
+func pauseAction(active bool) string {
+	if active {
+		return store.AuditResume
+	}
+
+	return store.AuditPause
 }
 
 // The list.
@@ -347,8 +340,8 @@ type auditFiltersInput struct {
 
 type listAuditInput struct {
 	auditFiltersInput
-	Limit  int    `json:"limit,omitempty" jsonschema:"Entries per page."`
-	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page."`
+	Limit int `json:"limit,omitempty" jsonschema:"Entries per page."`
+	cursorInput
 }
 
 type auditOutput struct {
@@ -413,7 +406,7 @@ func (handler *handlers) getAuditEntry(ctx context.Context, call Call, input get
 		}
 
 		if item.ProjectID != 0 {
-			shown.Project = handler.auditProjectName(item.ProjectID)
+			shown.Project = handler.services.Projects.Name(item.ProjectID)
 		}
 
 		if call.Transport == TransportUI && entry.Action != store.AuditDelete {
@@ -431,15 +424,7 @@ func (handler *handlers) auditFilter(call Call, input auditFiltersInput) (store.
 
 	var err error
 
-	if filter.ProjectIDs, err = handler.projectIDs(call, input.Project); err != nil {
-		return filter, err
-	}
-
-	if filter.Since, err = parseTime("since", input.Since); err != nil {
-		return filter, err
-	}
-
-	filter.Until, err = parseTime("until", input.Until)
+	filter.ProjectIDs, filter.Since, filter.Until, err = handler.rangeFilter(call, input.Project, input.Since, input.Until)
 
 	return filter, err
 }
@@ -465,17 +450,9 @@ func (handler *handlers) listAudit(ctx context.Context, call Call, input listAud
 		return output, err
 	}
 
-	entries, more := store.Page(entries, limit)
-
-	for _, entry := range entries {
-		output.Items = append(output.Items, handler.auditView(ctx, call, filter, entry))
-	}
-
-	if more {
-		output.NextCursor = strconv.Itoa(filter.Offset + limit)
-	}
-
-	return output, nil
+	return offsetPage(entries, filter.Offset, limit, func(entry store.AuditEntry) auditOutput {
+		return handler.auditView(ctx, call, filter, entry)
+	}), nil
 }
 
 func (handler *handlers) auditView(ctx context.Context, call Call, filter store.AuditFilter, entry store.AuditEntry) auditOutput {
@@ -483,7 +460,7 @@ func (handler *handlers) auditView(ctx context.Context, call Call, filter store.
 		ID: entry.ID, CreatedAt: entry.CreatedAt, UserID: entry.Actor.UserID, UserName: entry.Actor.Name, UserEmail: entry.Actor.Email,
 		UserRole: entry.Actor.Role, Source: entry.Source, Agent: call.Text(entry.Agent), IP: entry.Address,
 		Resource: entry.Resource, Action: entry.Action, RecordID: entry.RecordID, RecordName: call.Text(entry.RecordName),
-		ProjectIDs: append([]int{}, entry.ProjectIDs...), Projects: []string{},
+		ProjectIDs: append([]int{}, entry.ProjectIDs...), Projects: handler.projectNamesOf(entry.ProjectIDs),
 		Before: auditFields(call, entry.Before), After: auditFields(call, entry.After),
 	}
 
@@ -495,10 +472,6 @@ func (handler *handlers) auditView(ctx context.Context, call Call, filter store.
 	if !filter.ShowsActor(entry.Actor) {
 		view.UserID, view.UserEmail, view.Agent, view.IP = "", "", "", ""
 		view.UserName = hiddenActorName(entry.Actor)
-	}
-
-	for _, id := range entry.ProjectIDs {
-		view.Projects = append(view.Projects, handler.auditProjectName(id))
 	}
 
 	if len(entry.Items) > 0 {

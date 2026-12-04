@@ -2,7 +2,6 @@ package api
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -14,28 +13,8 @@ import (
 // schema (the descriptions agents get too); UPDATE_API_TYPES=1 (make
 // api-types) rewrites a stale one.
 func TestDocsInputs(t *testing.T) {
-	const file = "../../docs/api.md"
-
-	text, err := os.ReadFile(file)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	index := slices.IndexFunc(Endpoints(nil, nil), func(endpoint Endpoint) bool { return endpoint.Name == "list_issues" })
-	updated, err := replaceBlock(string(text), "list-issues-input", inputTable(Endpoints(nil, nil)[index]))
-
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if updated != string(text) {
-		if os.Getenv("UPDATE_API_TYPES") == "" {
-			t.Errorf("%s: the list-issues-input block is stale; run make api-types", file)
-		} else if err := os.WriteFile(file, []byte(updated), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	fixtures.DocBlock(t, "docs/api.md", "list-issues-input", inputTable(Endpoints(nil, nil)[index]))
 
 	fixtures.DocValues(t, "docs/api.md",
 		fixtures.DocValue{Phrase: "`limit` is 1–{}, ", Value: MaxLimit},

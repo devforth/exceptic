@@ -12,6 +12,11 @@ type activityInput struct {
 	UserID string `json:"user_id,omitempty" jsonschema:"id from list_users; empty: yourself."`
 }
 
+// other: the input names a user other than the viewer.
+func (input activityInput) other(viewer store.User) bool {
+	return input.UserID != "" && input.UserID != viewer.ID
+}
+
 type loginSessionOutput struct {
 	ID           string    `json:"id"`
 	Method       string    `json:"method,omitempty"`
@@ -46,7 +51,7 @@ func (handler *handlers) getActivity(ctx context.Context, call Call, input activ
 	}
 
 	output := activityOutput{Sessions: []loginSessionOutput{}, SignIns: []signInOutput{}, GoogleLinkedAt: activity.GoogleLinkedAt}
-	own := input.UserID == "" || input.UserID == call.Viewer.ID
+	own := !input.other(call.Viewer)
 
 	for _, session := range activity.Sessions {
 		output.Sessions = append(output.Sessions, loginSessionOutput{
@@ -64,13 +69,13 @@ func (handler *handlers) getActivity(ctx context.Context, call Call, input activ
 }
 
 type endSessionInput struct {
-	UserID    string `json:"user_id,omitempty" jsonschema:"id from list_users; empty: yourself."`
+	activityInput
 	SessionID string `json:"session_id" jsonschema:"id from get_activity."`
 }
 
 // endSession ends a session; the audit log records one of another user.
 func (handler *handlers) endSession(ctx context.Context, call Call, input endSessionInput) (NoContent, error) {
-	other := input.UserID != "" && input.UserID != call.Viewer.ID
+	other := input.other(call.Viewer)
 
 	var (
 		target   store.User
@@ -115,7 +120,7 @@ func (handler *handlers) unlinkGoogle(ctx context.Context, call Call, input acti
 		return NoContent{}, err
 	}
 
-	if input.UserID != "" && input.UserID != call.Viewer.ID {
+	if input.other(call.Viewer) {
 		handler.audit(ctx, call, userChange(store.AuditUnlinkGoogle, target,
 			map[string]bool{"google_linked": target.GoogleSub != ""}, map[string]bool{"google_linked": false}))
 	}

@@ -3,6 +3,7 @@ package grouping
 import (
 	"cmp"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/devforth/exceptic/internal/platform/config"
@@ -38,51 +39,69 @@ func fingerprintValue(event *sentry.Event, messages *eventMessages, value string
 		return "<no-value-for-tag-" + tag + ">"
 	}
 
-	resolved, placeholder, ok := variable(event, name)
+	index := slices.IndexFunc(fingerprintVariables, func(variable fingerprintVariable) bool {
+		return slices.Contains(variable.Names, name)
+	})
+
+	if index < 0 {
+		return value
+	}
+
+	known := fingerprintVariables[index]
+	resolved := known.Value(event)
 
 	switch {
-	case !ok:
-		return value
 	case resolved == "":
-		return placeholder
-	case name == "message" || name == "error.value" || name == "value":
+		return known.Placeholder
+	case known.Normalized:
 		return NormalizeMessage(resolved)
 	}
 
 	return resolved
 }
 
-func variable(event *sentry.Event, name string) (value, placeholder string, ok bool) {
-	switch name {
-	case "transaction":
-		return event.Transaction, "<no-transaction>", true
-	case "message":
-		return cmp.Or(string(event.Message), mainException(event).Value), "<no-message>", true
-	case "level":
-		return eventLevel(event), "<no-level>", true
-	case "logger":
-		return event.Logger, "<no-logger>", true
-	case "error.type", "type":
-		return mainException(event).Type, "<no-type>", true
-	case "error.value", "value":
-		return mainException(event).Value, "<no-value>", true
-	case "stack.function", "function":
-		return crashFrame(event).Function, "<no-function>", true
-	case "stack.abs_path", "path":
-		frame := crashFrame(event)
+// fingerprintVariable is a variable of Sentry's Fingerprint Rules besides
+// {{ default }} and {{ tags.NAME }}; docs/sdk.md's table is generated from them.
+type fingerprintVariable struct {
+	Names       []string // the name and its aliases
+	Meaning     string
+	Placeholder string // the value when the event has none
+	Normalized  bool   // numbers and IDs ignored, as in messages
+	Value       func(event *sentry.Event) string
+}
 
-		return cmp.Or(frame.AbsPath, frame.Filename), "<no-abs-path>", true
-	case "stack.filename":
-		frame := crashFrame(event)
+var fingerprintVariables = []fingerprintVariable{
+	{Names: []string{"error.type", "type"}, Meaning: "the error's type", Placeholder: "<no-type>",
+		Value: func(event *sentry.Event) string { return mainException(event).Type }},
+	{Names: []string{"error.value", "value"}, Meaning: "the error's text", Placeholder: "<no-value>", Normalized: true,
+		Value: func(event *sentry.Event) string { return mainException(event).Value }},
+	{Names: []string{"message"}, Meaning: "the message", Placeholder: "<no-message>", Normalized: true,
+		Value: func(event *sentry.Event) string {
+			return cmp.Or(string(event.Message), mainException(event).Value)
+		}},
+	{Names: []string{"transaction"}, Meaning: "the event's transaction", Placeholder: "<no-transaction>",
+		Value: func(event *sentry.Event) string { return event.Transaction }},
+	{Names: []string{"level"}, Meaning: "the event's level", Placeholder: "<no-level>", Value: eventLevel},
+	{Names: []string{"logger"}, Meaning: "the event's logger", Placeholder: "<no-logger>",
+		Value: func(event *sentry.Event) string { return event.Logger }},
+	{Names: []string{"stack.function", "function"}, Meaning: "the function where it failed", Placeholder: "<no-function>",
+		Value: func(event *sentry.Event) string { return crashFrame(event).Function }},
+	{Names: []string{"stack.abs_path", "path"}, Meaning: "its file path", Placeholder: "<no-abs-path>",
+		Value: func(event *sentry.Event) string {
+			frame := crashFrame(event)
 
-		return cmp.Or(frame.Filename, frame.AbsPath), "<no-filename>", true
-	case "stack.module", "module":
-		return crashFrame(event).Module, "<no-module>", true
-	case "stack.package", "package":
-		return lastPathSegment(crashFrame(event).Package), "<no-package>", true
-	}
+			return cmp.Or(frame.AbsPath, frame.Filename)
+		}},
+	{Names: []string{"stack.filename"}, Meaning: "its file name", Placeholder: "<no-filename>",
+		Value: func(event *sentry.Event) string {
+			frame := crashFrame(event)
 
-	return "", "", false
+			return cmp.Or(frame.Filename, frame.AbsPath)
+		}},
+	{Names: []string{"stack.module", "module"}, Meaning: "its module", Placeholder: "<no-module>",
+		Value: func(event *sentry.Event) string { return crashFrame(event).Module }},
+	{Names: []string{"stack.package", "package"}, Meaning: "its package", Placeholder: "<no-package>",
+		Value: func(event *sentry.Event) string { return lastPathSegment(crashFrame(event).Package) }},
 }
 
 // tagValue is a tag as Sentry has it when it groups an event: the event's
@@ -182,13 +201,9 @@ func crashFrame(event *sentry.Event) sentry.Frame {
 		return sentry.Frame{}
 	}
 
-	for index := len(stacktrace.Frames) - 1; index >= 0; index-- {
-		if stacktrace.Frames[index].IsInApp() {
-			return stacktrace.Frames[index]
-		}
-	}
+	frames := sentry.AppFrames(stacktrace.Frames)
 
-	return stacktrace.Frames[len(stacktrace.Frames)-1]
+	return frames[len(frames)-1]
 }
 
 // culpritFrame is the frame Culprit names: the newest in-app frame of the

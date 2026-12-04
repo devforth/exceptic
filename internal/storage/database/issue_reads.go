@@ -135,8 +135,7 @@ func (database *Store) walkIssues(ctx context.Context, filter store.IssueFilter,
 		queries := make([]kv.Query[issueRecord], 0, len(prefixes))
 
 		for _, prefix := range prefixes {
-			query := database.issues.By(index, kv.U8(statusRank(prefix.status)), kv.U32(uint32(prefix.project)),
-				kv.U8(levelRank(prefix.level))).Where(match).WithContext(budget)
+			query := database.issueIndex(index, prefix).Where(match).WithContext(budget)
 
 			if expired != nil && prefix.status == store.StatusIgnored {
 				if len(expired) == 0 {
@@ -209,21 +208,11 @@ func walkError(err error) error {
 // ListIssues walks the page of the issues that match: at most
 // store.LogCountLimit deep, as lists of logs.
 func (database *Store) ListIssues(ctx context.Context, filter store.IssueFilter) ([]store.Issue, error) {
-	offset := min(max(filter.Offset, 0), store.LogCountLimit)
 	issues := []store.Issue{}
 	now := database.now()
+	visit := paged(min(filter.Offset, store.LogCountLimit), filter.Limit, &issues, func(issue issueRecord) store.Issue { return issue.At(now) })
 
-	err := database.walkIssues(ctx, filter, func(issue issueRecord) bool {
-		if offset > 0 {
-			offset--
-
-			return true
-		}
-
-		issues = append(issues, issue.At(now))
-
-		return filter.Limit <= 0 || len(issues) < filter.Limit
-	})
+	err := database.walkIssues(ctx, filter, visit)
 
 	return issues, err
 }

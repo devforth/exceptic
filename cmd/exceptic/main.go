@@ -216,7 +216,7 @@ func logRetention(logger *slog.Logger, settings config.Retention) {
 // notificationFactory builds channels for the connections set up in the UI.
 // It logs which connection types can be created with the current settings.
 func notificationFactory(logger *slog.Logger, appName string, settings config.Notifications) (notify.Factory, error) {
-	factory := notify.Factory{AppName: appName, SMTP: settings.SMTP, PublicURL: settings.PublicURL, Unsubscribe: notify.NewUnsubscriber(settings.SecretKey)}
+	factory := notify.Factory{AppName: appName, SMTP: settings.SMTP, Link: settings.Link, Unsubscribe: notify.NewUnsubscriber(settings.SecretKey)}
 
 	if settings.SecretKey != "" {
 		box, err := secret.New(settings.SecretKey)
@@ -251,14 +251,15 @@ func notificationFactory(logger *slog.Logger, appName string, settings config.No
 }
 
 func healthcheck() int {
-	port := os.Getenv("PORT")
+	port, err := config.Port(os.Getenv)
 
-	if port == "" {
-		port = strconv.Itoa(config.DefaultPort)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
 	}
 
 	client := http.Client{Timeout: 3 * time.Second}
-	response, err := client.Get("http://127.0.0.1:" + port + "/health")
+	response, err := client.Get("http://127.0.0.1:" + strconv.Itoa(port) + "/health")
 
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

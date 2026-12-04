@@ -192,7 +192,8 @@ func parseSMTP(getenv func(string) string, smtp SMTP) (SMTP, error) {
 	return smtp, nil
 }
 
-func checkHTTPURL(value string) error {
+// CheckHTTPURL accepts an http(s) URL with a host: PUBLIC_URL and webhook URLs.
+func CheckHTTPURL(value string) error {
 	parsed, err := url.Parse(value)
 
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
@@ -202,10 +203,24 @@ func checkHTTPURL(value string) error {
 	return nil
 }
 
+// Link is the address of a path of the web app under PUBLIC_URL, empty without one.
+func (notifications Notifications) Link(path string) string {
+	if notifications.PublicURL == "" {
+		return ""
+	}
+
+	return notifications.PublicURL + path
+}
+
+// HTTPS reports whether PUBLIC_URL is an https address.
+func (notifications Notifications) HTTPS() bool {
+	return strings.HasPrefix(strings.ToLower(notifications.PublicURL), "https://")
+}
+
 // checkPublicURL: links are built by appending paths, and they go into
 // notifications, so a query, a fragment or credentials are refused.
 func checkPublicURL(value string) error {
-	if err := checkHTTPURL(value); err != nil {
+	if err := CheckHTTPURL(value); err != nil {
 		return err
 	}
 
@@ -215,6 +230,3 @@ func checkPublicURL(value string) error {
 
 	return nil
 }
-
-// CheckHTTPURL validates a webhook URL entered in the UI.
-func CheckHTTPURL(value string) error { return checkHTTPURL(value) }

@@ -43,6 +43,20 @@ type Connection struct {
 	Verified bool
 }
 
+// Access is the projects the connection covers, as a viewer's access.
+func (connection Connection) Access() Access {
+	if connection.AllProjects {
+		return Access{}
+	}
+
+	return OnlyProjects(connection.ProjectIDs...)
+}
+
+// Sending: the connection is active and its destination verified.
+func (connection Connection) Sending() bool {
+	return connection.Active && connection.Verified
+}
+
 // NewConnection is what a new connection of channelType starts with: every
 // project, errors (config.NotifyLevels), active. Issue links go to email by
 // default; a chat may be public, so it gets them only when asked.

@@ -91,6 +91,14 @@ type cleanupCompaction struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// setSizes shows the files before and after a compaction; freed is what it counted, if anything.
+func (view *cleanupCompaction) setSizes(before, after, freed int64, took time.Duration) {
+	view.FilesBefore, view.FilesAfter = config.FormatSize(before), config.FormatSize(after)
+	view.Freed = config.FormatSize(max(freed, before-after, 0))
+	view.FilesGrew = after >= before
+	view.Took = tookText(took)
+}
+
 type cleanupProject struct {
 	ID   int    `json:"id"`
 	Name string `json:"name"`
@@ -171,19 +179,14 @@ func cleanups(runs []services.ShownRun, projectName func(id int) string, now tim
 			view.Compaction = &cleanupCompaction{Status: compaction.Status, Running: compaction.Running, Attempts: compaction.Attempts, Error: compaction.Error}
 
 			if !compaction.StartedAt.IsZero() || compaction.FilesBefore > 0 {
-				view.Compaction.FilesBefore, view.Compaction.FilesAfter = config.FormatSize(compaction.FilesBefore), config.FormatSize(compaction.FilesAfter)
-				view.Compaction.Freed = config.FormatSize(max(compaction.Freed, compaction.FilesBefore-compaction.FilesAfter, 0))
-				view.Compaction.FilesGrew = compaction.FilesAfter >= compaction.FilesBefore
-				view.Compaction.Took = tookText(compaction.Duration)
+				view.Compaction.setSizes(compaction.FilesBefore, compaction.FilesAfter, compaction.Freed, compaction.Duration)
 			}
 		}
 
 		// A run that deleted nothing has no compaction after it: the one before is its compaction.
 		if view.Compaction == nil && run.CompactedFrom > 0 {
-			view.Compaction = &cleanupCompaction{
-				First: true, Status: store.CompactionDone, FilesBefore: config.FormatSize(run.CompactedFrom), FilesAfter: config.FormatSize(run.CompactedTo),
-				Freed: config.FormatSize(max(run.CompactedFrom-run.CompactedTo, 0)), FilesGrew: run.CompactedTo >= run.CompactedFrom, Took: tookText(run.CompactedIn),
-			}
+			view.Compaction = &cleanupCompaction{First: true, Status: store.CompactionDone}
+			view.Compaction.setSizes(run.CompactedFrom, run.CompactedTo, 0, run.CompactedIn)
 		}
 
 		if run.Project != 0 {

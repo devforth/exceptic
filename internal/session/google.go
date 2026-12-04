@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -66,7 +65,7 @@ func newGoogleSignIn(settings *config.Config, accounts googleAccounts) *googleSi
 		settings: settings.Google,
 		oauth: oauth2.Config{
 			ClientID: settings.Google.ClientID, ClientSecret: settings.Google.ClientSecret, Scopes: []string{"openid", "email"},
-			RedirectURL: strings.TrimRight(settings.Notifications.PublicURL, "/") + config.GoogleRedirectPath,
+			RedirectURL: settings.Notifications.Link(config.GoogleRedirectPath),
 			// client_secret_basic, as RFC 6749 2.3.1 recommends; never retried with the secret in the form.
 			Endpoint: oauth2.Endpoint{
 				AuthURL: cmp.Or(settings.Google.AuthURL, googleAuthURL), TokenURL: cmp.Or(settings.Google.TokenURL, googleTokenURL),
@@ -311,16 +310,12 @@ func (auth *Auth) readGoogleCookie(r *http.Request) (googleState, bool) {
 }
 
 func (auth *Auth) googleTag(encoded string) string {
-	mac := hmac.New(sha256.New, auth.deviceKey)
-	mac.Write([]byte("google state\x00" + encoded))
-
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return base64.RawURLEncoding.EncodeToString(auth.sign("google state", encoded))
 }
 
 func (auth *Auth) setGoogleCookie(w http.ResponseWriter, r *http.Request, value string, expires time.Time) {
-	http.SetCookie(w, &http.Cookie{
-		Name: googleCookie, Value: value, Path: "/auth/google", Expires: expires, HttpOnly: true,
-		Secure: auth.secure(r),
+	auth.setCookie(w, r, &http.Cookie{
+		Name: googleCookie, Value: value, Path: "/auth/google", Expires: expires,
 		// Lax: Google sends the browser back with a top-level GET, which carries it.
 		SameSite: http.SameSiteLaxMode,
 	})

@@ -61,7 +61,7 @@ func (service *Connections) List(ctx context.Context, access store.Access) ([]st
 // sees. A connection for every project, or for none (its projects were
 // deleted), is seen only with every project.
 func Visible(access store.Access, connection store.Connection) bool {
-	return access.All() || (!connection.AllProjects && len(connection.ProjectIDs) > 0 && access.Covers(store.OnlyProjects(connection.ProjectIDs...)))
+	return access.All() || (len(connection.ProjectIDs) > 0 && access.Covers(connection.Access()))
 }
 
 // DeliveryHealth sums up the delivery of each of the connections (read
@@ -347,7 +347,7 @@ func (service *Connections) Chat(connection store.Connection) Chat {
 // from the decrypted secret of a chat (its ciphertext differs every time).
 func (service *Connections) destinationKey(connection store.Connection) string {
 	if connection.Type == config.ChannelEmail {
-		return strings.ToLower(connection.Address)
+		return connection.Address
 	}
 
 	switch chat := service.Chat(connection); {

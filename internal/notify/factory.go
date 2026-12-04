@@ -52,8 +52,9 @@ type Factory struct {
 	TelegramURL string
 	// PrivateWebhooks lets Slack webhooks be private addresses: tests only.
 	PrivateWebhooks bool
-	// PublicURL and Unsubscribe give every email to a connection a link that stops them.
-	PublicURL   string
+	// Link (config.Notifications.Link) and Unsubscribe give every email to a
+	// connection a link that stops them.
+	Link        func(path string) string
 	Unsubscribe Unsubscriber
 }
 
@@ -150,7 +151,7 @@ func (factory Factory) channel(connection store.Connection) (Channel, error) {
 		}
 
 		email := factory.Email(connection.Address)
-		email.Unsubscribe = factory.Unsubscribe.URL(factory.PublicURL, connection.DestinationID)
+		email.Unsubscribe = factory.Unsubscribe.URL(factory.Link, connection.DestinationID)
 
 		return email, nil
 	case config.ChannelTelegram:
@@ -210,13 +211,6 @@ func (factory Factory) SendTest(ctx context.Context, connection store.Connection
 // matches reports whether a connection receives a notification: it is active
 // and verified, covers the project, and the level is one it selected.
 func matches(connection store.Connection, notification Notification) bool {
-	if !connection.Active || !connection.Verified {
-		return false
-	}
-
-	if !connection.AllProjects && !slices.Contains(connection.ProjectIDs, notification.ProjectID) {
-		return false
-	}
-
-	return slices.Contains(connection.Levels, config.EventLevel(notification.Level))
+	return connection.Sending() && connection.Access().Sees(notification.ProjectID) &&
+		slices.Contains(connection.Levels, config.EventLevel(notification.Level))
 }

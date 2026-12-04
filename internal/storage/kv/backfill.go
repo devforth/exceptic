@@ -2,7 +2,6 @@ package kv
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 )
 
@@ -15,16 +14,6 @@ import (
 type Backfill struct {
 	Name    string
 	Indexes []string
-}
-
-// The state of a backfill under meta/backfill/<collection>/<name>: done, or the key it goes on from.
-const (
-	backfillDone    = 'd'
-	backfillPending = 'p'
-)
-
-func (db *DB) backfillKey(collection, name string) Key {
-	return db.meta.With(Text("backfill"), Text(collection), Text(name))
 }
 
 // openBackfills reads where each backfill stands; a new database records
@@ -56,26 +45,21 @@ func (schema *Schema) openBackfills(db *DB) error {
 
 func (collection *Collection[T]) markBackfilled(db *DB, batch *Batch) {
 	for _, backfill := range collection.definition.Backfills {
-		batch.Put(db.backfillKey(collection.name, backfill.Name), []byte{backfillDone})
+		batch.Put(db.progressKey("backfill", collection.name, backfill.Name), progressState(nil))
 	}
 }
 
 func (collection *Collection[T]) openBackfill(db *DB) error {
 	for number, backfill := range collection.definition.Backfills {
-		value, err := db.Get(db.backfillKey(collection.name, backfill.Name))
+		key := db.progressKey("backfill", collection.name, backfill.Name)
+		position, done, err := readProgress(db, key, "backfill "+backfill.Name)
 
-		switch {
-		case errors.Is(err, ErrNotFound):
-			start := Key{}
-			collection.positions[number].Store(&start)
-		case err != nil:
+		if err != nil {
 			return err
-		case len(value) == 1 && value[0] == backfillDone:
-		case len(value) > 0 && value[0] == backfillPending:
-			position := Key(bytes.Clone(value[1:]))
+		}
+
+		if !done {
 			collection.positions[number].Store(&position)
-		default:
-			return fmt.Errorf("kv: backfill %s: unknown state %q", backfill.Name, value)
 		}
 	}
 
@@ -139,35 +123,20 @@ func (collection *Collection[T]) BackfillStep(db *DB, most int) (bool, error) {
 
 	err := db.Update(false, func(batch *Batch) error {
 		next = nil
-		iterator := batch.Iterate(collection.primaryKey(*position), prefixEnd(collection.prefix))
-		filled := 0
 
-		for valid := iterator.First(); valid; valid = iterator.Next() {
-			if filled == most {
-				following := Key(bytes.Clone(iterator.Key()[len(collection.prefix):]))
-				next = &following
+		following, err := collection.step(batch, *position, most, func(primary, value []byte) error {
+			return collection.fill(batch, number, bytes.Clone(primary), value)
+		})
 
-				break
-			}
-
-			if err := collection.fill(batch, number, bytes.Clone(iterator.Key()), iterator.Value()); err != nil {
-				return errors.Join(err, iterator.Close())
-			}
-
-			filled++
-		}
-
-		if err := iterator.Close(); err != nil {
+		if err != nil {
 			return err
 		}
 
-		state := []byte{backfillDone}
-
-		if next != nil {
-			state = append([]byte{backfillPending}, *next...)
+		if following != nil {
+			next = &following
 		}
 
-		batch.Put(db.backfillKey(collection.name, collection.definition.Backfills[number].Name), state)
+		batch.Put(db.progressKey("backfill", collection.name, collection.definition.Backfills[number].Name), progressState(following))
 		batch.AfterWrite(func() { collection.positions[number].Store(next) })
 
 		return nil

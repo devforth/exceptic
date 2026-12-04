@@ -527,3 +527,32 @@ func TestClientReport(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+func TestAppFrames(t *testing.T) {
+	marked := true
+	library := Frame{Function: "library"}
+	first := Frame{Function: "first", InApp: &marked}
+	second := Frame{Function: "second", InApp: &marked}
+
+	functions := func(frames []Frame) string {
+		names := make([]string, len(frames))
+
+		for index, frame := range frames {
+			names[index] = frame.Function
+		}
+
+		return strings.Join(names, ",")
+	}
+
+	if got := functions(AppFrames([]Frame{library, first, library, second})); got != "first,second" {
+		t.Errorf("in-app frames: %q", got)
+	}
+
+	if got := functions(AppFrames([]Frame{library, library})); got != "library,library" {
+		t.Errorf("none in-app: %q", got)
+	}
+
+	if AppFrames(nil) != nil {
+		t.Error("no frames should give nil")
+	}
+}

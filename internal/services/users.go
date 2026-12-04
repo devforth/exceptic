@@ -162,7 +162,7 @@ func (users *Users) Create(ctx context.Context, viewer store.User, input UserInp
 		return "", "", nil, err
 	}
 
-	user := store.User{Email: email, Name: nameOr(input.Name, email), Role: input.Role, MustChangePassword: true, CreatedAt: users.now(), Access: access}
+	user := store.User{Email: email, Name: store.NameOr(input.Name, email), Role: input.Role, MustChangePassword: true, CreatedAt: users.now(), Access: access}
 	id, err := users.store.CreateUser(ctx, user, hash)
 
 	if errors.Is(err, store.ErrEmailTaken) {
@@ -386,7 +386,7 @@ func (users *Users) UpdateName(ctx context.Context, viewer store.User, name stri
 		return problems, nil
 	}
 
-	return nil, users.store.UpdateUserName(ctx, viewer.ID, nameOr(name, viewer.Email))
+	return nil, users.store.UpdateUserName(ctx, viewer.ID, store.NameOr(name, viewer.Email))
 }
 
 // SetTheme saves the viewer's own theme of the web app (one of store.Themes).
@@ -499,11 +499,6 @@ func (users *Users) ChangeOwnPassword(ctx context.Context, viewer store.User, cu
 	}
 
 	return nil, false, setPassword(ctx, users.store, viewer.ID, password, store.PasswordChange{KeepSession: keepSession})
-}
-
-// nameOr is the display name as saved: the email when none is given.
-func nameOr(name, email string) string {
-	return cmp.Or(strings.TrimSpace(name), store.DefaultName(email))
 }
 
 // setPassword stores a new password hash with what the change ends. It

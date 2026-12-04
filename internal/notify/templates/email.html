@@ -5,7 +5,7 @@
 {{/* The project as an outlined badge in its color, like in the UI. */}}
 {{define "project"}}<span class="{{.Class}}" style="display:inline-block;padding:1px 8px;border:1px solid {{.Color}};border-radius:10px;font-size:12px;font-weight:600;line-height:18px;white-space:nowrap;color:{{.Color}}">{{.Name}}</span>{{end}}
 
-{{define "button"}}<table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0 0"><tr><td class="x-button" style="border-radius:6px;background:#4f46e5"><a class="x-button" href="{{.URL}}" style="display:inline-block;padding:10px 18px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none">{{.Text}}</a></td></tr></table>{{end}}
+{{define "button"}}<table role="presentation" cellpadding="0" cellspacing="0" style="margin:24px 0 0"><tr><td class="x-button" style="border-radius:6px;background:{{tone "accent"}}"><a class="x-button" href="{{.URL}}" style="display:inline-block;padding:10px 18px;font-size:14px;font-weight:600;color:#ffffff;text-decoration:none">{{.Text}}</a></td></tr></table>{{end}}
 
 {{define "heading"}}<h2 class="x-muted" style="margin:28px 0 0;font-size:13px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:#6b6b76">{{.}}</h2>{{end}}
 
@@ -24,30 +24,15 @@
   .x-muted { color: #9a9aa6 !important; }
   .x-faint { color: #9a9aa6 !important; }
   .x-line { border-color: #2e2e37 !important; }
-  {{/* The web app's dark tokens (layout.css): links and buttons in its accent, levels and tones in theirs. */}}
-  .x-link { color: #8b85ff !important; }
-  .x-error { color: #ff8a80 !important; }
-  td.x-button { background: #8b85ff !important; }
+  {{/* The buttons' text on the dark accent; the tones' dark colors come from ToneStyles. */}}
   a.x-button { color: #141418 !important; }
-  .x-lv-error { color: #ff8a80 !important; background: #3b1f1f !important; }
-  .x-lv-warning { color: #ffd166 !important; background: #3a3118 !important; }
-  .x-lv-info { color: #8ab4ff !important; background: #1d2a45 !important; }
-  .x-lv-debug { color: #b5b5c0 !important; background: #2a2a33 !important; }
-  .x-tag-info { color: #8b85ff !important; background: #262640 !important; }
-  .x-tag-error { color: #ff8a80 !important; background: #3b1f1f !important; }
-  .x-tag-warning { color: #ffd166 !important; background: #3a3118 !important; }
-  .x-tag-success { color: #7fd18b !important; background: #1d3323 !important; }
-  .x-stripe-info { border-top-color: #8b85ff !important; }
-  .x-stripe-error { border-top-color: #ff8a80 !important; }
-  .x-stripe-warning { border-top-color: #ffd166 !important; }
-  .x-stripe-success { border-top-color: #7fd18b !important; }
-{{.ProjectStyles}}}
+{{.ToneStyles}}{{.ProjectStyles}}}
 </style></head>
 <body class="x-page x-text" style="margin:0;padding:0;background:#f7f7f8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1d1d22;-webkit-text-size-adjust:100%">
 <table role="presentation" width="100%" height="100%" cellpadding="0" cellspacing="0" class="x-page" style="width:100%;height:100%;min-height:100vh;background:#f7f7f8"><tr><td align="center" valign="middle" style="padding:32px 16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:{{.Frame.Width}}px">
 <tr><td style="padding:0 4px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-<td class="x-text" style="font-size:14px;font-weight:700;color:#1d1d22"><span style="display:inline-block;width:10px;height:10px;margin-right:7px;border-radius:3px;background:#4f46e5"></span>{{.AppName}}</td>
+<td class="x-text" style="font-size:14px;font-weight:700;color:#1d1d22"><span style="display:inline-block;width:10px;height:10px;margin-right:7px;border-radius:3px;background:{{tone "accent"}}"></span>{{.AppName}}</td>
 <td align="right"><span class="x-tag-{{.Frame.Tone}}" style="display:inline-block;padding:2px 10px;border-radius:10px;font-size:12px;font-weight:600;color:{{.Frame.Color}};background:{{.Frame.Background}}">{{.Frame.Label}}</span></td></tr></table></td></tr>
 <tr><td class="x-card x-stripe-{{.Frame.Tone}}" style="background:#ffffff;border:1px solid #e3e3e8;border-top:4px solid {{.Frame.Color}};border-radius:10px;padding:28px 28px 30px">{{end}}
 
@@ -72,7 +57,7 @@
 {{with .Event}}
 {{with $.Exceptions .Exception}}{{template "heading" "Exception"}}{{end}}
 {{range $index, $exception := $.Exceptions .Exception}}
-<div style="margin:20px 0 0;font-size:15px;font-weight:600">{{if gt $index 0}}<span class="x-muted" style="color:#6b6b76;font-weight:400">Caused by</span> {{end}}<span class="x-error" style="color:#c62828">{{or .Type "Error"}}</span></div>
+<div style="margin:20px 0 0;font-size:15px;font-weight:600">{{if gt $index 0}}<span class="x-muted" style="color:#6b6b76;font-weight:400">Caused by</span> {{end}}<span class="x-error" style="color:{{tone "error"}}">{{or .Type "Error"}}</span></div>
 {{with .Value}}<div style="margin:4px 0 0;font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word">{{.}}</div>{{end}}
 {{range $.InAppFrames .Stacktrace}}
 <div style="margin:10px 0 0;font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-word"><b>{{or .Function "<anonymous>"}}</b> <span class="x-muted" style="color:#6b6b76">{{or .Filename .Module}}{{if .Lineno}}:{{.Lineno}}{{end}}</span></div>
@@ -102,7 +87,7 @@
 <p class="x-muted" style="margin:6px 0 0;font-size:14px;line-height:1.5;color:#6b6b76">{{.Note}}</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="x-line" style="width:100%;margin:20px 0 0;border:1px solid #e3e3e8;border-radius:8px;border-collapse:separate;border-spacing:0">
 <tr><th align="left" class="x-soft x-muted x-line" style="padding:8px 12px;background:#f1f1f4;border-bottom:1px solid #e3e3e8;font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:#6b6b76">Project</th><th align="left" class="x-soft x-muted x-line" style="padding:8px 12px;background:#f1f1f4;border-bottom:1px solid #e3e3e8;font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:#6b6b76">Issue</th><th align="left" class="x-soft x-muted x-line" style="padding:8px 12px;background:#f1f1f4;border-bottom:1px solid #e3e3e8;font-size:11px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:#6b6b76">Level</th></tr>
-{{range $index, $item := .Summary.Items}}<tr><td class="x-line" style="padding:9px 12px;{{if $index}}border-top:1px solid #e3e3e8;{{end}}vertical-align:top">{{template "project" (projectBadge .Project .ProjectColor)}}</td><td class="x-line" style="padding:9px 12px;{{if $index}}border-top:1px solid #e3e3e8;{{end}}font-size:14px;vertical-align:top;word-break:break-word">{{if .IssueURL}}<a class="x-link" href="{{.IssueURL}}" style="color:#4f46e5;text-decoration:none;font-weight:600">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{with $.Reference .}}<div class="x-muted" style="margin:4px 0 0;font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#6b6b76;word-break:break-all;user-select:all">{{.}}</div>{{end}}</td><td class="x-line" style="padding:9px 12px;{{if $index}}border-top:1px solid #e3e3e8;{{end}}vertical-align:top">{{template "level" .Level}}</td></tr>{{end}}
+{{range $index, $item := .Summary.Items}}<tr><td class="x-line" style="padding:9px 12px;{{if $index}}border-top:1px solid #e3e3e8;{{end}}vertical-align:top">{{template "project" (projectBadge .Project .ProjectColor)}}</td><td class="x-line" style="padding:9px 12px;{{if $index}}border-top:1px solid #e3e3e8;{{end}}font-size:14px;vertical-align:top;word-break:break-word">{{if .IssueURL}}<a class="x-link" href="{{.IssueURL}}" style="color:{{tone "accent"}};text-decoration:none;font-weight:600">{{.Title}}</a>{{else}}{{.Title}}{{end}}{{with $.Reference .}}<div class="x-muted" style="margin:4px 0 0;font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#6b6b76;word-break:break-all;user-select:all">{{.}}</div>{{end}}</td><td class="x-line" style="padding:9px 12px;{{if $index}}border-top:1px solid #e3e3e8;{{end}}vertical-align:top">{{template "level" .Level}}</td></tr>{{end}}
 </table>
 {{template "close" .}}{{end}}
 

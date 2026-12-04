@@ -13,7 +13,6 @@
 	import Time from '#lib/components/Time.svelte';
 	import { exactTime } from '#lib/format.ts';
 	import { issuesWith, section } from '#lib/nav.ts';
-	import { session } from '#lib/session.svelte.ts';
 	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 	import {
@@ -102,9 +101,6 @@
 		shownStep = step;
 		stepOpen = true;
 	}
-
-	// A deleted project's data is named "project N": no list to link to.
-	const known = $derived(session.current.project_colors ?? {});
 </script>
 
 <Breadcrumbs parents={[section('projects')]} current="Cleanup history" />
@@ -256,11 +252,7 @@
 						{#if row.total}
 							<span class="font-semibold">{row.label}</span>
 						{:else}
-							<Badge
-								tone="project"
-								label={row.label}
-								href={row.label in known ? issuesWith({ project: row.label }) : undefined}
-							/>
+							<Badge tone="project" label={row.label} href={issuesWith({ project: row.label })} />
 						{/if}
 					{:else}
 						<span class={row.total ? 'font-semibold' : undefined}>{row.value}</span>

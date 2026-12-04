@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
 	"net/url"
 	"strings"
@@ -14,6 +16,13 @@ func ContentSecurityPolicy(scriptSources []string) string {
 	scripts := strings.Join(append([]string{"'self'"}, scriptSources...), " ")
 
 	return "default-src 'self'; script-src " + scripts + "; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+}
+
+// InlineHash is the CSP source that allows one inline script or style: 'sha256-<base64>'.
+func InlineHash(content []byte) string {
+	sum := sha256.Sum256(content)
+
+	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 }
 
 // SecurityHeaders: the policy, no MIME sniffing, no framing by other sites

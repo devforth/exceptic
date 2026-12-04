@@ -42,18 +42,10 @@ func (database *Store) auditQuery(ctx context.Context, filter store.AuditFilter)
 
 func (database *Store) ListAudit(ctx context.Context, filter store.AuditFilter) ([]store.AuditEntry, error) {
 	entries := []store.AuditEntry{}
-	skipped := 0
+	visit := paged(filter.Offset, filter.Limit, &entries, func(entry kv.Entry[store.AuditEntry]) store.AuditEntry { return entry.Record })
 
 	err := database.auditQuery(ctx, filter).Each(database.db, func(entry kv.Entry[store.AuditEntry]) (bool, error) {
-		if skipped < filter.Offset {
-			skipped++
-
-			return true, nil
-		}
-
-		entries = append(entries, entry.Record)
-
-		return filter.Limit <= 0 || len(entries) < filter.Limit, nil
+		return visit(entry), nil
 	})
 
 	return entries, err

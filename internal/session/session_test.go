@@ -616,3 +616,20 @@ func TestWideNetworkLimit(t *testing.T) {
 		other.succeeded(attempt)
 	}
 }
+
+// TestSignedCookiesKeepTheirBytes pins the signatures, so cookies issued before a change stay valid.
+func TestSignedCookiesKeepTheirBytes(t *testing.T) {
+	auth := &Auth{deviceKey: deviceKey("0123456789abcdef0123456789abcdef"), adminEmail: "Admin@Example.com", adminPassword: "root-password"}
+
+	if got := auth.deviceToken("admin@example.com", "stamp-1", time.Unix(1893456000, 0)); got != "1893456000.4879da33e1edc09ccfec0ecf95b2e46482dd2c0802c5c4f25078e807f471bf53.48c74305962f35c7a798aca9068de5ce8f80b8067ac963a0ca1551ee578d30e3" {
+		t.Errorf("device token %q", got)
+	}
+
+	if got := auth.setupTag("1893456000"); got != "ea242aa4a74bc73581e267286e01bb3327c99b4235540c1548d1c805b51c1092" {
+		t.Errorf("setup tag %q", got)
+	}
+
+	if got := auth.googleTag("eyJzdGF0ZSI6ImsifQ"); got != "zUnvGScgB1acIZJZWejxsjnerBS0pgegslra1-yGdKo" {
+		t.Errorf("google tag %q", got)
+	}
+}

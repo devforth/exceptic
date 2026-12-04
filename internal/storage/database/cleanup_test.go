@@ -227,7 +227,7 @@ func TestCleanupResolvedAndIgnored(t *testing.T) {
 	}
 
 	for name, status := range map[string]string{"resolved": store.StatusResolved, "ignored": store.StatusIgnored} {
-		if _, err := database.SetIssuesStatus(ctx, []string{storedIssue(database, name).ID}, status, store.Actor{Source: store.SourceAPI}); err != nil {
+		if _, err := database.SetIssuesStatus(ctx, []string{storedIssue(database, name).ID}, status, store.IgnoreBound{}, store.Actor{Source: store.SourceAPI}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -769,13 +769,13 @@ func TestCleanupJudgesIssuesAsTheyAre(t *testing.T) {
 
 	issue := storedIssue(database, "reopened")
 
-	if _, err := database.SetIssuesStatus(context.Background(), []string{storedIssue(database, "first").ID, issue.ID}, store.StatusResolved, store.Actor{}); err != nil {
+	if _, err := database.SetIssuesStatus(context.Background(), []string{storedIssue(database, "first").ID, issue.ID}, store.StatusResolved, store.IgnoreBound{}, store.Actor{}); err != nil {
 		t.Fatal(err)
 	}
 
 	position, _ = runBatch(t, database, 3, nil, cleanupChunk)
 
-	if _, err := database.SetIssuesStatus(context.Background(), []string{issue.ID}, store.StatusUnresolved, store.Actor{}); err != nil {
+	if _, err := database.SetIssuesStatus(context.Background(), []string{issue.ID}, store.StatusUnresolved, store.IgnoreBound{}, store.Actor{}); err != nil {
 		t.Fatal(err)
 	}
 

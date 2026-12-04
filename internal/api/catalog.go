@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"maps"
 
 	"github.com/devforth/exceptic/internal/agentprompt"
 	"github.com/devforth/exceptic/internal/platform/config"
@@ -14,6 +15,19 @@ import (
 type handlers struct {
 	projects config.ProjectList
 	services *services.All
+}
+
+// The choices of the issue and log filters, the lists' and the counts'.
+var (
+	issueFilterChoices = map[string][]string{"status": statusFilters, "level": config.Levels, "date_by": store.DateFields}
+	logFilterChoices   = map[string][]string{"level": config.LogLevels}
+)
+
+func listIssueChoices() map[string][]string {
+	choices := maps.Clone(issueFilterChoices)
+	choices["sort"] = store.IssueSorts
+
+	return choices
 }
 
 // logSearchTime is config.LogSearchTime as descriptions say it: "10s".
@@ -33,7 +47,7 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 			Description: "List issues (errors grouped by cause) with event count and first/last seen. " +
 				"Default: unresolved, most recently seen first, every project. The way to find errors without known IDs.",
 			ReadOnly: true,
-			Choices:  map[string][]string{"status": statusFilters, "level": config.Levels, "sort": store.IssueSorts, "date_by": store.DateFields},
+			Choices:  listIssueChoices(),
 		}, handler.listIssues),
 		Define(Endpoint{
 			Transports: TransportREST | TransportMCP,
@@ -45,8 +59,9 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 		Define(Endpoint{
 			Transports:  TransportREST | TransportMCP,
 			Name:        "get_issues",
-			Description: "Summaries and current statuses of 1 to 100 known issue IDs in one call, without event details.",
+			Description: fmt.Sprintf("Summaries and current statuses of 1 to %d known issue IDs in one call, without event details.", store.MaxIssueBatch),
 			ReadOnly:    true,
+			MaxIDs:      store.MaxIssueBatch,
 		}, handler.getIssues),
 		Define(Endpoint{
 			Transports:  AllTransports,
@@ -67,7 +82,7 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 				"A search stops after " + logSearchTime + ": then stopped is true, searched_to says how far back it got and next_cursor goes on from there; " +
 				"narrow it (since/until, project, level) rather than paging far.",
 			ReadOnly: true,
-			Choices:  map[string][]string{"level": config.LogLevels},
+			Choices:  logFilterChoices,
 		}, handler.listLogs),
 		Define(Endpoint{
 			Transports: AllTransports,
@@ -80,10 +95,11 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 		Define(Endpoint{
 			Transports: TransportREST | TransportMCP,
 			Name:       agentprompt.UpdateIssueStatusTool,
-			Description: fmt.Sprintf("Set the status of 1 to 100 issues in one atomic call: %s (%s), %s (%s) or %s (%s). "+
-				"Returns the updated summaries.",
+			Description: fmt.Sprintf("Set the status of 1 to %d issues in one atomic call: %s (%s), %s (%s) or %s (%s). "+
+				"Returns the updated summaries.", store.MaxIssueBatch,
 				store.StatusResolved, store.StatusMeanings[store.StatusResolved], store.StatusIgnored, store.StatusMeanings[store.StatusIgnored],
 				store.StatusUnresolved, store.StatusMeanings[store.StatusUnresolved]),
+			MaxIDs:     store.MaxIssueBatch,
 			Idempotent: true,
 			Choices:    map[string][]string{"status": store.IssueStatuses, "ignore_for": store.IgnoreDurations},
 		}, handler.updateIssueStatus),
@@ -104,7 +120,7 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 			Description: "How many issues match the filters of list_issues.",
 			ReadOnly:    true,
 			Transports:  TransportUI,
-			Choices:     map[string][]string{"status": statusFilters, "level": config.Levels, "date_by": store.DateFields},
+			Choices:     issueFilterChoices,
 		}, handler.countIssues),
 		Define(Endpoint{
 			Name:        "list_issue_levels",
@@ -126,13 +142,14 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 			ReadOnly:   true,
 			Transports: TransportUI,
 		}, handler.getIssueDetails),
-		// The issue list and page: up to services.MaxActionIssues issues, the
-		// ones deleted meanwhile skipped; deleting needs an admin (services.Issues).
+		// The issue list and page: the ones deleted meanwhile skipped; deleting
+		// needs an admin (services.Issues).
 		Define(Endpoint{
 			Name:        "apply_issue_action",
 			Description: "Resolve, ignore (for good, for a time or until a number of events more), reopen or delete issues, recorded in their history as the user.",
 			Transports:  TransportUI,
 			Choices:     map[string][]string{"action": services.IssueActions, "ignore_for": store.IgnoreDurations},
+			MaxIDs:      services.MaxActionIssues,
 		}, handler.applyIssueAction),
 		Define(Endpoint{
 			Name:                      "get_session",
@@ -148,7 +165,7 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 				" (stopped, with searched_to); from_id bounds list_logs to what it searched.",
 			ReadOnly:   true,
 			Transports: TransportUI,
-			Choices:    map[string][]string{"level": config.LogLevels},
+			Choices:    logFilterChoices,
 		}, handler.countLogs),
 		Define(Endpoint{
 			Name:        "list_log_levels",
@@ -162,14 +179,14 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 			ReadOnly:    true,
 			Transports:  TransportUI,
 		}, handler.listLogProjects),
-		// The logs list: chosen lines (up to services.MaxActionLogs); not for
-		// agents, whose logs are for reading.
+		// The logs list: chosen lines; not for agents, whose logs are for reading.
 		Define(Endpoint{
 			Name:        "delete_logs",
 			Description: "Delete the chosen logs; logs deleted meanwhile are skipped. Admins only.",
 			Transports:  TransportUI,
 			Destructive: true,
 			Admin:       true,
+			MaxIDs:      services.MaxActionLogs,
 		}, handler.deleteLogs),
 		Define(Endpoint{
 			Name:        "get_storage",
@@ -215,7 +232,7 @@ func Endpoints(projects config.ProjectList, all *services.All) []Endpoint {
 		}, handler.getEventPayload),
 		Define(Endpoint{
 			Name:        "list_trace",
-			Description: "Events (without payloads) and logs of one trace, up to 100 of each.",
+			Description: fmt.Sprintf("Events (without payloads) and logs of one trace, up to %d of each.", MaxLimit),
 			ReadOnly:    true,
 			Transports:  TransportREST,
 		}, handler.listTrace),

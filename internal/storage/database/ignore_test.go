@@ -16,7 +16,7 @@ import (
 func ignore(t *testing.T, database *Store, issueID string, bound store.IgnoreBound) store.Issue {
 	t.Helper()
 
-	issues, err := database.IgnoreIssues(context.Background(), []string{issueID}, bound, store.Actor{Name: "admin", Source: store.SourceUI})
+	issues, err := database.SetIssuesStatus(context.Background(), []string{issueID}, store.StatusIgnored, bound, store.Actor{Name: "admin", Source: store.SourceUI})
 
 	if err != nil {
 		t.Fatal(err)
@@ -207,14 +207,14 @@ func TestIgnoreBoundsEnd(t *testing.T) {
 	for _, status := range []string{store.StatusResolved, store.StatusUnresolved} {
 		ignore(t, database, other.IssueID, store.IgnoreBound{For: time.Hour, Events: 10})
 
-		issues, err := database.SetIssuesStatus(ctx, []string{other.IssueID}, status, store.Actor{Source: store.SourceAPI})
+		issues, err := database.SetIssuesStatus(ctx, []string{other.IssueID}, status, store.IgnoreBound{}, store.Actor{Source: store.SourceAPI})
 
 		if err != nil || issues[0].IgnoredUntil != nil || issues[0].IgnoredUntilCount != 0 {
 			t.Fatalf("%s kept the bound: %+v %v", status, issues, err)
 		}
 	}
 
-	if _, err := database.IgnoreIssues(ctx, []string{other.IssueID}, store.IgnoreBound{Events: store.MaxIgnoreEvents + 1}, store.Actor{}); err == nil {
+	if _, err := database.SetIssuesStatus(ctx, []string{other.IssueID}, store.StatusIgnored, store.IgnoreBound{Events: store.MaxIgnoreEvents + 1}, store.Actor{}); err == nil {
 		t.Fatal("a bound over the most events was taken")
 	}
 }
@@ -233,7 +233,7 @@ func TestStatusChangeAfterIgnoreTime(t *testing.T) {
 	ignore(t, database, result.IssueID, store.IgnoreBound{For: time.Hour})
 	now = start.Add(3 * time.Hour)
 
-	if _, err := database.SetIssuesStatus(ctx, []string{result.IssueID}, store.StatusResolved, store.Actor{Source: store.SourceAPI}); err != nil {
+	if _, err := database.SetIssuesStatus(ctx, []string{result.IssueID}, store.StatusResolved, store.IgnoreBound{}, store.Actor{Source: store.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 

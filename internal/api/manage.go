@@ -7,6 +7,7 @@ import (
 
 	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/services"
+	"github.com/devforth/exceptic/internal/storage/projects"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
@@ -152,11 +153,7 @@ type userAccess struct {
 // userView is user as viewer sees them.
 func (handler *handlers) userView(viewer, user store.User) userOutput {
 	shown := user.ProjectAccess().Shown(viewer.ProjectAccess())
-	access := userAccess{AllProjects: shown.All(), ProjectIDs: []int{}, Projects: []string{}}
-
-	for _, id := range shown.ProjectIDs {
-		access.ProjectIDs, access.Projects = append(access.ProjectIDs, id), append(access.Projects, handler.projectName(id))
-	}
+	access := userAccess{AllProjects: shown.All(), ProjectIDs: append([]int{}, shown.ProjectIDs...), Projects: handler.projectNamesOf(shown.ProjectIDs)}
 
 	return userOutput{
 		userAccess: access,
@@ -342,10 +339,8 @@ func (handler *handlers) findProject(ctx context.Context, call Call, nameOrID st
 }
 
 func (handler *handlers) settings(call Call, project store.Project) projectSettings {
-	shown := config.Project{ID: project.ID, Name: project.Name, PublicKey: project.PublicKey, LogLevels: project.LogLevels}
-
 	return projectSettings{
-		projectView: handler.projectView(call, shown), Color: project.Color, ShownColor: handler.services.Projects.Color(project), DiskShare: project.Share(),
+		projectView: handler.projectView(call, projects.ConfigOf(project)), Color: project.Color, ShownColor: handler.services.Projects.Color(project), DiskShare: project.Share(),
 		AllowedOrigins: append([]string{}, project.AllowedOrigins...),
 	}
 }
@@ -388,24 +383,13 @@ type projectSetup struct {
 	// stored before first requests were recorded.
 	ConnectedAt *time.Time `json:"connected_at"`
 	// Received: the project has stored an error or a log.
-	Received  bool          `json:"received"`
-	Platforms []sdkPlatform `json:"platforms"`
+	Received  bool                `json:"received"`
+	Platforms []services.SDKSetup `json:"platforms"`
 	// Paused: what its apps send is answered but not stored.
 	Paused bool `json:"paused"`
 	// KeyChangedAt is when the DSN was last reset; null before the first reset (CreatedAt then).
 	KeyChangedAt *time.Time `json:"key_changed_at"`
 	CreatedAt    time.Time  `json:"created_at"`
-}
-
-type sdkPlatform struct {
-	ID      string `json:"id"`
-	Label   string `json:"label"`
-	Install string `json:"install"`
-	Where   string `json:"where"`
-	Init    string `json:"init"`
-	Test    string `json:"test"`
-	// AgentPrompt asks a coding agent to do the same.
-	AgentPrompt string `json:"agent_prompt"`
 }
 
 func (handler *handlers) getProjectSetup(ctx context.Context, call Call, input projectIDInput) (projectSetup, error) {
@@ -425,18 +409,13 @@ func (handler *handlers) getProjectSetup(ctx context.Context, call Call, input p
 		return projectSetup{}, err
 	}
 
-	project, _ := handler.projects.List().ByID(input.Project)
+	shown := projects.ConfigOf(stored)
 	setup := projectSetup{
-		ID: project.ID, Name: project.Name, DSN: project.DSN(call.Address),
-		Connected: contact.Connected, ConnectedAt: contact.ConnectedAt, Received: contact.Received, Platforms: []sdkPlatform{},
+		ID: shown.ID, Name: shown.Name, DSN: shown.DSN(call.Address),
+		Connected: contact.Connected, ConnectedAt: contact.ConnectedAt, Received: contact.Received,
 		KeyChangedAt: stored.KeyChangedAt, CreatedAt: stored.CreatedAt, Paused: stored.Paused,
 	}
-
-	for _, sdk := range services.SDKSetups(setup.DSN) {
-		setup.Platforms = append(setup.Platforms, sdkPlatform{
-			ID: sdk.Platform, Label: sdk.Label, Install: sdk.Install, Where: sdk.Where, Init: sdk.Init, Test: sdk.Test, AgentPrompt: sdk.AgentPrompt,
-		})
-	}
+	setup.Platforms = services.SDKSetups(setup.DSN)
 
 	return setup, err
 }
@@ -505,8 +484,8 @@ func (handler *handlers) createProject(ctx context.Context, call Call, input cre
 }
 
 type updateProjectInput struct {
-	Project string  `json:"project" jsonschema:"Project name or ID."`
-	Name    *string `json:"name,omitempty" jsonschema:"A new name."`
+	projectInput
+	Name *string `json:"name,omitempty" jsonschema:"A new name."`
 	projectFields
 }
 
@@ -641,9 +620,9 @@ type userInput struct {
 }
 
 type updateUserInput struct {
-	UserID string  `json:"user_id" jsonschema:"id from list_users."`
-	Name   *string `json:"name,omitempty" jsonschema:"Display name."`
-	Role   *string `json:"role,omitempty" jsonschema:"The role."`
+	userInput
+	Name *string `json:"name,omitempty" jsonschema:"Display name."`
+	Role *string `json:"role,omitempty" jsonschema:"The role."`
 	accessFields
 }
 
@@ -735,7 +714,7 @@ func (handler *handlers) resetProjectKey(ctx context.Context, call Call, input p
 
 	if after, err := handler.services.Projects.Get(ctx, call.Access(), input.Project); err == nil {
 		dsn := func(project store.Project) map[string]string {
-			return map[string]string{"dsn": config.Project{ID: project.ID, PublicKey: project.PublicKey}.DSN(call.Address)}
+			return map[string]string{"dsn": projects.ConfigOf(project).DSN(call.Address)}
 		}
 
 		handler.audit(ctx, call, projectChange(store.AuditResetKey, after, dsn(before), dsn(after)))
@@ -745,37 +724,26 @@ func (handler *handlers) resetProjectKey(ctx context.Context, call Call, input p
 }
 
 type setProjectActiveInput struct {
-	Project string `json:"project" jsonschema:"Project name or ID."`
-	Active  bool   `json:"active" jsonschema:"false pauses recording, true resumes it."`
+	projectInput
+	Active bool `json:"active" jsonschema:"false pauses recording, true resumes it."`
 }
 
 // setProjectActive pauses or resumes recording a project.
 func (handler *handlers) setProjectActive(ctx context.Context, call Call, input setProjectActiveInput) (projectView, error) {
-	project, err := handler.services.Projects.Find(call.Access(), input.Project)
+	stored, err := handler.findProject(ctx, call, input.Project)
 
 	if err != nil {
 		return projectView{}, err
 	}
 
-	stored, err := handler.services.Projects.Get(ctx, call.Access(), project.ID)
-
-	if err != nil {
+	if err := handler.services.Projects.SetPaused(ctx, call.Access(), stored.ID, !input.Active); err != nil {
 		return projectView{}, err
 	}
 
-	if err := handler.services.Projects.SetPaused(ctx, call.Access(), project.ID, !input.Active); err != nil {
-		return projectView{}, err
-	}
+	handler.audit(ctx, call, projectChange(pauseAction(input.Active), stored, map[string]bool{"paused": stored.Paused}, map[string]bool{"paused": !input.Active}))
 
-	action := store.AuditResume
+	shown := projects.ConfigOf(stored)
+	shown.Paused = !input.Active
 
-	if !input.Active {
-		action = store.AuditPause
-	}
-
-	handler.audit(ctx, call, projectChange(action, stored, map[string]bool{"paused": stored.Paused}, map[string]bool{"paused": !input.Active}))
-
-	project, _ = handler.projects.List().ByID(project.ID)
-
-	return handler.projectView(call, project), nil
+	return handler.projectView(call, shown), nil
 }

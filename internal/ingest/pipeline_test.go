@@ -123,7 +123,7 @@ func TestPipelineStoresEnvelopes(t *testing.T) {
 		t.Fatal(issues, err)
 	}
 
-	if _, err := database.SetIssuesStatus(context.Background(), []string{issues[0].ID}, store.StatusResolved, store.Actor{Source: store.SourceAPI}); err != nil {
+	if _, err := database.SetIssuesStatus(context.Background(), []string{issues[0].ID}, store.StatusResolved, store.IgnoreBound{}, store.Actor{Source: store.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 

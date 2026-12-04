@@ -79,7 +79,7 @@ func verifiedStep(destination store.Destination) EmailStep {
 // FindDestination is the destination of an address entered before; ok is
 // false when it was never entered.
 func (verification *Verification) FindDestination(ctx context.Context, address string) (destination store.Destination, ok bool, err error) {
-	destination, err = verification.store.FindEmailDestination(ctx, strings.ToLower(strings.TrimSpace(address)))
+	destination, err = verification.store.FindEmailDestination(ctx, address)
 
 	if errors.Is(err, store.ErrNotFound) {
 		return destination, false, nil

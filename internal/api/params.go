@@ -26,10 +26,34 @@ type Page[T any] struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
+// cursorInput is the cursor of a list input.
+type cursorInput struct {
+	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page."`
+}
+
+// offsetPage is a page of rows read with one extra row past limit at
+// offset, which tells whether there is a next one.
+func offsetPage[R, T any](rows []R, offset, limit int, view func(R) T) Page[T] {
+	output := Page[T]{Items: []T{}}
+	rows, more := store.Page(rows, limit)
+
+	for _, row := range rows {
+		output.Items = append(output.Items, view(row))
+	}
+
+	if more {
+		output.NextCursor = strconv.Itoa(offset + limit)
+	}
+
+	return output
+}
+
 // pageLimit is the page size of a limit the schema has checked.
 func pageLimit(limit int) int {
 	return cmp.Or(limit, DefaultLimit)
 }
+
+var errInvalidCursor = Invalid("invalid cursor: pass next_cursor of the previous page")
 
 // Cursors are plain numbers: an offset for issues and projects (sorted by
 // fields that change) and deliveries, the last ID seen for events and logs
@@ -42,7 +66,7 @@ func parseCursor(cursor string) (int64, error) {
 	value, err := strconv.ParseInt(cursor, 10, 64)
 
 	if err != nil || value < 0 {
-		return 0, Invalid("invalid cursor: pass next_cursor of the previous page")
+		return 0, errInvalidCursor
 	}
 
 	return value, nil
@@ -52,8 +76,12 @@ func parseCursor(cursor string) (int64, error) {
 func parseOffset(cursor string) (int, error) {
 	offset, err := parseCursor(cursor)
 
-	if err != nil || offset > store.MaxOffset {
-		return 0, Invalid("invalid cursor: pass next_cursor of the previous page")
+	if err != nil {
+		return 0, err
+	}
+
+	if offset > store.MaxOffset {
+		return 0, errInvalidCursor
 	}
 
 	return int(offset), nil
@@ -93,13 +121,28 @@ func (handler *handlers) projectsField(call Call, field string, namesOrIDs []str
 	}
 
 	problem := strings.Replace(reason.Text, "not found: project", "unknown project", 1)
-	input, _ := problemsError(map[string]string{field: problem}).(InputError)
+	input := fieldError(0, field, problem)
 
 	if errors.Is(reason, services.ErrHidden) {
 		input.status, input.hidden = http.StatusForbidden, true
 	}
 
 	return nil, input
+}
+
+// rangeFilter reads a list's projects and its since/until times.
+func (handler *handlers) rangeFilter(call Call, projects []string, since, until string) (ids []int, from, to time.Time, err error) {
+	if ids, err = handler.projectIDs(call, projects); err != nil {
+		return nil, from, to, err
+	}
+
+	if from, err = parseTime("since", since); err != nil {
+		return nil, from, to, err
+	}
+
+	to, err = parseTime("until", until)
+
+	return ids, from, to, err
 }
 
 func parseTime(name, value string) (time.Time, error) {

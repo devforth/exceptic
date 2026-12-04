@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/devforth/exceptic/internal/platform/config"
-	"github.com/devforth/exceptic/internal/services"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
@@ -24,10 +23,10 @@ type logFiltersInput struct {
 type listLogsInput struct {
 	logFiltersInput
 
-	Limit  int    `json:"limit,omitempty" jsonschema:"Logs per page."`
-	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page."`
-	Offset int    `json:"offset,omitempty" jsonschema:"Logs to skip, newest first, for numbered pages; next_cursor is faster. Not with cursor."`
-	FromID int64  `json:"from_id,omitempty" jsonschema:"Only logs with this ID or a greater one."`
+	Limit int `json:"limit,omitempty" jsonschema:"Logs per page."`
+	cursorInput
+	Offset int   `json:"offset,omitempty" jsonschema:"Logs to skip, newest first, for numbered pages; next_cursor is faster. Not with cursor."`
+	FromID int64 `json:"from_id,omitempty" jsonschema:"Only logs with this ID or a greater one."`
 }
 
 // searchOutput says that a log search stopped at its time limit.
@@ -110,7 +109,7 @@ func (handler *handlers) listLogs(ctx context.Context, call Call, input listLogs
 
 	for _, record := range logs {
 		item := logOutput{
-			ID: record.ID, Time: record.Timestamp, Project: handler.projectName(record.ProjectID), Level: record.Level,
+			ID: record.ID, Time: record.Timestamp, Project: handler.services.Projects.Name(record.ProjectID), Level: record.Level,
 			Body: call.Text(record.Body), TraceID: call.TraceID(record.TraceID),
 		}
 
@@ -144,13 +143,6 @@ type deletedLogsOutput struct {
 
 // deleteLogs deletes the chosen logs; services.Logs checks the role.
 func (handler *handlers) deleteLogs(ctx context.Context, call Call, input deleteLogsInput) (deletedLogsOutput, error) {
-	switch {
-	case len(input.LogIDs) == 0:
-		return deletedLogsOutput{}, Invalid("pass log_ids")
-	case len(input.LogIDs) > services.MaxActionLogs:
-		return deletedLogsOutput{}, Invalid("at most %d logs at once", services.MaxActionLogs)
-	}
-
 	deleted, err := handler.services.Logs.Delete(ctx, call.Access(), call.Viewer, input.LogIDs)
 	handler.audit(ctx, call, logChanges(deleted)...)
 
@@ -205,15 +197,7 @@ func (handler *handlers) logFilter(call Call, input logFiltersInput) (store.LogF
 
 	var err error
 
-	if filter.ProjectIDs, err = handler.projectIDs(call, input.Project); err != nil {
-		return filter, err
-	}
-
-	if filter.Since, err = parseTime("since", input.Since); err != nil {
-		return filter, err
-	}
-
-	filter.Until, err = parseTime("until", input.Until)
+	filter.ProjectIDs, filter.Since, filter.Until, err = handler.rangeFilter(call, input.Project, input.Since, input.Until)
 
 	return filter, err
 }

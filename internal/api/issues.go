@@ -30,9 +30,9 @@ type issueFiltersInput struct {
 type listIssuesInput struct {
 	issueFiltersInput
 
-	Sort   string `json:"sort,omitempty" jsonschema:"Order, last_seen by default: a field newest or most first, with _asc the reverse; project A to Z, project_desc the reverse."`
-	Limit  int    `json:"limit,omitempty" jsonschema:"Issues per page."`
-	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page."`
+	Sort  string `json:"sort,omitempty" jsonschema:"Order, last_seen by default: a field newest or most first, with _asc the reverse; project A to Z, project_desc the reverse."`
+	Limit int    `json:"limit,omitempty" jsonschema:"Issues per page."`
+	cursorInput
 }
 
 // statusFilters are the values of list_issues' status: "all" lists every status.
@@ -63,7 +63,7 @@ type issueOutput struct {
 
 func (handler *handlers) issueOutput(call Call, issue store.Issue) issueOutput {
 	output := issueOutput{
-		ID: issue.ID, Project: handler.projectName(issue.ProjectID), Title: call.Text(issue.Title), Location: call.Text(issue.Culprit),
+		ID: issue.ID, Project: handler.services.Projects.Name(issue.ProjectID), Title: call.Text(issue.Title), Location: call.Text(issue.Culprit),
 		Level: issue.Level, Status: issue.Status, EventCount: issue.EventCount, NotStored: issue.NotStored, StoredEvents: issue.Stored, FirstSeen: issue.FirstSeen, LastSeen: issue.LastSeen, ResolvedAt: issue.ResolvedAt,
 		IgnoredUntil: issue.IgnoredUntil, IgnoreEventsLeft: issue.IgnoreEventsLeft(),
 	}
@@ -75,13 +75,6 @@ func (handler *handlers) issueOutput(call Call, issue store.Issue) issueOutput {
 	return output
 }
 
-// projectName is empty for data of a deleted project.
-func (handler *handlers) projectName(projectID int) string {
-	project, _ := handler.projects.List().ByID(projectID)
-
-	return project.Name
-}
-
 // visibleProjects are the projects the call sees: names and IDs of the
 // others are unknown to it, as those of projects that do not exist.
 func (handler *handlers) visibleProjects(call Call) config.Projects {
@@ -89,11 +82,10 @@ func (handler *handlers) visibleProjects(call Call) config.Projects {
 }
 
 func (handler *handlers) listIssues(ctx context.Context, call Call, input listIssuesInput) (Page[issueOutput], error) {
-	output := Page[issueOutput]{Items: []issueOutput{}}
 	filter, err := handler.issueFilter(call, input)
 
 	if err != nil {
-		return output, err
+		return Page[issueOutput]{}, err
 	}
 
 	limit := filter.Limit
@@ -101,20 +93,12 @@ func (handler *handlers) listIssues(ctx context.Context, call Call, input listIs
 	issues, err := handler.services.Issues.List(ctx, call.Access(), filter)
 
 	if err != nil {
-		return output, err
+		return Page[issueOutput]{}, err
 	}
 
-	issues, more := store.Page(issues, limit)
-
-	for _, issue := range issues {
-		output.Items = append(output.Items, handler.issueOutput(call, issue))
-	}
-
-	if more {
-		output.NextCursor = strconv.Itoa(filter.Offset + limit)
-	}
-
-	return output, nil
+	return offsetPage(issues, filter.Offset, limit, func(issue store.Issue) issueOutput {
+		return handler.issueOutput(call, issue)
+	}), nil
 }
 
 func (handler *handlers) countIssues(ctx context.Context, call Call, input issueFiltersInput) (countOutput, error) {
@@ -164,7 +148,7 @@ func (handler *handlers) issueFilter(call Call, input listIssuesInput) (store.Is
 
 	var err error
 
-	if filter.ProjectIDs, err = handler.projectIDs(call, input.Project); err != nil {
+	if filter.ProjectIDs, filter.SeenSince, filter.SeenUntil, err = handler.rangeFilter(call, input.Project, input.Since, input.Until); err != nil {
 		return filter, err
 	}
 
@@ -177,15 +161,6 @@ func (handler *handlers) issueFilter(call Call, input listIssuesInput) (store.Is
 	}
 
 	filter.Levels = input.Level
-
-	if filter.SeenSince, err = parseTime("since", input.Since); err != nil {
-		return filter, err
-	}
-
-	if filter.SeenUntil, err = parseTime("until", input.Until); err != nil {
-		return filter, err
-	}
-
 	filter.Limit = pageLimit(input.Limit)
 	filter.Offset, err = parseOffset(input.Cursor)
 
@@ -220,7 +195,7 @@ func (handler *handlers) getIssue(ctx context.Context, call Call, input getIssue
 }
 
 type getEventInput struct {
-	Project string `json:"project" jsonschema:"Project name or ID."`
+	projectInput
 	EventID string `json:"event_id" jsonschema:"Event ID: 32 hex characters, with or without dashes."`
 }
 
@@ -306,15 +281,15 @@ func (handler *handlers) describe(ctx context.Context, call Call, issue store.Is
 		ids = append(ids, fmt.Sprintf("Related logs: the %d most recent matches; use filtered list_logs for more.", relatedLogsLimit))
 	}
 
-	input := services.AgentInput(handler.projectName(issue.ProjectID), issue, parsed, logs, related.FromRequest)
+	prompt := services.AgentPrompt(handler.services.Projects.Name(issue.ProjectID), issue, parsed, logs, related.FromRequest)
 
-	return Text(strings.Join(ids, "\n") + "\n\n" + agentprompt.Build(input)), nil
+	return Text(strings.Join(ids, "\n") + "\n\n" + prompt), nil
 }
 
 type listIssueEventsInput struct {
 	IssueID string `json:"issue_id" jsonschema:"Issue ID."`
 	Limit   int    `json:"limit,omitempty" jsonschema:"Events per page."`
-	Cursor  string `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page."`
+	cursorInput
 }
 
 type eventOutput struct {
@@ -372,7 +347,7 @@ func (handler *handlers) listIssueEvents(ctx context.Context, call Call, input l
 }
 
 type issueIDsInput struct {
-	IssueIDs []string `json:"issue_ids" jsonschema:"1 to 100 known issue IDs. Duplicates are handled once."`
+	IssueIDs []string `json:"issue_ids" jsonschema:"Known issue IDs. Duplicates are handled once."`
 }
 
 type issueBatchOutput struct {
@@ -406,7 +381,7 @@ func (handler *handlers) batchOutput(call Call, ids []string, issues []store.Iss
 }
 
 func (handler *handlers) getIssues(ctx context.Context, call Call, input issueIDsInput) (issueBatchOutput, error) {
-	ids, err := store.NormalizeIssueIDs(input.IssueIDs)
+	ids, err := store.NormalizeIssueIDs(input.IssueIDs, store.MaxIssueBatch)
 
 	if err != nil {
 		return issueBatchOutput{}, Invalid("%s", err)
@@ -438,7 +413,7 @@ func (input ignoreBoundInput) bound() (store.IgnoreBound, error) {
 }
 
 type updateIssueStatusInput struct {
-	IssueIDs []string `json:"issue_ids" jsonschema:"1 to 100 issue IDs; one ID for a single issue."`
+	IssueIDs []string `json:"issue_ids" jsonschema:"Issue IDs; one ID for a single issue."`
 	Status   string   `json:"status" jsonschema:"The status of every issue in the call."`
 	ignoreBoundInput
 }
@@ -447,7 +422,7 @@ type updateIssueStatusInput struct {
 // issue outside the call's projects is forbidden, a missing one not found).
 // The change is recorded in the issues' history with the call's actor.
 func (handler *handlers) updateIssueStatus(ctx context.Context, call Call, input updateIssueStatusInput) (issueBatchOutput, error) {
-	ids, err := store.NormalizeIssueIDs(input.IssueIDs)
+	ids, err := store.NormalizeIssueIDs(input.IssueIDs, store.MaxIssueBatch)
 
 	if err != nil {
 		return issueBatchOutput{}, Invalid("%s", err)
@@ -466,10 +441,6 @@ func (handler *handlers) updateIssueStatus(ctx context.Context, call Call, input
 	}
 
 	issues, err := handler.services.Issues.SetStatus(ctx, call.Access(), ids, input.Status, bound, call.Actor)
-
-	if errors.Is(err, services.ErrBoundWithoutIgnore) {
-		return issueBatchOutput{}, Invalid("%s", err)
-	}
 
 	if err != nil {
 		return issueBatchOutput{}, err
@@ -519,16 +490,13 @@ type appliedOutput struct {
 // applyIssueAction runs an action of the issue list or page for the
 // viewer; deleting needs an admin, which services.Issues checks.
 func (handler *handlers) applyIssueAction(ctx context.Context, call Call, input applyIssueActionInput) (appliedOutput, error) {
-	ids := slices.Compact(slices.Sorted(slices.Values(input.IssueIDs)))
+	ids, err := store.NormalizeIssueIDs(input.IssueIDs, services.MaxActionIssues)
 
-	switch {
-	case len(ids) == 0:
-		return appliedOutput{}, Invalid("no issues given")
-	case len(ids) > services.MaxActionIssues:
-		return appliedOutput{}, Invalid("at most %d issues at once", services.MaxActionIssues)
-	case slices.ContainsFunc(ids, func(id string) bool { return !store.ValidID(id) }):
-		return appliedOutput{}, Invalid("invalid issue id")
+	if err != nil {
+		return appliedOutput{}, Invalid("%s", err)
 	}
+
+	slices.Sort(ids) // the same batches and audit order whatever the selection's
 
 	bound, err := input.bound()
 
@@ -549,14 +517,11 @@ func (handler *handlers) applyIssueAction(ctx context.Context, call Call, input 
 		handler.audit(ctx, call, issueChanges(before, after, input.Action == services.ActionDelete)...)
 	}
 
-	if err != nil {
-		switch {
-		case errors.Is(err, services.ErrUnknownAction):
-			return appliedOutput{}, Invalid("unknown action %q", input.Action)
-		case errors.Is(err, services.ErrBoundWithoutIgnore):
-			return appliedOutput{}, Invalid("%s", err)
-		}
+	if errors.Is(err, services.ErrUnknownAction) {
+		return appliedOutput{}, Invalid("unknown action %q", input.Action)
+	}
 
+	if err != nil {
 		return appliedOutput{}, err
 	}
 

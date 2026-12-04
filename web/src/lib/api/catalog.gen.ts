@@ -16,7 +16,7 @@ export interface Endpoints {
 			/** What to do with the issues. */
 			action: 'resolve' | 'ignore' | 'reopen' | 'delete';
 			/** The issues; issues deleted meanwhile are skipped. */
-			issue_ids: string[] | null;
+			issue_ids: string[];
 			/** With ignore only: unresolved again after this time. */
 			ignore_for?: '' | '1h' | '24h' | '7d' | '30d';
 			/** With ignore only: unresolved again once it happens this many more times. */
@@ -244,7 +244,7 @@ export interface Endpoints {
 	delete_logs: {
 		in: {
 			/** The logs to delete; logs deleted meanwhile are skipped. */
-			log_ids: number[] | null;
+			log_ids: number[];
 		};
 		out: {
 			deleted: number;
@@ -620,6 +620,8 @@ export interface Endpoints {
 			files: string;
 			cleanup_start_percent: number;
 			cleanup_stop_percent: number;
+			other_bytes: number;
+			other: string;
 			projects: ({
 				id: number;
 				name: string;
@@ -639,8 +641,6 @@ export interface Endpoints {
 					errors?: IsoTime | null;
 				};
 			})[] | null;
-			other_bytes: number;
-			other: string;
 		};
 	};
 	get_user: {

@@ -158,7 +158,7 @@ func open(engine kv.Engine) (*Store, error) {
 	schema := kv.NewSchema()
 	formatKey := schema.Reserve(formatName)
 	database := &Store{schema: schema, collections: defineCollections(schema), formatKey: formatKey, closedKey: schema.Reserve("closed"), olderKey: schema.Reserve("older_events"), issueStaleKey: schema.Reserve(issueStaleName), now: time.Now, messageStart: map[string]uint64{},
-		goneProjects: map[int]bool{}, contacted: map[int]time.Time{}, inboxProjects: map[int]int64{}, inboxMemory: map[int]int64{}, cleanupWake: make(chan struct{}, 1),
+		goneProjects: map[int]bool{}, inboxProjects: map[int]int64{}, inboxMemory: map[int]int64{}, cleanupWake: make(chan struct{}, 1),
 		compactionWake: make(chan struct{}, 1), purgeWake: make(chan struct{}, 1), ending: make(chan struct{}), memory: memoryInbox{entries: map[uint64]inboxRecord{}, ready: make(chan struct{}, 1)}}
 	database.orphansSweptAt.Store(database.now().UnixNano())
 

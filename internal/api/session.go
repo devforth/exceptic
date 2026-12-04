@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/devforth/exceptic/internal/services"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
@@ -23,24 +24,10 @@ type sessionOutput struct {
 	Theme string `json:"theme"`
 }
 
+// storageOutput is services.Storage with each project's part as the web app reads it.
 type storageOutput struct {
-	// Used is the data the database holds, as the cleanup measures it.
-	UsedBytes  int64  `json:"used_bytes"`
-	Used       string `json:"used"`
-	LimitBytes int64  `json:"limit_bytes"`
-	Limit      string `json:"limit"`
-	Percent    int    `json:"percent"`
-	// Files is what the files take: also the ingest queue, the write journal
-	// and deleted records until their next compaction.
-	FilesBytes int64  `json:"files_bytes"`
-	Files      string `json:"files"`
-	// The cleanup starts at CleanupStartPercent of the limit and deletes down to CleanupStopPercent.
-	CleanupStartPercent int `json:"cleanup_start_percent"`
-	CleanupStopPercent  int `json:"cleanup_stop_percent"`
-	// Projects are each project's part of Used, in list order; Other is the rest.
-	Projects   []projectStorage `json:"projects"`
-	OtherBytes int64            `json:"other_bytes"`
-	Other      string           `json:"other"`
+	services.Storage
+	Projects []projectStorage `json:"projects"`
 }
 
 type projectStorage struct {
@@ -111,12 +98,7 @@ func (handler *handlers) getStorage(ctx context.Context, call Call, input storag
 	}
 
 	storage, err := handler.services.Projects.Storage(ctx, call.Access(), only)
-	output := storageOutput{
-		UsedBytes: storage.UsedBytes, Used: storage.Used, LimitBytes: storage.LimitBytes, Limit: storage.Limit,
-		Percent: storage.Percent, FilesBytes: storage.FilesBytes, Files: storage.Files,
-		CleanupStartPercent: storage.CleanupStartPercent, CleanupStopPercent: storage.CleanupStopPercent,
-		Projects: []projectStorage{}, OtherBytes: storage.OtherBytes, Other: storage.Other,
-	}
+	output := storageOutput{Storage: storage, Projects: []projectStorage{}}
 
 	for _, project := range storage.Projects {
 		output.Projects = append(output.Projects, projectStorage{
