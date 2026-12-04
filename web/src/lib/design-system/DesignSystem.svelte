@@ -1729,10 +1729,10 @@ Every component with its variants, on sample data. Served only by the dev server
 
 	<Section title="Status page">
 		<div class="rounded-card border border-dashed border-border">
-			<StatusPage />
+			<StatusPage tabTitle={false} />
 		</div>
 		<div class="rounded-card border border-dashed border-border">
-			<StatusPage status={403} detail="issue k3x9q2mf is not in your projects" />
+			<StatusPage status={403} detail="issue k3x9q2mf is not in your projects" tabTitle={false} />
 		</div>
 	</Section>
 </div>
