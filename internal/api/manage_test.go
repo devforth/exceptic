@@ -69,7 +69,7 @@ func TestToolsFollowTheRole(t *testing.T) {
 
 	// Never a tool: an endpoint MCP does not serve (the own password and
 	// minting MCP tokens are none, in any transport).
-	for _, endpoint := range api.Endpoints(nil, nil) {
+	for _, endpoint := range api.Endpoints(nil) {
 		if !endpoint.Serves(api.TransportMCP) && slices.Contains(admin, endpoint.Name) {
 			t.Errorf("%s offered to agents", endpoint.Name)
 		}

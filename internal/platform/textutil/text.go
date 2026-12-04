@@ -224,7 +224,7 @@ func isHexDigit(char byte) bool {
 }
 
 func isTokenByte(char byte) bool {
-	return char >= 'a' && char <= 'z' || isUpperOrDigit(char) || char == '_' || char == '-'
+	return isWordByte(char) || char == '-'
 }
 
 // TruncateRunes cuts text to at most limit characters (not bytes).

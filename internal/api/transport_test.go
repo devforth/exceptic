@@ -58,7 +58,7 @@ func TestAllowedFor(t *testing.T) {
 	}
 
 	// The catalog itself: nothing runs without a transport, nothing for admins runs for a user.
-	for _, endpoint := range append(Endpoints(nil, nil), fetchSkill) {
+	for _, endpoint := range append(Endpoints(nil), fetchSkill) {
 		for _, transport := range []Transport{TransportMCP, TransportUI} {
 			if endpoint.Admin && endpoint.AllowedFor(Call{Transport: transport, Viewer: user}) {
 				t.Errorf("%s runs for a user over %s", endpoint.Name, transport)
@@ -86,7 +86,7 @@ func TestDefineNeedsTransports(t *testing.T) {
 func TestEndpointNames(t *testing.T) {
 	name := regexp.MustCompile(`^[a-z][a-z_]*$`)
 
-	for _, endpoint := range append(Endpoints(nil, nil), fetchSkill) {
+	for _, endpoint := range append(Endpoints(nil), fetchSkill) {
 		isPlain := slices.ContainsFunc(PlainRequests, func(request PlainRequest) bool { return request.Name == endpoint.Name })
 
 		if !name.MatchString(endpoint.Name) || endpoint.Name == "envelope" || isPlain {
@@ -144,7 +144,7 @@ func (failingSessions) User(*http.Request) (store.User, error) {
 // A session that cannot be checked is a server error, not a logout: a 401
 // would send the browser to the login again and again.
 func TestUISessionCheckFails(t *testing.T) {
-	handler := NewUI(slog.New(slog.DiscardHandler), Endpoints(nil, nil), nil, failingSessions{}, "", config.Proxies{})
+	handler := NewUI(slog.New(slog.DiscardHandler), Endpoints(nil), nil, failingSessions{}, "", config.Proxies{})
 	router := http.NewServeMux()
 	handler.Register(router, func(next http.Handler) http.Handler { return next })
 
@@ -164,7 +164,7 @@ func TestUIPlainRequests(t *testing.T) {
 
 		w.WriteHeader(http.StatusNoContent)
 	})
-	handler := NewUI(slog.New(slog.DiscardHandler), Endpoints(nil, nil), map[string]http.Handler{"login": login}, failingSessions{}, "", config.Proxies{})
+	handler := NewUI(slog.New(slog.DiscardHandler), Endpoints(nil), map[string]http.Handler{"login": login}, failingSessions{}, "", config.Proxies{})
 
 	send := func(protect func(http.Handler) http.Handler, method, contentType, origin string) *httptest.ResponseRecorder {
 		router := http.NewServeMux()

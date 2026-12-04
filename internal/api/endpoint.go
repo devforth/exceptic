@@ -157,7 +157,7 @@ func (call Call) TraceID(value string) string {
 type Text string
 
 // Define binds a handler to its endpoint; the input schema comes from In,
-// with Choices and the bounds of a "limit" (a page size), a "disk_share" and an
+// with Choices, MaxIDs and the bounds of a "limit" (a page size), a "disk_share" and an
 // "ignore_until_events". It panics on an
 // endpoint without transports or an input the schema cannot describe,
 // programming errors found at startup.

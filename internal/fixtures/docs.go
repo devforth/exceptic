@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -83,17 +82,6 @@ func DocValues(t testing.TB, document string, values ...DocValue) {
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// Thousands writes a number as the documents do, 10000 as 10,000.
-func Thousands(number int) string {
-	text := strconv.Itoa(number)
-
-	for index := len(text) - 3; index > 0; index -= 3 {
-		text = text[:index] + "," + text[index:]
-	}
-
-	return text
 }
 
 // Root is the repository's root, found relative to this file.

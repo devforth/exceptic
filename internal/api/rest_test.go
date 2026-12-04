@@ -225,7 +225,7 @@ func TestAccessControl(t *testing.T) {
 func TestRoutesFollowTheCatalog(t *testing.T) {
 	server := newRESTServer(t)
 
-	for _, endpoint := range api.Endpoints(nil, nil) {
+	for _, endpoint := range api.Endpoints(nil) {
 		if !endpoint.Serves(api.TransportREST) {
 			_, path, _ := strings.Cut(api.Route(api.TransportREST, endpoint), " ")
 

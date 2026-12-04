@@ -10,6 +10,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"hash/maphash"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -72,6 +73,8 @@ type loginLimiter struct {
 	byEmail      loginCounter
 	byWide       loginCounter // an IPv6 /48
 	overflow     loginCounter // one key: the attempts of networks and emails past maxLimiterKeys
+	byEmailShare loginCounter // emails past maxLimiterKeys, in emailShares buckets
+	shareSeed    maphash.Seed
 	byDevice     loginCounter // a network and an email, for known devices
 	byKnownEmail loginCounter // known-device attempts at an email
 	blockLogged  loginCounter // a network and an email whose block is in the sign-in log
@@ -103,10 +106,15 @@ type loginCounter map[string]*loginWindowState
 // Known devices are counted apart, so their owners still log in.
 const maxLimiterKeys = 10_000
 
+// emailShares buckets count the emails past maxLimiterKeys, each up to
+// MaxLoginFailures, so a flood of made-up emails gives no more guesses at a
+// real one; the seed is random, so no email is chosen to share its bucket.
+const emailShares = 1024
+
 func newLoginLimiter(logger *slog.Logger) *loginLimiter {
 	return &loginLimiter{
 		logger: logger, byAddress: loginCounter{}, byEmail: loginCounter{}, byWide: loginCounter{}, overflow: loginCounter{},
-		byDevice: loginCounter{}, byKnownEmail: loginCounter{}, blockLogged: loginCounter{},
+		byEmailShare: loginCounter{}, shareSeed: maphash.MakeSeed(), byDevice: loginCounter{}, byKnownEmail: loginCounter{}, blockLogged: loginCounter{},
 	}
 }
 
@@ -182,6 +190,7 @@ type loginAttempt struct {
 	wideKey                  string // the IPv6 /48 it was counted in
 	wideCount                int
 	wideStart, overflowStart time.Time
+	emailShare               string // the bucket counting the email past maxLimiterKeys
 }
 
 // begin counts an attempt, or refuses it when its count is used up.
@@ -191,7 +200,7 @@ func (limiter *loginLimiter) begin(client netip.Addr, email string, knownDevice 
 
 	// Drop finished windows so the maps do not grow with every key ever seen.
 	if now.Sub(limiter.swept) >= time.Minute {
-		for _, counter := range []loginCounter{limiter.byAddress, limiter.byEmail, limiter.byWide, limiter.overflow, limiter.byDevice, limiter.byKnownEmail, limiter.blockLogged} {
+		for _, counter := range []loginCounter{limiter.byAddress, limiter.byEmail, limiter.byWide, limiter.overflow, limiter.byEmailShare, limiter.byDevice, limiter.byKnownEmail, limiter.blockLogged} {
 			counter.sweep(now)
 		}
 
@@ -220,6 +229,9 @@ func (limiter *loginLimiter) begin(client netip.Addr, email string, knownDevice 
 	wide := wideNetwork(client)
 	addressFull, emailFull := limiter.byAddress.full(attempt.addressKey), limiter.byEmail.full(attempt.email)
 
+	// Checked even with room again, so a freed key brings no fresh count in the bucket's window.
+	share := strconv.FormatUint(maphash.String(limiter.shareSeed, attempt.email)%emailShares, 10)
+
 	if addressFull || emailFull {
 		if limiter.fullWarned.IsZero() || now.Sub(limiter.fullWarned) >= LoginWindow {
 			limiter.fullWarned = now
@@ -233,6 +245,7 @@ func (limiter *loginLimiter) begin(client netip.Addr, email string, knownDevice 
 	}
 
 	if limiter.byAddress.count(attempt.addressKey, now) >= MaxLoginFailures || limiter.byEmail.count(attempt.email, now) >= MaxLoginFailures ||
+		limiter.byEmailShare.count(share, now) >= MaxLoginFailures ||
 		wide != "" && limiter.byWide.count(wide, now) >= maxWideNetworkFailures {
 		return attempt, false
 	}
@@ -254,7 +267,11 @@ func (limiter *loginLimiter) begin(client netip.Addr, email string, knownDevice 
 		attempt.addressStart = address.start
 	}
 
-	if !emailFull {
+	if emailFull {
+		attempt.emailShare = share
+		attempt.emailCount = limiter.byEmailShare.add(attempt.emailShare, now)
+		attempt.emailStart = limiter.byEmailShare[attempt.emailShare].start
+	} else {
 		attempt.emailCount = limiter.byEmail.add(attempt.email, now)
 		attempt.emailStart = limiter.byEmail[attempt.email].start
 	}
@@ -294,7 +311,12 @@ func (limiter *loginLimiter) succeeded(attempt loginAttempt) {
 		limiter.byAddress.forgive(attempt.addressKey, attempt.addressStart)
 	}
 
-	limiter.byEmail.forgive(attempt.email, attempt.emailStart)
+	if attempt.emailShare != "" {
+		limiter.byEmailShare.forgive(attempt.emailShare, attempt.emailStart)
+	} else {
+		limiter.byEmail.forgive(attempt.email, attempt.emailStart)
+	}
+
 	limiter.byWide.forgive(attempt.wideKey, attempt.wideStart)
 	limiter.overflow.forgive("", attempt.overflowStart)
 }
@@ -582,7 +604,7 @@ func (auth *Auth) failed(client netip.Addr, attempt loginAttempt) {
 		auth.logger.Warn("too many wrong passwords, address blocked", "client", client.String(), "attempts", MaxLoginFailures, "for", LoginWindow)
 	}
 
-	if attempt.emailCount == MaxLoginFailures {
+	if attempt.emailCount == MaxLoginFailures && attempt.emailShare == "" {
 		auth.logger.Warn("too many wrong passwords, email blocked for browsers that never logged in as it", "email", attempt.email, "client", client.String(), "attempts", MaxLoginFailures, "for", LoginWindow)
 	}
 
