@@ -87,6 +87,7 @@ func TestBuildLeavesOutSensitiveData(t *testing.T) {
 		"hunter2-secret", "query-token-value", "header-token-value", "cookie-value", "breadcrumb-key", "eyJhbGci", "4111111111111111", // credentials and data
 		"slackhooksecret", "telegram-bot-secret", "k3x9Q2mfZ8a7B6c5D4e3", // tokens in URL paths
 		"AAEhBOweik6ad9r_QXMENQjcrGbqCr4K-x4", "slackpoolsecret", // in paths printed without a scheme
+		gitHubToken[4:], gitHubFineGrained[11:], // GitHub tokens anywhere
 		"vars-value-must-not-leak", "extra-value-must-not-leak", // free-form SDK data
 		"/home/deploy", "/home/runner", "redis-password",
 		"alice@example.com", "BOB@EXAMPLE.COM", "carol@example.com", "dave@example.com", "erin@example.com", "192.168.1.5", "10.1.2.3", // breadcrumb and mechanism fields
@@ -96,6 +97,12 @@ func TestBuildLeavesOutSensitiveData(t *testing.T) {
 		}
 	}
 }
+
+// GitHub tokens are built here, so no whole one sits in the repository.
+var (
+	gitHubToken       = "ghp_" + strings.Repeat("a1B2", 9)
+	gitHubFineGrained = "github_pat_" + strings.Repeat("A1b2", 5) + "c3_" + strings.Repeat("d4E5f", 11) + "g6h7"
+)
 
 func build(t *testing.T) string {
 	t.Helper()
@@ -114,6 +121,8 @@ func build(t *testing.T) string {
 			{Time: time.Now(), Level: "warn", Body: "pool exhausted, connecting to redis://:redis-password@127.0.0.1:6379"},
 			{Time: time.Now(), Level: "error", Body: "HTTPSConnectionPool(host='api.telegram.org', port=443): Max retries exceeded with url: /bot123456789:AAEhBOweik6ad9r_QXMENQjcrGbqCr4K-x4/getUpdates"},
 			{Time: time.Now(), Level: "error", Body: "HTTPSConnectionPool(host='hooks.slack.com', port=443): Max retries exceeded with url: /services/T0AAAAAAA/B0BBBBBBB/slackpoolsecret"},
+			{Time: time.Now(), Level: "error", Body: "git push rejected for " + gitHubToken + " on main"},
+			{Time: time.Now(), Level: "error", Body: "clone /acme/app.git?ref=" + gitHubFineGrained + " failed"},
 		},
 		LogsFromRequest: true,
 	})
@@ -236,6 +245,9 @@ func TestRedact(t *testing.T) {
 		"open C:\\Users\\alice\\app\\main.go":                         "open ~\\app\\main.go",
 		"version 1.2.3 of lib":                                        "version 1.2.3 of lib",
 		"token 123456789:AAEhBOweik6ad9r_QXMENQjcrGbqCr4K-x4 refused": "token <token> refused",
+		"push failed with " + gitHubToken + " as the remote":          "push failed with <token> as the remote",
+		"githubpat=" + gitHubFineGrained + " on clone":                "githubpat=<token> on clone",
+		"a ghost_story about ghp_abc":                                 "a ghost_story about ghp_abc",
 	}
 
 	for input, want := range testCases {

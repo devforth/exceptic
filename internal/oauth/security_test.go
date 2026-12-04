@@ -397,7 +397,7 @@ func TestDisconnectInvalidatesPendingCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := authorization.Store.DeleteGrant(context.Background(), grant.ID); err != nil {
+	if err := authorization.Disconnect(context.Background(), grant.ID, store.User{ID: grant.UserID}); err != nil {
 		t.Fatal(err)
 	}
 

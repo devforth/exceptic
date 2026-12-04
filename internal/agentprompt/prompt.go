@@ -604,7 +604,7 @@ func redactURLPath(path string) string {
 	return redactPath(path)
 }
 
-// redactServiceTokens hides the tokens of chat services anywhere in text
+// redactServiceTokens hides the tokens of chat services and GitHub anywhere in text
 // (textutil.ReplaceServiceTokens).
 func redactServiceTokens(text string) string {
 	return textutil.ReplaceServiceTokens(text, func(path string) string {

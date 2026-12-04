@@ -44,9 +44,6 @@ type cleanupRun struct {
 	// the difference, so data arriving meanwhile does not hide what it did.
 	SizeAfter string `json:"size_after"`
 	Freed     string `json:"freed"`
-	// BeforeFiles: a run stored before the data held was measured apart;
-	// its sizes are the files', and after and freed are left out (empty).
-	BeforeFiles bool `json:"before_files,omitempty"`
 	// Arrived is the data that came meanwhile and SizeNow the data held at
 	// the end, both only when that is over arrivedPercent of the limit.
 	Arrived string `json:"arrived,omitempty"`
@@ -165,7 +162,6 @@ func cleanups(runs []services.ShownRun, projectName func(id int) string, now tim
 		}
 
 		view.SizeAfter, view.Freed, view.Arrived, view.SizeNow = cleanupSizes(shown)
-		view.BeforeFiles = run.Ratio == 0 && run.Reached > 0
 
 		if run.Files > 0 {
 			view.Files = config.FormatSize(run.Files)
@@ -252,17 +248,9 @@ const arrivedPercent = 1
 
 // cleanupSizes reads a run from the data it started with: after, what it
 // freed, and the data that arrived meanwhile with the data held at the end
-// once sizable. A run stored before Ratio measured the files, so it has none.
+// once sizable.
 func cleanupSizes(shown services.ShownRun) (after, freed, arrived, now string) {
-	run, left, known := shown.Run, shown.Left, shown.Known
-
-	if !known {
-		if run.Reached == 0 {
-			return config.FormatSize(run.SizeAfter), config.FormatSize(max(run.SizeBefore-run.SizeAfter, 0)), "", ""
-		}
-
-		return "", "", "", ""
-	}
+	run, left := shown.Run, shown.Left
 
 	after, freed = config.FormatSize(left), config.FormatSize(max(run.SizeBefore-left, 0))
 
@@ -332,10 +320,10 @@ const othersFreed = "other deletes meanwhile freed the rest of what was needed"
 // deletes beside it (a purged project, deleted issues or logs) brought the
 // data down and it stopped early. The slack covers the goal's rounding.
 func shortOf(shown services.ShownRun) bool {
-	run, left, known := shown.Run, shown.Left, shown.Known
+	run, left := shown.Run, shown.Left
 	need := run.Need(config.CleanupStopPercent)
 
-	return known && run.Compacted-left < need-need/1000-int64(run.Ratio)-2
+	return run.Compacted-left < need-need/1000-int64(run.Ratio)-2
 }
 
 // stepNumbers reads the steps that deleted something as "1, 4–7".

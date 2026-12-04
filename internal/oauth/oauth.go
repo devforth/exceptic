@@ -211,9 +211,9 @@ func (authorization *Server) Grant(ctx context.Context, grantID string) (store.G
 	return authorization.Store.GetGrant(ctx, grantID)
 }
 
-// Disconnect revokes a grant: its tokens stop working at once.
-func (authorization *Server) Disconnect(ctx context.Context, grantID string) error {
-	return authorization.Store.DeleteGrant(ctx, grantID)
+// Disconnect revokes a grant for by: its tokens stop working at once.
+func (authorization *Server) Disconnect(ctx context.Context, grantID string, by store.User) error {
+	return authorization.Store.DeleteGrant(ctx, grantID, by)
 }
 
 // Unencrypted reports whether agents reach the server at address over plain

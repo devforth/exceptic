@@ -133,9 +133,8 @@ func (run CleanupRun) Need(stopPercent int) int64 {
 }
 
 // Left is the data the run started with (once compacted) less what it
-// freed, both on disk; known is false for a run stored before Ratio. Data
-// arriving meanwhile is not in it, so it shows what the run did.
-func (run CleanupRun) Left() (left int64, known bool) {
+// freed, both on disk. Data arriving meanwhile is not in it, so it shows what the run did.
+func (run CleanupRun) Left() int64 {
 	var freed int64
 
 	for _, step := range run.Steps {
@@ -149,7 +148,7 @@ func (run CleanupRun) Left() (left int64, known bool) {
 		start = min(start, run.SizeBefore)
 	}
 
-	return max(start-int64(float64(freed)*run.Ratio), 0), run.Ratio > 0
+	return max(start-int64(float64(freed)*run.Ratio), 0)
 }
 
 // CleanupStep is a step that deleted something: bytes freed (before

@@ -19,9 +19,10 @@ var AuthCredential = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=
 // with the ids before it, by replace(path), path being what leads to it: a
 // Telegram bot token ("bot" + id:token, or "" for id:token alone, the id of
 // 6 digits or more, the token of 30 characters or more), a Slack webhook
-// ("/services/" + T…/B…/token) or a Discord one ("/api/webhooks/" or
-// "/api/v10/webhooks/" + id/token). HTTP clients print paths without a
-// scheme, so tokens are looked for anywhere in text, in one pass.
+// ("/services/" + T…/B…/token), a Discord one ("/api/webhooks/" or
+// "/api/v10/webhooks/" + id/token), or a GitHub token (path "", gitHubToken).
+// HTTP clients print paths without a scheme, so tokens are looked for
+// anywhere in text, in one pass.
 func ReplaceServiceTokens(text string, replace func(path string) string) string {
 	var output strings.Builder
 
@@ -58,6 +59,10 @@ func serviceTokenAt(text string, index int) (path string, end int) {
 	rest := text[index:]
 
 	switch {
+	case rest[0] == 'g' && gitHubTokenMayStart(text, index):
+		if end := gitHubToken(rest); end >= 0 {
+			return "", index + end
+		}
 	case strings.HasPrefix(rest, "bot"):
 		if end := botToken(rest[len("bot"):], 1, 1); end >= 0 {
 			return "bot", index + len("bot") + end
@@ -102,6 +107,55 @@ func serviceTokenAt(text string, index int) (path string, end int) {
 	}
 
 	return "", -1
+}
+
+// GitHubTokenStarts start the prefixes of GitHub's tokens, "gh" all but
+// github_pat_, for a search by strings.Index.
+var GitHubTokenStarts = []string{"gh", "github_pat_"}
+
+// gitHubPrefixes are the prefixes of GitHub's tokens: personal (classic),
+// OAuth, user-to-server, server-to-server, refresh, fine-grained personal.
+var gitHubPrefixes = []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"}
+
+// GitHubPrefixLength returns the length of the GitHub token prefix text
+// starts with, or 0.
+func GitHubPrefixLength[Text ~string | ~[]byte](text Text) int {
+	for _, prefix := range gitHubPrefixes {
+		if len(text) >= len(prefix) && string(text[:len(prefix)]) == prefix {
+			return len(prefix)
+		}
+	}
+
+	return 0
+}
+
+// gitHubToken returns the length of the GitHub token at the start of text,
+// or -1: ghp_ and the like with 30 base62 characters or more (36 sent),
+// github_pat_ with 20 or more, '_' and 50 or more (22 and 59 sent).
+func gitHubToken(text string) int {
+	prefix := GitHubPrefixLength(text)
+
+	if prefix == 0 {
+		return -1
+	}
+
+	first := runOf(text[prefix:], isBase62)
+
+	if prefix < len("github_pat_") {
+		if first >= 30 {
+			return prefix + first
+		}
+
+		return -1
+	}
+
+	if after := text[prefix+first:]; first >= 20 && strings.HasPrefix(after, "_") {
+		if second := runOf(after[1:], isBase62); second >= 50 {
+			return prefix + first + 1 + second
+		}
+	}
+
+	return -1
 }
 
 // botToken returns the length of id:token at the start of text (the ':'
@@ -149,6 +203,24 @@ func isDigit(char byte) bool {
 
 func isUpperOrDigit(char byte) bool {
 	return char >= 'A' && char <= 'Z' || isDigit(char)
+}
+
+func isBase62(char byte) bool {
+	return char >= 'a' && char <= 'z' || isUpperOrDigit(char)
+}
+
+// gitHubTokenMayStart: after no word byte (not in "laughs_" or "my_ghp_"), or after a %XX escape ("q=%20ghp_").
+func gitHubTokenMayStart(text string, index int) bool {
+	return index == 0 || !isWordByte(text[index-1]) ||
+		index >= 3 && text[index-3] == '%' && isHexDigit(text[index-2]) && isHexDigit(text[index-1])
+}
+
+func isWordByte(char byte) bool {
+	return isBase62(char) || char == '_'
+}
+
+func isHexDigit(char byte) bool {
+	return isDigit(char) || char >= 'a' && char <= 'f' || char >= 'A' && char <= 'F'
 }
 
 func isTokenByte(char byte) bool {

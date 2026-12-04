@@ -18,9 +18,9 @@ type Access struct {
 // ErrAccessLocked: the viewer may not make that change of a user's access.
 var ErrAccessLocked = errors.New("access cannot be changed")
 
-// ErrTakeOverLocked: the viewer may not change the name or role of a user
-// who has projects the viewer does not (User.CoveredBy).
-var ErrTakeOverLocked = errors.New("name and role cannot be changed")
+// ErrTakeOverLocked: the viewer may not make this change of the user as
+// stored now (User.CanManage, CoveredBy, CanTakeOver), checked in its batch.
+var ErrTakeOverLocked = errors.New("the viewer may not change this user")
 
 // OnlyProjects is access to these projects alone.
 func OnlyProjects(ids ...int) Access {

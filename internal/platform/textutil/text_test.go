@@ -128,6 +128,45 @@ func TestReplaceServiceTokens(t *testing.T) {
 	}
 }
 
+// GitHub tokens are built here, so no whole one sits in the repository.
+var (
+	gitHubSecret       = strings.Repeat("a1B2", 9)
+	gitHubFineGrained  = "github_pat_" + strings.Repeat("A1b2", 5) + "c3_" + strings.Repeat("d4E5f", 11) + "g6h7"
+	gitHubTokenSamples = []string{"ghp_" + gitHubSecret, "gho_" + gitHubSecret, "ghu_" + gitHubSecret, "ghs_" + gitHubSecret, "ghr_" + gitHubSecret, gitHubFineGrained}
+)
+
+func TestReplaceGitHubTokens(t *testing.T) {
+	mark := func(path string) string { return path + "<token>" }
+
+	for _, token := range gitHubTokenSamples {
+		for input, want := range map[string]string{
+			token:                                     "<token>",
+			"push failed with " + token + ", retry":   "push failed with <token>, retry",
+			"githubpat=" + token + "&x=1":             "githubpat=<token>&x=1",
+			"Authorization: token " + token:           "Authorization: token <token>",
+			"/repos?access=" + token + "#frag":        "/repos?access=<token>#frag",
+			`{"auth":"` + token + `"}`:                `{"auth":"<token>"}`,
+			"GITHUB_TOKEN=" + token + "\nNEXT=keep-1": "GITHUB_TOKEN=<token>\nNEXT=keep-1",
+			"/search?q=token%20" + token + "&x=1":     "/search?q=token%20<token>&x=1",
+			"next=x-access-token%3A" + token + "%40":  "next=x-access-token%3A<token>%40",
+		} {
+			if got := ReplaceServiceTokens(input, mark); got != want {
+				t.Errorf("ReplaceServiceTokens(%q) = %q, want %q", input, got, want)
+			}
+		}
+	}
+
+	for _, text := range []string{
+		"ghp_", "ghp_abc", "ghost_story", "ghp_" + strings.Repeat("a", 29), "laughs_" + gitHubSecret, "my_ghp_" + gitHubSecret,
+		"github_pat_" + strings.Repeat("a", 82), "github_pat_" + strings.Repeat("a", 22) + "_" + strings.Repeat("b", 49), "GHP_" + gitHubSecret,
+		"q=%zzghp_" + gitHubSecret,
+	} {
+		if got := ReplaceServiceTokens(text, mark); got != text {
+			t.Errorf("ReplaceServiceTokens(%q) = %q, want it unchanged", text, got)
+		}
+	}
+}
+
 func TestStripTerminalCodes(t *testing.T) {
 	for _, test := range [][2]string{
 		{"\x1b[1m\x1b[32m🚀 AdminForth\x1b[0m  Bundling", "🚀 AdminForth  Bundling"},

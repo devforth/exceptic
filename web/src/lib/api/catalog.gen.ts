@@ -770,7 +770,6 @@ export interface Endpoints {
 				compacted: string;
 				size_after: string;
 				freed: string;
-				before_files?: boolean;
 				arrived?: string;
 				size_now?: string;
 				files?: string;

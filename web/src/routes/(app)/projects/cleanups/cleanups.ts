@@ -59,12 +59,9 @@ export function arrivedLine(run: Run): string {
 	return `Meanwhile ${run.arrived} of new data arrived (${scope} held ${run.size_now} at the end).`;
 }
 
-// heldLine is the data a run started with and what it left; a run recorded before that was measured apart shows the files.
+// heldLine is the data a run started with and what it left.
 export function heldLine(run: Run): string {
 	const compacted = run.compacted !== run.size_before ? `, ${run.compacted} after compacting` : '';
-
-	if (run.before_files)
-		return `Files: ${run.size_before} before${compacted}, so about ${run.needed} to free (recorded before the data held was measured apart from the files).`;
 
 	return `Data held: ${run.size_before} before${compacted}, so about ${run.needed} to free; ${run.size_after} of it after (−${run.freed}).`;
 }

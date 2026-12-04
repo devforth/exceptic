@@ -141,8 +141,12 @@ func (database *Store) Sessions(_ context.Context, userID string, now time.Time)
 	return sessions, err
 }
 
-func (database *Store) EndUserSession(_ context.Context, userID, sessionID string) error {
+func (database *Store) EndUserSession(_ context.Context, userID, sessionID string, by store.User) error {
 	return database.db.Update(true, func(batch *kv.Batch) error {
+		if err := database.signInsOf(batch, userID, by); err != nil {
+			return err
+		}
+
 		ended := false
 
 		err := database.sessions.By("user", kv.Text(userID)).Each(batch, func(entry kv.Entry[sessionRecord]) (bool, error) {
@@ -195,8 +199,12 @@ func (database *Store) LinkGoogle(_ context.Context, userID, email, sub string, 
 	return err
 }
 
-func (database *Store) UnlinkGoogle(_ context.Context, userID, keepSession string) error {
+func (database *Store) UnlinkGoogle(_ context.Context, userID, keepSession string, by store.User) error {
 	return database.changeUser(userID, func(batch *kv.Batch, user *userRecord) error {
+		if !by.CanAccessSignInsOf(user.User) {
+			return store.ErrTakeOverLocked
+		}
+
 		user.GoogleSub, user.GoogleLinkedAt, user.GoogleLinkOff = "", nil, true
 
 		return database.deleteGoogleSessions(batch, userID, keepSession)

@@ -195,6 +195,18 @@ func (database *Store) changeUser(id string, change func(batch *kv.Batch, user *
 	})
 }
 
+// signInsOf refuses by ending the sessions or agents of user id unless by
+// may (store.User.CanAccessSignInsOf), read in the batch of the change.
+func (database *Store) signInsOf(batch *kv.Batch, id string, by store.User) error {
+	user, err := database.user(batch, id)
+
+	if err == nil && !by.CanAccessSignInsOf(user.User) {
+		err = store.ErrTakeOverLocked
+	}
+
+	return err
+}
+
 // emailTaken is ErrEmailTaken for a conflict of the email index.
 func emailTaken(err error) error {
 	if conflict := (kv.ErrConflict{}); errors.As(err, &conflict) && conflict.Index == "name" {
@@ -208,7 +220,9 @@ func emailTaken(err error) error {
 // given, merged with the stored one (store.Access.Replace).
 func (database *Store) UpdateUser(_ context.Context, id string, change store.UserChange) error {
 	return emailTaken(database.changeUser(id, func(batch *kv.Batch, user *userRecord) error {
-		if (user.Role != change.Role || user.DisplayName() != change.Name) && !user.CoveredBy(change.By) {
+		viewer := change.By.ProjectAccess()
+
+		if !change.By.CanManage(user.User) || (user.Role != change.Role || user.DisplayName() != change.Name) && !user.CoveredBy(viewer) {
 			return store.ErrTakeOverLocked
 		}
 
@@ -224,7 +238,7 @@ func (database *Store) UpdateUser(_ context.Context, id string, change store.Use
 			return nil
 		}
 
-		access, err := user.Access.Replace(change.By, *change.Access)
+		access, err := user.Access.Replace(viewer, *change.Access)
 		user.Access = access
 
 		// Merged with the projects the viewer does not see: none left at all is refused.
@@ -285,6 +299,10 @@ func (database *Store) UpdateUserTheme(_ context.Context, id string, theme strin
 // SetPassword replaces a user's password, ends their other sessions and, if asked, disconnects their agents.
 func (database *Store) SetPassword(_ context.Context, id string, change store.PasswordChange) error {
 	return database.changeUser(id, func(batch *kv.Batch, user *userRecord) error {
+		if change.By != nil && !change.By.CanTakeOver(user.User) {
+			return store.ErrTakeOverLocked
+		}
+
 		user.PasswordHash, user.MustChangePassword = change.Hash, change.MustChangePassword
 
 		err := database.deleteSessionsOf(batch, id, change.KeepSession)
@@ -298,12 +316,16 @@ func (database *Store) SetPassword(_ context.Context, id string, change store.Pa
 }
 
 // DeleteUser removes a user with their sessions and agents; the status changes they made keep their name.
-func (database *Store) DeleteUser(_ context.Context, id string) error {
+func (database *Store) DeleteUser(_ context.Context, id string, by store.User) error {
 	return database.db.Update(true, func(batch *kv.Batch) error {
 		user, err := database.user(batch, id)
 
 		if err != nil {
 			return err
+		}
+
+		if !by.CanTakeOver(user.User) {
+			return store.ErrTakeOverLocked
 		}
 
 		if user.Role == store.RoleAdmin {

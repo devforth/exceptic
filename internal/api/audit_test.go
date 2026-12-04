@@ -619,7 +619,7 @@ func TestAuditActors(t *testing.T) {
 	// them, while their change of the viewer's issue stays in the log.
 	moved := store.OnlyProjects(2)
 
-	if err := server.database.UpdateUser(context.Background(), stranger.id, store.UserChange{Name: "Web user", Role: store.RoleUser, Access: &moved}); err != nil {
+	if err := server.database.UpdateUser(context.Background(), stranger.id, store.UserChange{Name: "Web user", Role: store.RoleUser, By: store.User{ID: admin.id, Role: store.RoleAdmin}, Access: &moved}); err != nil {
 		t.Fatal(err)
 	}
 

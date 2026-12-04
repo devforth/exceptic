@@ -5,29 +5,40 @@ import (
 	"testing"
 )
 
-// grouped is the test collection after it gained a counter per project and
-// an index by level, with the backfill of both.
-func grouped(schema *Schema) *Collection[item] {
-	return Define(schema, Definition[item]{
+// grouped is the test collection with a counter per project; gained, it
+// has an index by level too, with its backfill.
+func grouped(schema *Schema, gained bool) *Collection[item] {
+	definition := Definition[item]{
 		Name: "item",
 		Key:  func(record item) Key { return K(U64(record.ID)) },
 		Indexes: []Index[item]{
 			{Name: "project", Key: func(record item) Key { return K(U32(record.Project), U8(record.Level), U64(record.ID)) }},
 			{Name: "trace", Key: func(record item) Key { return KIf(record.Trace != "", Text(record.Trace), U64(record.ID)) }},
 			{Name: "name", Key: func(record item) Key { return KIf(record.Name != "", Text(record.Name)) }, Unique: true},
-			{Name: "level", Key: func(record item) Key { return K(U8(record.Level), U64(record.ID)) }},
 		},
-		Counter:   func(record item) Key { return K(Text("item"), U8(record.Level)) },
-		Group:     func(record item) Key { return K(U32(record.Project)) },
-		Backfills: []Backfill{{Name: "projects", Indexes: []string{"level"}, Group: true}},
-	})
+		Counter: func(record item) Key { return K(Text("item"), U8(record.Level)) },
+		Group:   func(record item) Key { return K(U32(record.Project)) },
+	}
+
+	if gained {
+		definition.Indexes = append(definition.Indexes, Index[item]{Name: "level", Key: func(record item) Key { return K(U8(record.Level), U64(record.ID)) }})
+		definition.Backfills = []Backfill{{Name: "levels", Indexes: []string{"level"}}}
+	}
+
+	return Define(schema, definition)
 }
 
 func openGrouped(t *testing.T, engine Engine) (testStore, *Schema) {
 	t.Helper()
 
+	return openGroupedAs(t, engine, true)
+}
+
+func openGroupedAs(t *testing.T, engine Engine, gained bool) (testStore, *Schema) {
+	t.Helper()
+
 	schema := NewSchema()
-	items := grouped(schema)
+	items := grouped(schema, gained)
 	db, err := OpenDB(engine, schema)
 
 	if err != nil {
@@ -56,13 +67,12 @@ func counts(t *testing.T, store testStore, schema *Schema) {
 	}
 }
 
-// Records stored before a collection gained a group counter and an index
-// are brought up to date step by step, across a restart, while records are
+// Records stored before a collection gained an index are brought up to date step by step, across a restart, while records are
 // written and deleted on both sides of where it stands; the counters then
 // hold what a database written with them from the start holds.
 func TestBackfill(t *testing.T) {
 	engine := newMemoryEngine()
-	before := openStore(t, engine)
+	before, _ := openGroupedAs(t, engine, false)
 
 	for id := uint64(1); id <= 9; id++ {
 		before.insert(t, item{ID: id, Project: uint32(1 + id%2), Level: byte(id % 3), Trace: "t"})
@@ -70,8 +80,8 @@ func TestBackfill(t *testing.T) {
 
 	store, schema := openGrouped(t, engine)
 
-	if store.items.Backfilled() || len(store.db.Groups()) != 0 {
-		t.Fatalf("backfilled %v, groups %v", store.items.Backfilled(), store.db.Groups())
+	if store.items.Backfilled() {
+		t.Fatal("backfilled before any step")
 	}
 
 	counts(t, store, schema)

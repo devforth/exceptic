@@ -26,7 +26,8 @@ type Store interface {
 	UseGrant(ctx context.Context, accessHash string, now time.Time) (Grant, error)
 	ListGrants(ctx context.Context, userID string, now time.Time) ([]Grant, error)
 	GetGrant(ctx context.Context, id string) (Grant, error)
-	DeleteGrant(ctx context.Context, id string) error
+	// DeleteGrant: ErrTakeOverLocked unless by may (User.CanAccessSignInsOf the grant's user).
+	DeleteGrant(ctx context.Context, id string, by User) error
 	HasPersonalToken(ctx context.Context, userID string) (bool, error)
 
 	// Notification destinations and connections.
@@ -160,8 +161,9 @@ type Store interface {
 	TouchSession(ctx context.Context, tokenHash string, now time.Time) error
 	// Sessions are a user's sessions that have not expired, newest first.
 	Sessions(ctx context.Context, userID string, now time.Time) ([]Session, error)
-	// EndUserSession ends a user's session by its ID; ErrNotFound for none of theirs.
-	EndUserSession(ctx context.Context, userID, sessionID string) error
+	// EndUserSession ends a user's session by its ID; ErrNotFound for none of
+	// theirs, ErrTakeOverLocked unless by may (User.CanAccessSignInsOf).
+	EndUserSession(ctx context.Context, userID, sessionID string, by User) error
 	// RecordSignIn adds an attempt to the user's sign-in log, keeping the newest SignInsKept.
 	RecordSignIn(ctx context.Context, signIn SignIn) error
 	// SignIns are a user's sign-in attempts, newest first.
@@ -175,8 +177,9 @@ type Store interface {
 	LinkGoogle(ctx context.Context, userID, email, sub string, now time.Time) error
 	// UnlinkGoogle drops the user's Google account, keeps it from linking again
 	// by email until a password sign-in, and ends the sessions opened through
-	// Google but the one of ID keepSession.
-	UnlinkGoogle(ctx context.Context, userID, keepSession string) error
+	// Google but the one of ID keepSession; ErrTakeOverLocked unless by may
+	// (User.CanAccessSignInsOf).
+	UnlinkGoogle(ctx context.Context, userID, keepSession string, by User) error
 
 	// Users.
 
@@ -197,6 +200,7 @@ type Store interface {
 	UpdateUserTheme(ctx context.Context, id string, theme string) error
 	// SetPassword ends the user's other sessions.
 	SetPassword(ctx context.Context, id string, change PasswordChange) error
-	DeleteUser(ctx context.Context, id string) error
+	// DeleteUser: ErrTakeOverLocked unless by may take the user over (User.CanTakeOver).
+	DeleteUser(ctx context.Context, id string, by User) error
 	RecordLogin(ctx context.Context, id, method string, now time.Time) error
 }

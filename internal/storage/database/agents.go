@@ -373,12 +373,16 @@ func (database *Store) GetGrant(_ context.Context, id string) (store.Grant, erro
 }
 
 // DeleteGrant disconnects an agent: its tokens and the codes of its client stop working at once.
-func (database *Store) DeleteGrant(_ context.Context, id string) error {
+func (database *Store) DeleteGrant(_ context.Context, id string, by store.User) error {
 	return database.db.Update(true, func(batch *kv.Batch) error {
 		grant, err := database.grants.Get(batch, textKey(id))
 
 		if err != nil {
 			return notFound(err)
+		}
+
+		if err := database.signInsOf(batch, grant.UserID, by); err != nil {
+			return err
 		}
 
 		return database.deleteGrant(batch, grant)

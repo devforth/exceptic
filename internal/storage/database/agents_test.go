@@ -116,11 +116,11 @@ func TestUserRules(t *testing.T) {
 		t.Fatalf("same email in another case: %v", err)
 	}
 
-	if err := database.DeleteUser(ctx, root); !errors.Is(err, store.ErrLastAdmin) {
+	if err := database.DeleteUser(ctx, root, operator); !errors.Is(err, store.ErrLastAdmin) {
 		t.Fatalf("deleting the last admin: %v", err)
 	}
 
-	if err := database.UpdateUser(ctx, root, store.UserChange{Name: "Root", Role: store.RoleUser}); !errors.Is(err, store.ErrLastAdmin) {
+	if err := database.UpdateUser(ctx, root, store.UserChange{Name: "Root", Role: store.RoleUser, By: operator}); !errors.Is(err, store.ErrLastAdmin) {
 		t.Fatalf("demoting the last admin: %v", err)
 	}
 
@@ -131,7 +131,7 @@ func TestUserRules(t *testing.T) {
 	}
 
 	// With another admin, one may go.
-	if err := database.UpdateUser(ctx, second, store.UserChange{Name: "second", Role: store.RoleUser}); err != nil {
+	if err := database.UpdateUser(ctx, second, store.UserChange{Name: "second", Role: store.RoleUser, By: operator}); err != nil {
 		t.Fatalf("demoting one of two admins: %v", err)
 	}
 
@@ -168,7 +168,7 @@ func TestUserRules(t *testing.T) {
 		t.Fatal("the own password change disconnected the agents")
 	}
 
-	if err := database.DeleteUser(ctx, user); err != nil {
+	if err := database.DeleteUser(ctx, user, operator); err != nil {
 		t.Fatal(err)
 	}
 
@@ -259,7 +259,7 @@ func TestGrantsOfASharedClient(t *testing.T) {
 		}
 	}
 
-	if err := database.DeleteGrant(ctx, created[0]); err != nil {
+	if err := database.DeleteGrant(ctx, created[0], operator); err != nil {
 		t.Fatal(err)
 	}
 

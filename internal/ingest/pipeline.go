@@ -489,9 +489,11 @@ func (pipeline *Pipeline) write(ctx context.Context, results <-chan processed, b
 // commit stores a batch, frees what its envelopes held and reports the stored events.
 func (pipeline *Pipeline) commit(ctx context.Context, batch []processed, budget *semaphore.Weighted, lost *lostEnvelopes) {
 	saved, stored := pipeline.storeBatch(ctx, batch)
+	// Cut while written one envelope at a time, the batch stored its first ones.
+	done := batch[:len(saved)]
 
 	if !stored {
-		pipeline.lose(batch, lost)
+		pipeline.lose(batch[len(saved):], lost)
 	}
 
 	for _, envelope := range batch {
@@ -499,21 +501,21 @@ func (pipeline *Pipeline) commit(ctx context.Context, batch []processed, budget 
 		pipeline.diskInFlight.Delete(envelope.Sequence)
 	}
 
-	if !stored {
+	if len(done) == 0 {
 		return
 	}
 
-	pipeline.stored.Add(int64(len(batch)))
+	pipeline.stored.Add(int64(len(done)))
 
 	var bytes int64
 
-	for _, envelope := range batch {
+	for _, envelope := range done {
 		bytes += int64(envelope.InboxSize)
 	}
 
 	pipeline.rate.add(pipeline.now(), bytes)
 
-	for index, envelope := range batch {
+	for index, envelope := range done {
 		for position, result := range saved[index] {
 			pipeline.report(envelope, position, result)
 		}
@@ -564,7 +566,8 @@ func (pipeline *Pipeline) report(envelope processed, position int, result store.
 }
 
 // storeBatch retries every second until ctx ends (a batch after it is not tried), then it is lost. A record
-// that cannot be encoded fails every retry, so the batch is then written one envelope at a time, dropping that one.
+// that cannot be encoded fails every retry, so the batch is then written one envelope at a time, dropping that one;
+// cut by ctx, it returns the results of those stored before.
 func (pipeline *Pipeline) storeBatch(ctx context.Context, batch []processed) ([][]store.SaveResult, bool) {
 	if ctx.Err() != nil {
 		return nil, false
@@ -608,7 +611,7 @@ func (pipeline *Pipeline) storeOneByOne(ctx context.Context, batch []processed) 
 		saved, stored := pipeline.storeBatch(ctx, batch[index:index+1])
 
 		if !stored {
-			return nil, false
+			return results[:index], false
 		}
 
 		results[index] = saved[0]

@@ -34,8 +34,8 @@ type Definition[T any] struct {
 	Backfills []Backfill
 	// Tally, when set, counts each record once under each of its keys (how
 	// many records of a project have a status, say), kept exact in the same
-	// batch as the record (DB.Tally). A Backfill may add indexes but no
-	// Group: tallies count every record from the start, reached or not.
+	// batch as the record (DB.Tally). Tallies count every record
+	// from the start, reached by a Backfill or not.
 	Tally func(T) []Key
 	// Recount names a Tally added after records were stored without one:
 	// DB.Recount counts them into it once (recount.go). A new database marks it done.
@@ -87,12 +87,6 @@ func Define[T any](schema *Schema, definition Definition[T]) *Collection[T] {
 	collection := &Collection[T]{
 		name: definition.Name, prefix: Key(definition.Name + "/"), definition: definition, indexes: map[string]*index[T]{},
 		positions: make([]atomic.Pointer[Key], len(definition.Backfills)),
-	}
-
-	for _, backfill := range definition.Backfills {
-		if backfill.Group && (definition.Tally != nil || len(definition.Backfills) > 1) {
-			panic(fmt.Sprintf("kv: collection %s: a Backfill of its Group must be its only one, without Tally", definition.Name))
-		}
 	}
 
 	schema.register(string(collection.prefix), "collection "+definition.Name)
@@ -236,13 +230,15 @@ func (collection *Collection[T]) GetValue(reader Reader, key Key) ([]byte, error
 	return reader.Get(collection.primaryKey(key))
 }
 
-// Has reports whether a record is stored under key, without reading its value.
+// Has reports whether a record is stored under key, a batch's own writes included, without decoding it.
 func (collection *Collection[T]) Has(reader Reader, key Key) (bool, error) {
-	primary := collection.primaryKey(key)
-	iterator := reader.Iterate(primary, append(bytes.Clone(primary), 0))
-	found := iterator.First()
+	_, err := reader.Get(collection.primaryKey(key))
 
-	return found, iterator.Close()
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+
+	return err == nil, err
 }
 
 // GetEntry reads the record under key with its stored size, for Write.
@@ -547,7 +543,7 @@ func (collection *Collection[T]) tally(batch *Batch, record T, primary []byte, v
 		batch.Count(collection.definition.Counter(record), size)
 	}
 
-	if group := collection.group(record); group != nil && collection.groupCounted(primary) {
+	if group := collection.group(record); group != nil {
 		batch.Group(group, size)
 	}
 }

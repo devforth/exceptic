@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -15,7 +16,7 @@ import (
 
 // Agents: the coding agents connected to the MCP server, the personal tokens
 // and the consent page (package oauth does the work). Whose agents a viewer
-// may see or disconnect is store.User.CanAccessAgentsOf.
+// may see or disconnect is store.User.CanAccessSignInsOf.
 type Agents struct {
 	authorization *oauth.Server
 	store         store.Store
@@ -102,7 +103,7 @@ func (agents *Agents) Page(ctx context.Context, viewer store.User, ownerID strin
 		return page, err
 	}
 
-	page.Owners = slices.DeleteFunc(users, func(user store.User) bool { return !viewer.CanAccessAgentsOf(user) })
+	page.Owners = slices.DeleteFunc(users, func(user store.User) bool { return !viewer.CanAccessSignInsOf(user) })
 
 	if index := slices.IndexFunc(page.Owners, func(user store.User) bool { return user.ID == ownerID }); index >= 0 {
 		page.Owner = page.Owners[index]
@@ -171,11 +172,20 @@ func (agents *Agents) Disconnect(ctx context.Context, viewer store.User, grantID
 		return store.Grant{}, store.User{}, err
 	}
 
-	if !viewer.CanAccessAgentsOf(owner) {
+	if !viewer.CanAccessSignInsOf(owner) {
 		return store.Grant{}, store.User{}, agentsRefusal(viewer, owner)
 	}
 
-	return grant, owner, agents.authorization.Disconnect(ctx, grantID)
+	err = agents.authorization.Disconnect(ctx, grantID, viewer)
+
+	// The store decides again on the owner as stored: they changed meanwhile.
+	if errors.Is(err, store.ErrTakeOverLocked) {
+		if owner, err = agents.store.GetUser(ctx, grant.UserID); err == nil {
+			err = agentsRefusal(viewer, owner)
+		}
+	}
+
+	return grant, owner, err
 }
 
 // setupPrompt asks a coding agent to add the MCP server with a personal

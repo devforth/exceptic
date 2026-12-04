@@ -504,7 +504,7 @@ func TestVisibleRunShowsHiddenProjectsAsOther(t *testing.T) {
 	}
 
 	// The sizes stay the database's.
-	if visible.Left != 400 || !visible.Known {
+	if visible.Left != 400 {
 		t.Errorf("left = %d, want 400 as for every project", visible.Left)
 	}
 

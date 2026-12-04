@@ -94,17 +94,25 @@ func TestProjectAccessFollowsProjects(t *testing.T) {
 	}
 }
 
-// Two limited administrators saving one user at once keep each other's part.
+// operator is an admin apart from the users a test changes.
+var operator = store.User{ID: "operator", Role: store.RoleAdmin}
+
+// limitedViewer is a user of the role user with these projects.
+func limitedViewer(ids ...int) store.User {
+	return store.User{ID: "viewer", Role: store.RoleUser, Access: store.OnlyProjects(ids...)}
+}
+
+// Two limited users saving one user at once keep each other's part.
 func TestUpdateUserMergesAccess(t *testing.T) {
 	ctx := context.Background()
 	database := openTest(t)
-	target := database.testUser(t, "target", store.OnlyProjects(3))
+	target := database.testUser(t, "target", store.OnlyProjects(1, 2, 3))
 
 	var wait sync.WaitGroup
 
-	for _, project := range []int{1, 2} {
+	for _, projects := range [][]int{{1, 4}, {2, 5}} {
 		wait.Go(func() {
-			change := store.UserChange{Name: "target", Role: store.RoleUser, By: store.OnlyProjects(project), Access: new(store.OnlyProjects(project))}
+			change := store.UserChange{Name: "target", Role: store.RoleUser, By: limitedViewer(projects...), Access: new(store.OnlyProjects(projects...))}
 
 			if err := database.UpdateUser(ctx, target, change); err != nil {
 				t.Error(err)
@@ -114,14 +122,14 @@ func TestUpdateUserMergesAccess(t *testing.T) {
 
 	wait.Wait()
 
-	if access := database.accessOf(t, target); !sameAccess(access, store.OnlyProjects(1, 2, 3)) {
+	if access := database.accessOf(t, target); !sameAccess(access, store.OnlyProjects(1, 2, 3, 4, 5)) {
 		t.Errorf("access: %+v", access)
 	}
 
-	locked := store.UserChange{Name: "target", Role: store.RoleUser, By: store.OnlyProjects(1), Access: &store.Access{}}
+	locked := store.UserChange{Name: "target", Role: store.RoleUser, By: limitedViewer(1), Access: &store.Access{}}
 
 	if err := database.UpdateUser(ctx, target, locked); !errors.Is(err, store.ErrAccessLocked) {
-		t.Errorf("a limited administrator gave every project: %v", err)
+		t.Errorf("a limited user gave every project: %v", err)
 	}
 
 	// Name and role change only by someone who has all the user's projects.
@@ -129,15 +137,142 @@ func TestUpdateUserMergesAccess(t *testing.T) {
 		{Name: "target", Role: store.RoleAdmin},
 		{Name: "renamed", Role: store.RoleUser},
 	} {
-		change.By = store.OnlyProjects(1, 2)
+		change.By = limitedViewer(1, 2)
 
 		if err := database.UpdateUser(ctx, target, change); !errors.Is(err, store.ErrTakeOverLocked) {
-			t.Errorf("%+v by an administrator without project 3: %v", change, err)
+			t.Errorf("%+v by a user without project 3: %v", change, err)
 		}
 	}
 
-	if err := database.UpdateUser(ctx, target, store.UserChange{Name: "renamed", Role: store.RoleAdmin, By: store.OnlyProjects(1, 2, 3)}); err != nil {
-		t.Errorf("a role change by an administrator with all of them: %v", err)
+	if err := database.UpdateUser(ctx, target, store.UserChange{Name: "renamed", Role: store.RoleAdmin, By: limitedViewer(1, 2, 3, 4, 5)}); err != nil {
+		t.Errorf("a role change by a user with all of them: %v", err)
+	}
+}
+
+// Every change of another user decides who may make it in its own batch,
+// against the user as stored: one an admin changed after the viewer's check
+// (now an admin, or with a project the viewer lacks, or sharing none) is
+// refused and stays as it was.
+func TestChangesOfAUserAreCheckedInTheirBatch(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	viewer := limitedViewer(1)
+
+	meanwhile := map[string]store.UserChange{
+		"made an admin":      {Name: "target", Role: store.RoleAdmin, By: operator},
+		"given project 2":    {Name: "target", Role: store.RoleUser, By: operator, Access: new(store.OnlyProjects(1, 2))},
+		"moved to project 2": {Name: "target", Role: store.RoleUser, By: operator, Access: new(store.OnlyProjects(2))},
+	}
+
+	changes := map[string]func(t *testing.T, database *Store, target string) error{
+		"reset the password": func(_ *testing.T, database *Store, target string) error {
+			return database.SetPassword(ctx, target, store.PasswordChange{Hash: "new", MustChangePassword: true, RevokeAgents: true, By: &viewer})
+		},
+		"delete": func(_ *testing.T, database *Store, target string) error {
+			return database.DeleteUser(ctx, target, viewer)
+		},
+		"end the session": func(_ *testing.T, database *Store, target string) error {
+			return database.EndUserSession(ctx, target, store.SessionID("session"), viewer)
+		},
+		"unlink Google": func(_ *testing.T, database *Store, target string) error {
+			return database.UnlinkGoogle(ctx, target, "", viewer)
+		},
+		"disconnect the agent": func(t *testing.T, database *Store, target string) error {
+			grants, err := database.ListGrants(ctx, target, now)
+
+			if err != nil || len(grants) != 1 {
+				t.Fatalf("grants %+v, %v", grants, err)
+			}
+
+			return database.DeleteGrant(ctx, grants[0].ID, viewer)
+		},
+		"rename": func(_ *testing.T, database *Store, target string) error {
+			return database.UpdateUser(ctx, target, store.UserChange{Name: "renamed", Role: store.RoleUser, By: viewer})
+		},
+		"change the access": func(t *testing.T, database *Store, target string) error {
+			user, err := database.GetUser(ctx, target)
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Only the access: the name and role as stored.
+			return database.UpdateUser(ctx, target, store.UserChange{Name: user.DisplayName(), Role: user.Role, By: viewer, Access: new(store.OnlyProjects())})
+		},
+	}
+
+	for changed, change := range meanwhile {
+		for name, act := range changes {
+			// Within the viewer's part, their access change still applies (Access.Replace).
+			if changed == "given project 2" && name == "change the access" {
+				continue
+			}
+
+			t.Run(changed+"/"+name, func(t *testing.T) {
+				database := openTest(t)
+				target := database.testUser(t, "target", store.OnlyProjects(1))
+
+				if err := database.CreateSession(ctx, store.NewSession{TokenHash: "session", UserID: target, Method: store.SignInGoogle, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := database.ReplacePersonalToken(ctx, target, "token", now); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := database.LinkGoogle(ctx, target, "target", "google-1", now); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := database.UpdateUser(ctx, target, change); err != nil {
+					t.Fatal(err)
+				}
+
+				before, err := database.user(database.db, target)
+
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if err := act(t, database, target); !errors.Is(err, store.ErrTakeOverLocked) {
+					t.Fatalf("refusal %v, want ErrTakeOverLocked", err)
+				}
+
+				after, err := database.user(database.db, target)
+
+				if err != nil {
+					t.Fatalf("the user is gone: %v", err)
+				}
+
+				if after.PasswordHash != before.PasswordHash || after.Name != before.Name || after.GoogleSub == "" || !sameAccess(after.Access, before.Access) {
+					t.Errorf("the user changed: %+v, was %+v", after, before)
+				}
+
+				if _, err := database.SessionUser(ctx, "session", now); err != nil {
+					t.Errorf("the session ended: %v", err)
+				}
+
+				if has, _ := database.HasPersonalToken(ctx, target); !has {
+					t.Error("the agent was disconnected")
+				}
+			})
+		}
+	}
+
+	// Before the change meanwhile the same viewer may do it, and themselves too.
+	database := openTest(t)
+	target := database.testUser(t, "target", store.OnlyProjects(1))
+
+	if err := database.SetPassword(ctx, target, store.PasswordChange{Hash: "new", By: &viewer}); err != nil {
+		t.Errorf("a reset by a user with all of the user's projects: %v", err)
+	}
+
+	if err := database.UnlinkGoogle(ctx, target, "", store.User{ID: target}); err != nil {
+		t.Errorf("unlinking one's own Google account: %v", err)
+	}
+
+	if err := database.DeleteUser(ctx, target, viewer); err != nil {
+		t.Errorf("a delete by a user with all of the user's projects: %v", err)
 	}
 }
 
