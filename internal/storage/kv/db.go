@@ -40,6 +40,8 @@ type DB struct {
 	schema  *Schema
 
 	written atomic.Int64
+	// writeFailure is the error of the last write when it failed (WriteError).
+	writeFailure atomic.Pointer[error]
 
 	sequenceMutex sync.Mutex
 	next          uint64 // the next sequence number
@@ -149,6 +151,27 @@ func (db *DB) Peek() uint64 {
 	defer db.sequenceMutex.Unlock()
 
 	return db.next
+}
+
+// Write writes batch to the engine and remembers whether it failed, for WriteError.
+func (db *DB) Write(batch *Batch, sync bool) error {
+	err := db.Engine.Write(batch, sync)
+
+	if batch.Len() > 0 {
+		db.writeFailure.Store(&err)
+	}
+
+	return err
+}
+
+// WriteError is the error of the last write when it failed: the engine still
+// reads, but refuses writes (a full disk, a corrupted table).
+func (db *DB) WriteError() error {
+	if err := db.writeFailure.Load(); err != nil {
+		return *err
+	}
+
+	return nil
 }
 
 // Update runs change on a new batch and writes it with its counters, one at a time.

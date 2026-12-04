@@ -1373,3 +1373,50 @@ func TestEventsPerIssueCapPerMinuteInABatch(t *testing.T) {
 		t.Fatalf("stored %d, not stored %d: want 2 of each minute", issue.Stored, issue.NotStored)
 	}
 }
+
+// failingEngine refuses every write while failing, as a full disk does.
+type failingEngine struct {
+	kv.Engine
+
+	failing atomic.Bool
+}
+
+func (engine *failingEngine) Write(batch *kv.Batch, sync bool) error {
+	if engine.failing.Load() {
+		return errors.New("no space left on device")
+	}
+
+	return engine.Engine.Write(batch, sync)
+}
+
+// A store whose writes fail is not healthy though it still reads, until a write passes again.
+func TestPingFailsWhileWritesFail(t *testing.T) {
+	engine := &failingEngine{Engine: openMemoryEngine()}
+	database, err := open(engine)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = database.Close() })
+
+	engine.failing.Store(true)
+
+	if err := database.SaveLogs(context.Background(), []store.NewLog{{ProjectID: 1, Timestamp: time.Now(), Level: "info", Body: "disk"}}, 0); err == nil {
+		t.Fatal("the write passed")
+	}
+
+	if err := database.Ping(context.Background()); err == nil {
+		t.Error("the ping answers healthy while writes fail")
+	}
+
+	engine.failing.Store(false)
+
+	if err := database.SaveLogs(context.Background(), []store.NewLog{{ProjectID: 1, Timestamp: time.Now(), Level: "info", Body: "disk"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := database.Ping(context.Background()); err != nil {
+		t.Errorf("after a write passed: %v", err)
+	}
+}
