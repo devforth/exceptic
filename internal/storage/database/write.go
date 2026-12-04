@@ -43,6 +43,14 @@ func (database *Store) Write(envelopes []Envelope) ([][]store.SaveResult, error)
 	// Storing is ingest too: a compaction waits until the backlog is stored.
 	database.lastAppend.Store(time.Now().UnixNano())
 
+	stored := 0
+
+	for _, envelope := range envelopes {
+		stored += envelope.InboxSize
+	}
+
+	database.ingested.add(database.now(), 0, int64(stored))
+
 	onDisk := database.onDisk(envelopes)
 
 	// Without a sync per batch: a crash loses the queue in memory anyway; one a second (syncDue, wroteUnsynced).

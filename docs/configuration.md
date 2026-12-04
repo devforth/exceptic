@@ -71,7 +71,7 @@ Nothing is deleted by age: data stays until the database nears its size limit; o
 | Variable | Default | |
 |---|---|---|
 | `MAX_DATABASE_SIZE` | `2GB` | When the data reaches 90% of it, the least useful data is deleted until it is at 70%. If apps send faster than that, new logs are refused from 100% and new errors from 105%, until the cleanup catches up. Under a flood the files exceed it for a while (deleted data not yet compacted), so give the disk more ([Resources](deployment.md#resources)). At least `500MB`. |
-| `COMPACTION_HOLDS_INGEST` | `1` | While a compaction runs, new data waits in the queue (429 once it is full) and is stored when it ends. A compaction starts after a few seconds without new data (the one after a cleanup pauses between its parts when data comes again), unless the files pass 1.25 times `MAX_DATABASE_SIZE`. `0` lets new data be stored meanwhile; under a steady flow the compaction then goes on for as long as data comes, and the cleanup waits for it. |
+| `COMPACTION_HOLDS_INGEST` | `1` | While a compaction runs, new data waits in the queue (429 once it is full) and is stored when it ends. A compaction starts only while ingest is quiet (nothing came for 2 seconds, or under 256 KiB a second received or stored over the last 10 seconds) and stops between its parts once more comes, unless the files pass 1.25 times `MAX_DATABASE_SIZE`. `0` lets new data be stored meanwhile; under a steady flow the compaction then goes on for as long as data comes, and the cleanup waits for it. |
 
 The cleanup deletes in this order:
 

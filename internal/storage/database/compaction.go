@@ -76,9 +76,10 @@ func (database *Store) compact(forced bool, collections ...compactable) (bool, e
 
 		release := database.holdForCompaction()
 
-		for _, part := range parts {
+		for index, part := range parts {
 			// A backup's snapshot keeps the deleted records: nothing is freed to take off.
-			if database.backupSince(backups) {
+			// Unforced, a stream that started ends the hold; the rest waits for the next quiet pass.
+			if database.backupSince(backups) || !forced && index > 0 && !database.quiet() {
 				release()
 
 				return false, nil
