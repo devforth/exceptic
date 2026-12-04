@@ -49,7 +49,9 @@ func (users *Users) EndSession(ctx context.Context, viewer store.User, id, sessi
 		return Forbidden("this is the session you use: log out instead")
 	}
 
-	return users.store.EndUserSession(ctx, target.ID, sessionID)
+	err = users.store.EndUserSession(ctx, target.ID, sessionID, viewer)
+
+	return recheck(ctx, err, users.takenOverOrOwn, viewer, id)
 }
 
 // UnlinkGoogle drops the Google account of user id (one's own, or of a user
@@ -68,7 +70,9 @@ func (users *Users) UnlinkGoogle(ctx context.Context, viewer store.User, id, cur
 		keep = current
 	}
 
-	return users.store.UnlinkGoogle(ctx, target.ID, keep)
+	err = users.store.UnlinkGoogle(ctx, target.ID, keep, viewer)
+
+	return recheck(ctx, err, users.takenOverOrOwn, viewer, id)
 }
 
 // ownOrManaged is the viewer (id empty or theirs) or a user they manage.
@@ -80,15 +84,13 @@ func (users *Users) ownOrManaged(ctx context.Context, viewer store.User, id stri
 	return users.manageable(ctx, viewer, id)
 }
 
-// takenOverOrOwn is the viewer, or a user they manage and may take over.
+// takenOverOrOwn is the viewer, or a user they may take over.
 func (users *Users) takenOverOrOwn(ctx context.Context, viewer store.User, id string) (store.User, error) {
-	target, err := users.ownOrManaged(ctx, viewer, id)
-
-	if err == nil && target.ID != viewer.ID && !viewer.CanTakeOver(target) {
-		err = Forbidden(TakeOverProblem)
+	if id == "" || id == viewer.ID {
+		return users.Get(ctx, viewer.ID)
 	}
 
-	return target, err
+	return users.takeOverable(ctx, viewer, id)
 }
 
 // GoogleSignIn finds the user of a Google account: the one it is linked to,

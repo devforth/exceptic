@@ -198,7 +198,7 @@ func (users *Users) Update(ctx context.Context, viewer store.User, id string, in
 
 	// The email is set once, when the user is added.
 	problems := checkUserInput(input)
-	change := store.UserChange{Name: store.NameAfterEmail(strings.TrimSpace(input.Name), target.Email, target.Email), Role: input.Role, By: viewer.ProjectAccess(), Access: input.Access}
+	change := store.UserChange{Name: store.NameAfterEmail(strings.TrimSpace(input.Name), target.Email, target.Email), Role: input.Role, By: viewer, Access: input.Access}
 
 	if input.Access != nil {
 		users.checkAccess(problems, "", *input.Access) // empty is checked merged, in the batch
@@ -229,6 +229,10 @@ func (users *Users) Update(ctx context.Context, viewer store.User, id string, in
 	case errors.Is(err, store.ErrLastAdmin):
 		return nil, Refusal{Kind: ErrForbidden, Problems: Problems{"role": lastAdminProblem}}
 	case errors.Is(err, store.ErrTakeOverLocked):
+		if _, err := users.manageable(ctx, viewer, id); err != nil {
+			return nil, err
+		}
+
 		// The user gained a project meanwhile: say it at the fields changed.
 		problems = Problems{"role": TakeOverProblem}
 		takeOverProblems(problems, target, change)
@@ -322,39 +326,59 @@ const noProjectsProblem = "Choose at least one project."
 // ResetPassword gives a user a temporary password (returned to be shown
 // once); their sessions end and their agents are disconnected.
 func (users *Users) ResetPassword(ctx context.Context, viewer store.User, id string) (string, error) {
-	target, err := users.manageable(ctx, viewer, id)
-
-	if err != nil {
+	if _, err := users.takeOverable(ctx, viewer, id); err != nil {
 		return "", err
 	}
 
-	if !viewer.CanTakeOver(target) {
-		return "", Forbidden(TakeOverProblem)
+	password, err := users.setTemporaryPassword(ctx, id, store.PasswordChange{By: &viewer, RevokeAgents: true})
+
+	if err != nil {
+		return "", recheck(ctx, err, users.takeOverable, viewer, id)
 	}
 
-	return users.setTemporaryPassword(ctx, id, true)
+	return password, nil
 }
 
 // Delete removes a user with their sessions and agents; their name stays in
 // the issue histories.
 func (users *Users) Delete(ctx context.Context, viewer store.User, id string) error {
-	target, err := users.manageable(ctx, viewer, id)
-
-	if err != nil {
+	if _, err := users.takeOverable(ctx, viewer, id); err != nil {
 		return err
 	}
 
-	if !viewer.CanTakeOver(target) {
-		return Forbidden(TakeOverProblem)
-	}
-
-	err = users.store.DeleteUser(ctx, id)
+	err := users.store.DeleteUser(ctx, id, viewer)
 
 	if errors.Is(err, store.ErrLastAdmin) {
 		return Forbidden(lastAdminProblem)
 	}
 
-	return err
+	return recheck(ctx, err, users.takeOverable, viewer, id)
+}
+
+// takeOverable returns user id when the viewer may take them over
+// (store.User.CanTakeOver; ErrForbidden otherwise).
+func (users *Users) takeOverable(ctx context.Context, viewer store.User, id string) (store.User, error) {
+	target, err := users.manageable(ctx, viewer, id)
+
+	if err == nil && !viewer.CanTakeOver(target) {
+		err = Forbidden(TakeOverProblem)
+	}
+
+	return target, err
+}
+
+// recheck turns the store's refusal (store.ErrTakeOverLocked) of a change
+// that check allowed into check's refusal now: the user changed meanwhile.
+func recheck(ctx context.Context, err error, check func(context.Context, store.User, string) (store.User, error), viewer store.User, id string) error {
+	if !errors.Is(err, store.ErrTakeOverLocked) {
+		return err
+	}
+
+	if _, err := check(ctx, viewer, id); err != nil {
+		return err
+	}
+
+	return Forbidden(TakeOverProblem)
 }
 
 // lastAdminProblem: without an admin nobody could manage the server.
@@ -391,13 +415,14 @@ func (users *Users) SetPasswordByOperator(ctx context.Context, email string) (st
 		return "", err
 	}
 
-	return users.setTemporaryPassword(ctx, user.ID, false)
+	return users.setTemporaryPassword(ctx, user.ID, store.PasswordChange{})
 }
 
-func (users *Users) setTemporaryPassword(ctx context.Context, id string, revokeAgents bool) (string, error) {
+func (users *Users) setTemporaryPassword(ctx context.Context, id string, change store.PasswordChange) (string, error) {
 	password := temporaryPassword()
+	change.MustChangePassword = true
 
-	return password, setPassword(ctx, users.store, id, password, store.PasswordChange{MustChangePassword: true, RevokeAgents: revokeAgents})
+	return password, setPassword(ctx, users.store, id, password, change)
 }
 
 // manageable returns user id when the viewer may change them (ErrForbidden

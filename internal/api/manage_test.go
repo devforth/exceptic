@@ -96,7 +96,7 @@ func TestToolsFollowTheRole(t *testing.T) {
 	}
 
 	// Made an admin: the next request offers the admin tools.
-	if err := server.database.UpdateUser(context.Background(), userID, store.UserChange{Role: store.RoleAdmin}); err != nil {
+	if err := server.database.UpdateUser(context.Background(), userID, store.UserChange{Role: store.RoleAdmin, By: store.User{ID: "operator", Role: store.RoleAdmin}}); err != nil {
 		t.Fatal(err)
 	}
 

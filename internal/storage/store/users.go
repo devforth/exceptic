@@ -142,9 +142,9 @@ func (user User) CanManage(target User) bool {
 	return target.Role == RoleUser && user.SeesUser(target)
 }
 
-// CanAccessAgentsOf: one's own MCP agents, or those of a user one may take
-// over (disconnecting them is part of a password reset).
-func (user User) CanAccessAgentsOf(owner User) bool {
+// CanAccessSignInsOf: one's own sessions, Google link and MCP agents, or
+// those of a user one may take over (ending them is part of a password reset).
+func (user User) CanAccessSignInsOf(owner User) bool {
 	return owner.ID == user.ID || user.CanTakeOver(owner)
 }
 
@@ -171,16 +171,15 @@ func (user User) Actor(source string) Actor {
 	return Actor{UserID: user.ID, Name: user.DisplayName(), Source: source}
 }
 
-// UserChange is a change of a user by an administrator whose access is By.
-// Both are checked against the stored user under the write lock, so two
-// administrators saving one user keep each other's projects: a new name or
-// role or email only when By covers the user (User.CoveredBy, else
-// ErrTakeOverLocked), and
-// Access, when set (what By chose of what it was shown), merged with the
-// stored access (Access.Replace).
+// UserChange is a change of a user by By. Both are checked against the
+// stored user under the write lock, so two administrators saving one user
+// keep each other's projects: any change only when By manages the user
+// (User.CanManage), a new name or role only when By's access covers them
+// (User.CoveredBy), else ErrTakeOverLocked; Access, when set (what By chose
+// of what it was shown), merged with the stored access (Access.Replace).
 type UserChange struct {
 	Name, Role string
-	By         Access
+	By         User
 	Access     *Access
 }
 
@@ -194,6 +193,9 @@ type PasswordChange struct {
 	// RevokeAgents disconnects the user's agents: the password was changed
 	// by someone else, so whoever had the account may have connected them.
 	RevokeAgents bool
+	// By is who resets it, checked against the stored user (User.CanTakeOver,
+	// else ErrTakeOverLocked); nil for the user's own change and the command.
+	By *User
 }
 
 // NameAfterEmail is the name to save when a user's email changes from

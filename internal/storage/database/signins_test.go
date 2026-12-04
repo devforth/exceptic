@@ -50,7 +50,7 @@ func TestSignInLogKeepsEachKind(t *testing.T) {
 		t.Errorf("kept %v, want 3 ok and %d blocked", results, store.SignInsKept)
 	}
 
-	if err := database.DeleteUser(ctx, id); err != nil {
+	if err := database.DeleteUser(ctx, id, operator); err != nil {
 		t.Fatal(err)
 	}
 
@@ -100,7 +100,7 @@ func TestLinkGoogleChecksInItsBatch(t *testing.T) {
 
 	password, google, current := session(store.SignInPassword, 1), session(store.SignInGoogle, 2), session(store.SignInGoogle, 3)
 
-	if err := database.UnlinkGoogle(ctx, id, current); err != nil {
+	if err := database.UnlinkGoogle(ctx, id, current, store.User{ID: id}); err != nil {
 		t.Fatal(err)
 	}
 
