@@ -65,6 +65,37 @@ func TestLocalProxiesBehindHTTPS(t *testing.T) {
 	}
 }
 
+// TRUSTED_PROXIES=cloudflare trusts Cloudflare's networks, beside any other
+// entry, in any case.
+func TestCloudflareProxies(t *testing.T) {
+	for value, extra := range map[string]string{"cloudflare": "", " Cloudflare , 10.0.0.5": "10.0.0.5/32"} {
+		config, err := loadFrom(env(map[string]string{"PUBLIC_URL": "https://errors.example.com", "TRUSTED_PROXIES": value}))
+
+		if err != nil {
+			t.Fatal(value, err)
+		}
+
+		// Kept apart from the others, and the default proxy on this machine is not trusted.
+		if networks := fmt.Sprint(config.TrustedProxies.Networks); !config.TrustedProxies.Cloudflare || config.TrustedProxies.Local || networks != "["+extra+"]" {
+			t.Errorf("%q: cloudflare %v, local %v, proxies %s", value, config.TrustedProxies.Cloudflare, config.TrustedProxies.Local, networks)
+		}
+	}
+
+	if _, err := loadFrom(env(map[string]string{"ALLOWED_IPS": "cloudflare"})); err == nil {
+		t.Error("ALLOWED_IPS takes no cloudflare")
+	}
+}
+
+// Cloudflare's networks are public ones, never a range a container or a
+// host of the network could send from.
+func TestCloudflareNetworksArePublic(t *testing.T) {
+	for _, network := range CloudflareNetworks {
+		if address := network.Addr(); network != network.Masked() || address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() || network.Bits() < 13 {
+			t.Errorf("%s is not a public network of Cloudflare's", network)
+		}
+	}
+}
+
 // The default route of /proc/net/route, as Docker's bridge network gives it.
 func TestGatewayOf(t *testing.T) {
 	routes := "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n" +

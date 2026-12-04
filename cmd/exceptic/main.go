@@ -116,6 +116,11 @@ func run() error {
 			"trusted", settings.TrustedProxies.Networks)
 	}
 
+	if settings.TrustedProxies.Cloudflare {
+		logger.Info("TRUSTED_PROXIES=cloudflare: the client's address is CF-Connecting-IP from Cloudflare's networks; a proxy on this machine is not trusted unless listed",
+			"also trusted", settings.TrustedProxies.Networks)
+	}
+
 	if len(settings.AllowedIPs) == 0 {
 		logger.Warn("ALLOWED_IPS is not set, the API and UI are reachable from any address")
 	}

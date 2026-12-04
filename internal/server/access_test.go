@@ -57,6 +57,81 @@ func TestClientIP(t *testing.T) {
 	}
 }
 
+// Behind Cloudflare (TRUSTED_PROXIES=cloudflare) the address is the
+// CF-Connecting-IP its edge sets. X-Forwarded-For is never read from its
+// networks: other accounts' Workers send from them with headers they choose.
+func TestClientIPBehindCloudflare(t *testing.T) {
+	proxies := config.Proxies{Networks: networks("10.0.0.5/32"), Cloudflare: true}
+	testCases := []struct {
+		name, remote, connecting, forwarded, want string
+	}{
+		{"through Cloudflare", "172.68.10.1:5000", "198.51.100.4", "198.51.100.4", "198.51.100.4"},
+		{"through Cloudflare over IPv6", "[2a06:98c0:3600::103]:5000", "2001:db8::7", "2001:db8::7", "2001:db8::7"},
+		{"a Worker of another account forging X-Forwarded-For", "[2a06:98c0:3600::103]:5000", "2a06:98c0:3600::103", "203.0.113.50, 2a06:98c0:3600::103", "2a06:98c0:3600::103"},
+		{"a Worker's forged entry alone", "[2a06:98c0:3600::103]:5000", "2a06:98c0:3600::103", "203.0.113.50", "2a06:98c0:3600::103"},
+		{"no CF-Connecting-IP", "172.68.10.1:5000", "", "198.51.100.4", "172.68.10.1"},
+		{"straight to the server, past Cloudflare", "203.0.113.7:5000", "198.51.100.4", "198.51.100.4", "203.0.113.7"},
+		{"another listed proxy reads X-Forwarded-For", "10.0.0.5:5000", "203.0.113.50", "198.51.100.4", "198.51.100.4"},
+		{"and never skips a Cloudflare entry", "10.0.0.5:5000", "", "203.0.113.50, 104.16.0.1", "104.16.0.1"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			request.RemoteAddr = testCase.remote
+			request.Header.Set("X-Forwarded-For", testCase.forwarded)
+
+			if testCase.connecting != "" {
+				request.Header.Set("CF-Connecting-IP", testCase.connecting)
+			}
+
+			if got := ClientIP(request, proxies); got.String() != testCase.want {
+				t.Fatalf("got %s, want %s", got, testCase.want)
+			}
+		})
+	}
+}
+
+// X-Forwarded-Proto is believed from Cloudflare's networks only with
+// TRUSTED_PROXIES=cloudflare (its Flexible mode reaches the server over http).
+func TestForwardedProtoBehindCloudflare(t *testing.T) {
+	testCases := []struct {
+		name, remote string
+		cloudflare   bool
+		wantHTTPS    bool
+	}{
+		{"from Cloudflare", "172.68.10.1:5000", true, true},
+		{"from Cloudflare over IPv6", "[2a06:98c0:3600::103]:5000", true, true},
+		{"from Cloudflare without the setting", "172.68.10.1:5000", false, false},
+		{"from another address", "203.0.113.7:5000", true, false},
+		{"from another listed proxy", "10.0.0.5:5000", false, true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			proxies := config.Proxies{Networks: networks("10.0.0.5/32"), Cloudflare: testCase.cloudflare}
+			request := httptest.NewRequest(http.MethodPost, "http://monitor.example.com/", nil)
+			request.RemoteAddr = testCase.remote
+			request.Header.Set("X-Forwarded-Proto", "https")
+			request.Header.Set("Origin", "http://monitor.example.com")
+
+			wantScheme := map[bool]string{true: "https", false: "http"}[testCase.wantHTTPS]
+
+			if got := IsHTTPS(request, proxies); got != testCase.wantHTTPS {
+				t.Fatalf("IsHTTPS = %v, want %v", got, testCase.wantHTTPS)
+			}
+
+			if got := PublicURL(request, "", proxies).Scheme; got != wantScheme {
+				t.Fatalf("PublicURL scheme = %s, want %s", got, wantScheme)
+			}
+
+			if got := SameOrigin(request, proxies); got == testCase.wantHTTPS {
+				t.Fatalf("SameOrigin of an http Origin = %v over https %v", got, testCase.wantHTTPS)
+			}
+		})
+	}
+}
+
 // A proxy on this machine (the default with an https PUBLIC_URL): only the
 // entry it appended counts, so a client of a private network cannot pass off
 // an address it wrote to the left of its own, nor a direct one any header.

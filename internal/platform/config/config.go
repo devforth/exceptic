@@ -382,20 +382,20 @@ func loadFrom(getenv func(string) string) (*Config, error) {
 		return config, nil
 	}
 
-	trustedProxies, err := parseNetworks(trustedText)
+	trustedProxies, cloudflare, err := parseProxies(trustedText)
 
 	if err != nil {
 		return nil, fmt.Errorf("TRUSTED_PROXIES: %w", err)
 	}
 
-	config.TrustedProxies = Proxies{Networks: trustedProxies}
+	config.TrustedProxies = Proxies{Networks: trustedProxies, Cloudflare: cloudflare}
 
 	// Behind HTTPS a proxy stands in front: by default the one on this machine.
 	// It reaches the binary from loopback and the image (EXCEPTIC_IMAGE, set by
 	// the Dockerfile) from the container's gateway, where Docker's published
 	// port comes from; no other address, since other containers and the hosts
 	// of a network could write the header themselves.
-	if len(trustedProxies) == 0 && strings.HasPrefix(strings.ToLower(config.Notifications.PublicURL), "https://") {
+	if len(trustedProxies) == 0 && !cloudflare && strings.HasPrefix(strings.ToLower(config.Notifications.PublicURL), "https://") {
 		var gateway netip.Addr
 
 		if getenv("EXCEPTIC_IMAGE") == "1" {
@@ -415,6 +415,9 @@ type Proxies struct {
 	// Local: TRUSTED_PROXIES not set, a proxy on this machine (LocalNetworks).
 	// Only the entry it appended counts: what is left of it, a client wrote.
 	Local bool
+	// Cloudflare: TRUSTED_PROXIES=cloudflare, CF-Connecting-IP from CloudflareNetworks,
+	// kept apart: every Cloudflare account's Workers send from them too.
+	Cloudflare bool
 }
 
 // LocalNetworks are where a reverse proxy on the same machine connects from:
@@ -469,6 +472,25 @@ func gatewayOf(routes string) netip.Addr {
 	}
 
 	return netip.Addr{}
+}
+
+// parseProxies is parseNetworks with the entry "cloudflare", which it reports apart.
+func parseProxies(raw string) ([]netip.Prefix, bool, error) {
+	var entries []string
+
+	cloudflare := false
+
+	for _, entry := range strings.Split(raw, ",") {
+		if strings.EqualFold(strings.TrimSpace(entry), "cloudflare") {
+			cloudflare = true
+		} else {
+			entries = append(entries, entry)
+		}
+	}
+
+	networks, err := parseNetworks(strings.Join(entries, ","))
+
+	return networks, cloudflare, err
 }
 
 // parseNetworks parses "10.0.0.0/8, 203.0.113.7, ::1". A plain address means

@@ -4,7 +4,8 @@
 # Without VERSION the next one comes from the commits since the last tag, as semantic-release
 # reads them (AdminForth): a breaking change ("feat!:", "BREAKING CHANGE") the major, a "feat:"
 # the minor, a "fix:" or "perf:" the patch; with none of them there is nothing to release.
-# Checks that main is clean, pushed and green on CI, that the image keeps its size, then builds
+# Checks that main is clean, pushed and green on CI, that Cloudflare's networks are the built-in
+# ones (TRUSTED_PROXIES=cloudflare), that the image keeps its size, then builds
 # devforth/exceptic for amd64 and arm64 and pushes :1.2.3, :1.2 and :latest (a pre-release only
 # its own tag) with the docker login of this machine, tags the commit v1.2.3 and makes its GitHub
 # release (the commits since the previous tag).
@@ -62,6 +63,12 @@ tag=v$version
 commit=$(git rev-parse HEAD)
 ci=$(gh run list --workflow CI --commit "$commit" --json conclusion,status --jq '.[0] | "\(.status) \(.conclusion)"' 2>/dev/null || true)
 [ "$ci" = "completed success" ] || fail "CI of $(git rev-parse --short HEAD) is '${ci:-not found}': wait for it to pass"
+
+# TRUSTED_PROXIES=cloudflare trusts the networks Cloudflare lists now.
+listed=$(curl -fsS https://api.cloudflare.com/client/v4/ips | jq -r '.result.ipv4_cidrs[], .result.ipv6_cidrs[]' | sort)
+[ -n "$listed" ] || fail "could not read Cloudflare's networks from https://api.cloudflare.com/client/v4/ips"
+built=$(grep -o '"[0-9a-f.:]*/[0-9]*"' internal/platform/config/cloudflare.go | tr -d '"' | sort)
+[ "$listed" = "$built" ] || fail "Cloudflare's networks changed: update internal/platform/config/cloudflare.go to https://api.cloudflare.com/client/v4/ips"
 
 make docker image-size VERSION="$version"
 
