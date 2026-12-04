@@ -1,5 +1,13 @@
 # Example deployment behind an HTTPS reverse proxy on this machine: `docker compose up -d` (docs/deployment.md).
 # Put the settings in .env next to this file (docs/configuration.md; a minimal one in docs/deployment.md).
+
+# Docker keeps container logs forever by default: at most 3 files of 10 MB.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   exceptic:
     image: devforth/exceptic:latest # in production pin X.Y (docs/deployment.md)
@@ -12,14 +20,26 @@ services:
       # Only on this machine, for its reverse proxy. A try over plain http from elsewhere: "8000:8000" with an http PUBLIC_URL.
       - "127.0.0.1:8000:8000"
     env_file: .env
-    # Docker keeps container logs forever by default: at most 3 files of 10 MB.
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
+    logging: *logging
     volumes:
       - data:/data
 
+  # HTTPS for PUBLIC_URL's domain, with COMPOSE_PROFILES=caddy in .env; skip it when the machine has a proxy already.
+  caddy:
+    image: caddy:2
+    profiles: [caddy]
+    restart: unless-stopped
+    # On the host's ports 80 and 443, reaching Exceptic as a proxy installed on this machine would.
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    logging: *logging
+    # Caddy's own reverse proxy: HTTPS for PUBLIC_URL's domain, its certificate kept in caddy-data, no admin API.
+    command: caddy reverse-proxy --from ${PUBLIC_URL:-https://set-public-url-in-env.invalid} --to 127.0.0.1:8000
+    volumes:
+      - caddy-data:/data
+
 volumes:
   data:
+  caddy-data:
