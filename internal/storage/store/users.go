@@ -54,7 +54,7 @@ type User struct {
 	// Theme is the web app's color theme the user chose (one of Themes); empty until the first login records the system's.
 	Theme string `json:",omitempty"`
 	// GoogleSub is the Google account linked to the user (its subject), set at
-	// the first Google sign-in with the user's email; a changed email drops it.
+	// the first Google sign-in with the user's email; unlink_google drops it.
 	GoogleSub      string     `json:",omitempty"`
 	GoogleLinkedAt *time.Time `json:",omitempty"`
 	// GoogleLinkOff: Google was unlinked, so no Google sign-in links again by
@@ -109,10 +109,8 @@ func (user User) CoveredBy(viewer Access) bool {
 	return viewer.Covers(user.ProjectAccess())
 }
 
-// CanTakeOver: user may rename, delete or reset the password of target,
-// change their role and reach their agents. A password or role would give
-// user, or target as an admin, target's projects, and the rest is for those
-// who have them: only when user has them all.
+// CanTakeOver: user may rename, delete, reset the password or change the role of target, and
+// reach their agents, sessions and Google link (CanAccessSignInsOf): only with all target's projects.
 func (user User) CanTakeOver(target User) bool {
 	return user.CanManage(target) && target.CoveredBy(user.ProjectAccess())
 }

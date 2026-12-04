@@ -216,8 +216,8 @@ func emailTaken(err error) error {
 	return err
 }
 
-// UpdateUser changes a user's email, name and role, and their access when
-// given, merged with the stored one (store.Access.Replace).
+// UpdateUser changes a user's name and role, and their access when given,
+// merged with the stored one (store.Access.Replace).
 func (database *Store) UpdateUser(_ context.Context, id string, change store.UserChange) error {
 	return emailTaken(database.changeUser(id, func(batch *kv.Batch, user *userRecord) error {
 		viewer := change.By.ProjectAccess()
