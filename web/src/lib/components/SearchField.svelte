@@ -5,7 +5,7 @@ A search field that reports every change of its text (the list waits for changes
 once. In a FilterBar it takes the width the other filters leave (at least 200px).
 -->
 <script lang="ts">
-	import { controlClasses } from './field.ts';
+	import { controlClasses, inFieldButtonClasses } from './field.ts';
 
 	type Props = { value: string; label: string; onchange: (value: string, now: boolean) => void };
 
@@ -30,7 +30,7 @@ once. In a FilterBar it takes the width the other filters leave (at least 200px)
 	{#if value}
 		<button
 			type="button"
-			class="text-base absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full leading-none text-muted focus-ring hover:bg-hover hover:text-text"
+			class={inFieldButtonClasses}
 			title="Clear"
 			aria-label="Clear {label}"
 			onclick={() => {
