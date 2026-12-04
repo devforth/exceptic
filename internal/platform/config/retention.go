@@ -13,7 +13,7 @@ import (
 // MaxDatabaseBytes: the cleanup (package database) deletes the least useful data
 // first when it nears it.
 type Retention struct {
-	MaxDatabaseBytes int64 // 0: no limit
+	MaxDatabaseBytes int64 // at least MinDatabaseBytes from env; 0 (no limit) only in tests
 	// CompactionHoldsIngest (COMPACTION_HOLDS_INGEST, on unless "0"): a
 	// compaction holds ingest's writes through its parts (envelopes wait in the
 	// queue); without, under ingest a part goes on for as long as data comes and holds the lane.
@@ -91,7 +91,7 @@ func MaxInboxBytes(fixed, least int64) int64 {
 }
 
 // MaxDiskInboxBytes is the ingest queue on disk, for what does not fit in
-// memory: its share of maxDatabaseBytes, or of the default when the limit is off (0).
+// memory: its share of maxDatabaseBytes, or of the default at 0 (tests only).
 func MaxDiskInboxBytes(maxDatabaseBytes int64) int64 {
 	if maxDatabaseBytes <= 0 {
 		maxDatabaseBytes = DefaultMaxDatabaseBytes

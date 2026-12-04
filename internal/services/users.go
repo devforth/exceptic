@@ -182,13 +182,8 @@ func emailTaken() error {
 
 const emailTakenProblem = "This email is taken."
 
-// newEmail is the email a form sets: the stored one when unchanged (in any
-// case; a login stored before emails stays), else a valid email.
-
-// Update changes a user's email, name, role and access. The access chosen
-// replaces only the part the viewer sees (store.Access.Replace): the
-// user's other projects stay. Email, name and role change only when the
-// viewer may take the user over (store.User.CanTakeOver).
+// Update changes a user's name, role and access (only the part the viewer sees, store.Access.Replace);
+// name and role only when the viewer may take the user over (store.User.CanTakeOver).
 func (users *Users) Update(ctx context.Context, viewer store.User, id string, input UserInput) (Problems, error) {
 	target, err := users.manageable(ctx, viewer, id)
 
@@ -262,8 +257,7 @@ func checkRole(problems Problems, viewer store.User, role string) {
 	}
 }
 
-// takeOverProblems adds a problem at the email, the name and the role when
-// change changes them.
+// takeOverProblems adds a problem at the name and the role when change changes them.
 func takeOverProblems(problems Problems, target store.User, change store.UserChange) {
 	if change.Name != target.DisplayName() {
 		problems["name"] = TakeOverProblem
@@ -274,8 +268,8 @@ func takeOverProblems(problems Problems, target store.User, change store.UserCha
 	}
 }
 
-// TakeOverProblem: why viewer may not rename, delete or reset the password
-// of a user, or change their email or role (store.User.CanTakeOver).
+// TakeOverProblem: why viewer may not rename, delete, reset the password or
+// change the role of a user (store.User.CanTakeOver).
 const TakeOverProblem = "Only an admin with all of this user's projects can change it."
 
 // AccessEditable says whether viewer may change target's access, and why
