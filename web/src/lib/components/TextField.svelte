@@ -12,7 +12,14 @@ code), narrow and monospace. `type="password"` has an eye inside the field that 
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
-	import { fieldClasses, heroFieldClasses, inFieldButtonClasses } from './field.ts';
+	import FieldError from './FieldError.svelte';
+	import {
+		describedBy,
+		fieldClasses,
+		fieldLabelClasses,
+		heroFieldClasses,
+		inFieldButtonClasses
+	} from './field.ts';
 	import Hint from './Hint.svelte';
 	import Icon from './Icon.svelte';
 
@@ -75,9 +82,7 @@ code), narrow and monospace. `type="password"` has an eye inside the field that 
 	const id = $props.id();
 
 	const described = $derived(
-		[description && `${id}-description`, saved && `${id}-saved`, error && `${id}-error`]
-			.filter(Boolean)
-			.join(' ') || undefined
+		describedBy(description && `${id}-description`, saved && `${id}-saved`, error && `${id}-error`)
 	);
 </script>
 
@@ -133,7 +138,7 @@ code), narrow and monospace. `type="password"` has an eye inside the field that 
 {/snippet}
 
 <div class="flex flex-col gap-1">
-	<span class={hero ? 'sr-only' : 'flex items-center gap-1.25 text-label text-muted'}>
+	<span class={hero ? 'sr-only' : fieldLabelClasses}>
 		<label for={id}>{label}</label>
 		{#if note}<span class="text-xs">({note})</span>{/if}
 		{#if hint}<Hint text={hint} />{/if}
@@ -152,7 +157,5 @@ code), narrow and monospace. `type="password"` has an eye inside the field that 
 	{#if saved}
 		<span id="{id}-saved" class="sr-only">Saved: {saved}. Leave it empty to keep it.</span>
 	{/if}
-	{#if error}
-		<p id="{id}-error" class="text-xs text-error">{error}</p>
-	{/if}
+	<FieldError {id} {error} />
 </div>

@@ -5,11 +5,10 @@ at its first seen); a resolved issue that happened again, or an ignored one that
 count of events, is reopened by its event, which the entry links to.
 -->
 <script lang="ts">
-	import { resolve } from '$app/paths';
 	import Button from '#lib/components/Button.svelte';
 	import StatusBadge from '#lib/components/StatusBadge.svelte';
 	import Time from '#lib/components/Time.svelte';
-	import { withQuery } from '#lib/nav.ts';
+	import { issueEventHref } from '#lib/nav.ts';
 	import { changeAuthor, type StatusChange } from './issue.ts';
 
 	type Props = { issueId: string; history: StatusChange[]; createdAt: string };
@@ -25,14 +24,7 @@ count of events, is reopened by its event, which the entry links to.
 			<span class="flex flex-wrap items-baseline gap-2">
 				<span>{changeAuthor(change)}</span>
 				{#if change.by_event && change.event_id}
-					<Button
-						variant="link"
-						href={withQuery(resolve('/(app)/issues/[id]', { id: issueId }), {
-							event: change.event_id
-						})}
-					>
-						(event)
-					</Button>
+					<Button variant="link" href={issueEventHref(issueId, change.event_id)}>(event)</Button>
 				{/if}
 				<span class="text-xs text-muted"><Time at={change.created_at} /></span>
 			</span>

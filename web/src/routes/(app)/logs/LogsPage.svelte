@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { Pending } from '#lib/pending.svelte.ts';
-	import { errorMessage } from '#lib/api/client.ts';
-	import { invalidateAll } from '$app/navigation';
+	import { reloadAfter } from '#lib/reload.ts';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import type { Item } from '#lib/api/client.ts';
@@ -17,6 +16,7 @@
 	import LevelBadge from '#lib/components/LevelBadge.svelte';
 	import LogBody from '#lib/components/LogBody.svelte';
 	import Notice from '#lib/components/Notice.svelte';
+	import LoadFailure from '#lib/components/LoadFailure.svelte';
 	import PageHeading from '#lib/components/PageHeading.svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import SearchField from '#lib/components/SearchField.svelte';
@@ -25,8 +25,7 @@
 	import Time from '#lib/components/Time.svelte';
 	import { changed, cleared } from '#lib/filters.ts';
 	import { reloading } from '#lib/loading.svelte.ts';
-	import { showChanged, shown } from '#lib/navigate.svelte.ts';
-	import { withQuery } from '#lib/nav.ts';
+	import { logsWith } from '#lib/nav.ts';
 	import { logSearchSeconds } from '#lib/api/catalog.gen.ts';
 	import { session } from '#lib/session.svelte.ts';
 	import type { PageData } from './$types';
@@ -60,8 +59,7 @@
 	/** Deletes the logs, then shows the list again; the selection empties with the new rows. */
 	async function remove(input: Parameters<typeof deleteLogs>[0]) {
 		await deleteLogs(input);
-		// The delete is done: a failed reload of the list is not a failed delete.
-		void invalidateAll();
+		reloadAfter();
 	}
 
 	// What a search that ran out of time found.
@@ -84,40 +82,21 @@
 	<FilterPicker
 		kind="project"
 		options={choices.value?.projectNames ?? data.filters.project}
-		selected={shown('project', data.filters.project)}
-		onchange={(project: string[]) => showChanged(url, { project })}
+		selected={data.filters.project}
 	/>
 	<FilterPicker
 		kind="level"
 		options={choices.value?.levelChoices ?? data.filters.level}
-		selected={shown('level', data.filters.level)}
-		onchange={(level: string[]) => showChanged(url, { level })}
+		selected={data.filters.level}
 	/>
-	<SearchField
-		value={shown('query', data.filters.query)}
-		label="Search text"
-		onchange={(query: string, now: boolean) => showChanged(url, { query }, { typing: true, now })}
-	/>
-	<SearchField
-		value={shown('trace_id', data.filters.traceId)}
-		label="Trace ID"
-		onchange={(traceId: string, now: boolean) =>
-			showChanged(url, { trace_id: traceId }, { typing: true, now })}
-	/>
-	<DateRange
-		from={shown('from', data.filters.from)}
-		to={shown('to', data.filters.to)}
-		onchange={(from: string, to: string) => showChanged(url, { from, to })}
-	/>
+	<SearchField param="query" value={data.filters.query} label="Search text" />
+	<SearchField param="trace_id" value={data.filters.traceId} label="Trace ID" />
+	<DateRange from={data.filters.from} to={data.filters.to} />
 </FilterBar>
 
 <ActiveFilters {chips} clear={cleared(url)} />
 
-{#if results.failure}
-	<div class="mb-3">
-		<Notice tone="error" alert>{errorMessage(results.failure, 'The logs could not load.')}</Notice>
-	</div>
-{/if}
+<LoadFailure failure={results.failure} message="The logs could not load." />
 
 {#if results.value?.count.stopped}
 	<div class="mb-3">
@@ -176,10 +155,7 @@
 					</Button>
 				{/if}
 				{#if log.trace_id}
-					<Button
-						variant="muted"
-						href={withQuery(resolve('/(app)/logs'), { trace_id: log.trace_id })}
-					>
+					<Button variant="muted" href={logsWith({ trace_id: log.trace_id })}>
 						trace {log.trace_id.slice(0, 8)}
 					</Button>
 				{/if}
@@ -195,7 +171,5 @@
 		perPage={data.perPage}
 		total={results.value.count.count}
 		more={results.value.count.more || results.value.count.stopped}
-		href={(number: number) => changed(url, { page: number > 1 ? String(number) : null })}
-		onperpage={(perPage: number) => showChanged(url, { per_page: String(perPage) }, { now: true })}
 	/>
 {/if}

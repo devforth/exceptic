@@ -1,10 +1,18 @@
 import { render, screen, waitFor } from '@testing-library/svelte';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { session, type Session } from '#lib/session.svelte.ts';
 import UserForm from './UserForm.svelte';
 import type { UserInput } from './users.ts';
 
 vi.mock('$app/state', () => ({ page: { data: {} } }));
+
+/** The viewer's session: whether they have every project, and the roles they may give. */
+function viewAs(allProjects: boolean) {
+	session.set(
+		() => ({ all_projects: allProjects, assignable_roles: ['admin', 'user'] }) as Session
+	);
+}
 
 const projects = [
 	{ id: 1, name: 'backend' },
@@ -28,10 +36,9 @@ describe('UserForm', () => {
 		const save = vi.fn((input: UserInput) => Promise.resolve(input));
 		const user = userEvent.setup();
 
+		viewAs(true);
 		render(UserForm, {
 			projects,
-			viewerAll: true,
-			roles: ['admin', 'user'],
 			submitLabel: 'Add user',
 			save
 		});
@@ -52,10 +59,9 @@ describe('UserForm', () => {
 		const save = vi.fn((input: UserInput) => Promise.resolve(input));
 		const user = userEvent.setup();
 
+		viewAs(false);
 		render(UserForm, {
 			projects,
-			viewerAll: false,
-			roles: ['admin', 'user'],
 			submitLabel: 'Add user',
 			save
 		});
@@ -83,10 +89,9 @@ describe('UserForm', () => {
 		const save = vi.fn((input: UserInput) => Promise.resolve(input));
 		const user = userEvent.setup();
 
+		viewAs(true);
 		render(UserForm, {
 			projects,
-			viewerAll: true,
-			roles: ['admin', 'user'],
 			submitLabel: 'Add user',
 			save
 		});
@@ -109,10 +114,9 @@ describe('UserForm', () => {
 		const user = userEvent.setup();
 		const button = () => screen.getByRole('button', { name: 'Save' });
 
+		viewAs(false);
 		render(UserForm, {
 			projects,
-			viewerAll: false,
-			roles: ['admin', 'user'],
 			user: saved,
 			submitLabel: 'Save',
 			save
@@ -141,10 +145,9 @@ describe('UserForm', () => {
 		const user = userEvent.setup();
 		const reason = 'Only someone with access to all projects can change this.';
 
+		viewAs(false);
 		render(UserForm, {
 			projects,
-			viewerAll: false,
-			roles: ['admin', 'user'],
 			user: {
 				...saved,
 				allProjects: true,
@@ -180,10 +183,9 @@ describe('UserForm take over', () => {
 		const user = userEvent.setup();
 		const reason = "Only an admin with all of this user's projects can change it.";
 
+		viewAs(false);
 		render(UserForm, {
 			projects,
-			viewerAll: false,
-			roles: ['admin', 'user'],
 			user: { ...saved, takeOverLocked: reason },
 			submitLabel: 'Save',
 			save

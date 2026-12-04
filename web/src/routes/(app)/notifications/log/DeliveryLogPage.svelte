@@ -2,13 +2,14 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { choices } from '#lib/api/catalog.gen.ts';
-	import { errorMessage, type Item } from '#lib/api/client.ts';
+	import type { Item } from '#lib/api/client.ts';
 	import Badge from '#lib/components/Badge.svelte';
 	import Breadcrumbs from '#lib/components/Breadcrumbs.svelte';
+	import { section } from '#lib/nav.ts';
 	import Button from '#lib/components/Button.svelte';
 	import Dialog from '#lib/components/Dialog.svelte';
 	import FilterBar from '#lib/components/FilterBar.svelte';
-	import Notice from '#lib/components/Notice.svelte';
+	import LoadFailure from '#lib/components/LoadFailure.svelte';
 	import PageHeading from '#lib/components/PageHeading.svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import Select from '#lib/components/Select.svelte';
@@ -16,14 +17,14 @@
 	import Table from '#lib/components/Table.svelte';
 	import type { TableColumn } from '#lib/components/table.ts';
 	import Time from '#lib/components/Time.svelte';
-	import { changed } from '#lib/filters.ts';
 	import { reloading } from '#lib/loading.svelte.ts';
 	import { showChanged, shown } from '#lib/navigate.svelte.ts';
 	import { deliveryStatus } from '#lib/notifications.ts';
 	import { Pending } from '#lib/pending.svelte.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 
 	const results = new Pending(() => data.results);
 
@@ -65,12 +66,7 @@
 	}
 </script>
 
-<Breadcrumbs
-	items={[
-		{ label: 'Notifications', href: resolve('/(app)/notifications') },
-		{ label: 'Delivery log', href: resolve('/(app)/notifications/log') }
-	]}
-/>
+<Breadcrumbs parents={[section('notifications')]} current="Delivery log" />
 <PageHeading title="Delivery log">
 	{#snippet description()}
 		Every notification message and what happened to it. Failed attempts are retried for a while (<code>
@@ -114,11 +110,7 @@
 	{/if}
 {/snippet}
 
-{#if results.failure}
-	<Notice tone="error" alert>
-		{errorMessage(results.failure, 'The messages could not load.')}
-	</Notice>
-{/if}
+<LoadFailure failure={results.failure} message="The messages could not load." />
 
 <Table
 	busy={reloading() || results.loading}
@@ -176,13 +168,7 @@
 </Table>
 
 {#if results.value}
-	<Pager
-		page={results.value.page}
-		perPage={data.perPage}
-		total={results.value.total}
-		href={(number: number) => changed(url, { page: number > 1 ? String(number) : null })}
-		onperpage={(perPage: number) => showChanged(url, { per_page: String(perPage) }, { now: true })}
-	/>
+	<Pager page={results.value.page} perPage={data.perPage} total={results.value.total} />
 {/if}
 
 <Dialog title={summary?.title ?? 'Summary'} bind:open={summaryOpen}>

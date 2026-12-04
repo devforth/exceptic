@@ -22,6 +22,7 @@
 	import Facts from '#lib/components/Facts.svelte';
 	import FilterBar from '#lib/components/FilterBar.svelte';
 	import FilterPicker from '#lib/components/FilterPicker.svelte';
+	import LoadFailure from '#lib/components/LoadFailure.svelte';
 	import PageHeading from '#lib/components/PageHeading.svelte';
 	import Pager from '#lib/components/Pager.svelte';
 	import Picker from '#lib/components/Picker.svelte';
@@ -35,9 +36,10 @@
 	import { showChanged, shown } from '#lib/navigate.svelte.ts';
 	import { Pending } from '#lib/pending.svelte.ts';
 	import { session } from '#lib/session.svelte.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 
 	const results = new Pending(() => data.results);
 	const entries = $derived(results.value?.rows ?? []);
@@ -168,22 +170,9 @@
 	>
 		{#snippet option(id: string)}{userName(id)}{/snippet}
 	</Picker>
-	<FilterPicker
-		kind="project"
-		options={data.choices.project}
-		selected={shown('project', data.filters.project)}
-		onchange={(project: string[]) => showChanged(url, { project })}
-	/>
-	<SearchField
-		value={shown('query', data.filters.query)}
-		label="Search user, record or address"
-		onchange={(query: string, now: boolean) => showChanged(url, { query }, { typing: true, now })}
-	/>
-	<DateRange
-		from={shown('from', data.filters.from)}
-		to={shown('to', data.filters.to)}
-		onchange={(from: string, to: string) => showChanged(url, { from, to })}
-	/>
+	<FilterPicker kind="project" options={data.choices.project} selected={data.filters.project} />
+	<SearchField param="query" value={data.filters.query} label="Search user, record or address" />
+	<DateRange from={data.filters.from} to={data.filters.to} />
 </FilterBar>
 
 <ActiveFilters {chips} clear={cleared(url)} />
@@ -231,11 +220,7 @@
 	/>
 {/snippet}
 
-{#if results.failure}
-	<Notice tone="error" alert>
-		{errorMessage(results.failure, 'The audit log could not load.')}
-	</Notice>
-{/if}
+<LoadFailure failure={results.failure} message="The audit log could not load." />
 
 <Table
 	busy={reloading() || results.loading}
@@ -288,8 +273,6 @@
 		perPage={data.perPage}
 		total={results.value.total}
 		more={results.value.more}
-		href={(number: number) => changed(url, { page: number > 1 ? String(number) : null })}
-		onperpage={(perPage: number) => showChanged(url, { per_page: String(perPage) }, { now: true })}
 	/>
 {/if}
 

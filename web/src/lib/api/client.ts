@@ -1,5 +1,5 @@
 // The web app's requests to the catalog and its plain requests (/api/ui/<name>), typed by catalog.gen.ts.
-import { error } from '@sveltejs/kit';
+import { isHttpError } from '@sveltejs/kit';
 import { resolve } from '$app/paths';
 import { withQuery } from '#lib/nav.ts';
 import {
@@ -63,19 +63,20 @@ export class ApiError extends Error {
 
 const noAnswer = 'The server did not answer. Try again.';
 
+/** What any failure says when nothing more is known. */
+export const somethingWrong = 'Something went wrong.';
+
 /** What to tell about a failure: the server's reason, or fallback for anything else. */
-export function errorMessage(failure: unknown, fallback = 'Something went wrong.'): string {
+export function errorMessage(failure: unknown, fallback = somethingWrong): string {
 	return failure instanceof ApiError ? failure.message : fallback;
 }
 
-/** For load functions: a refused request shows the error page with its status (404: not found,
- * 403: no access). */
-export function pageError(failure: unknown): never {
-	if (failure instanceof ApiError) {
-		error(failure.status, failure.message);
-	}
+/** A failed load as the error page shows it: its status (404 not found, 403 no access) and why. */
+export function refusalOf(failure: unknown): { status: number; message: string } {
+	if (isHttpError(failure)) return { status: failure.status, message: failure.body.message };
+	if (failure instanceof ApiError) return { status: failure.status, message: failure.message };
 
-	throw failure;
+	return { status: 500, message: somethingWrong };
 }
 
 export function get<N extends GetName>(name: N, ...[input]: Args<In<N>>): Promise<Out<N>> {

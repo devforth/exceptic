@@ -6,11 +6,13 @@ second ends it (a reversed range is swapped) and closes the calendar. Keyboard i
 the arrows move by a day or a week, Page Up and Page Down by a month (with Shift a year), Home
 and End to the ends of the week, Enter or Space choose, Esc (also on the field or ×) closes it
 back on the field. The calendar is fixed under the field, inside the viewport (popup.ts); a click
-outside, scrolling or resizing close it.
+outside, scrolling or resizing close it. Without `onchange` the days go into the list's address
+(`from`, `to`).
 -->
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { today } from '#lib/filters.ts';
+	import { page } from '$app/state';
+	import { showChanged, shown as edited } from '#lib/navigate.svelte.ts';
 	import {
 		addDays,
 		addMonths,
@@ -19,22 +21,34 @@ outside, scrolling or resizing close it.
 		monthTitle,
 		monthWeeks,
 		rangeText,
+		today,
 		weekdayOf,
 		weekdays
 	} from './dates.ts';
+	import ClearButton from './ClearButton.svelte';
 	import { controlClasses } from './field.ts';
 	import Icon from './Icon.svelte';
-	import { closeWhenLeft, openControlClasses, popupPlace, type PopupPlace } from './popup.ts';
+	import { openControlClasses } from './popup.ts';
+	import { Popup } from './popup.svelte.ts';
 	import { popupClasses } from './surface.ts';
 
-	type Props = { from: string; to: string; onchange: (from: string, to: string) => void };
+	type Props = {
+		from: string;
+		to: string;
+		/** Replaces the change of the list's address. */
+		onchange?: (from: string, to: string) => void;
+	};
 
-	let { from, to, onchange }: Props = $props();
+	let { from: fromValue, to: toValue, onchange: report }: Props = $props();
+
+	const from = $derived(report ? fromValue : edited('from', fromValue));
+	const to = $derived(report ? toValue : edited('to', toValue));
+	const onchange = (first: string, end: string) =>
+		report ? report(first, end) : showChanged(page.url, { from: first, to: end });
 
 	const id = $props.id();
 	const last = today();
 
-	let open = $state(false);
 	// The month shown, the day with the focus, and the first day of a range being chosen.
 	let month = $state(monthOf(last));
 	let focused = $state(last);
@@ -45,7 +59,7 @@ outside, scrolling or resizing close it.
 	let field: HTMLButtonElement;
 	let grid: HTMLElement | undefined = $state();
 	let calendar: HTMLElement | undefined = $state();
-	let place: PopupPlace = $state({ top: 0, left: 0, minWidth: 0 });
+	const popup = new Popup(() => ({ control: field, popup: calendar, inside: [box] }));
 
 	const text = $derived(rangeText(from, to, last));
 
@@ -70,15 +84,9 @@ outside, scrolling or resizing close it.
 	}
 
 	async function show() {
-		open = true;
 		start = undefined;
 		pointed = undefined;
-		await tick();
-
-		place = popupPlace(field.getBoundingClientRect(), {
-			width: calendar?.offsetWidth ?? 0,
-			height: calendar?.offsetHeight ?? 0
-		});
+		await popup.show();
 		void focusDay(from || to || last);
 	}
 
@@ -88,11 +96,7 @@ outside, scrolling or resizing close it.
 		focused = later(addMonths(focused, count));
 	}
 
-	function close(focusField: boolean) {
-		open = false;
-
-		if (focusField) field.focus();
-	}
+	const close = (focusField: boolean) => popup.close(focusField);
 
 	function pick(day: string) {
 		if (start === undefined) {
@@ -134,24 +138,10 @@ outside, scrolling or resizing close it.
 		void focusDay(move());
 	}
 
-	function keydown(event: KeyboardEvent) {
-		if (open && event.key === 'Escape') {
-			// Handled: Esc must not also leave the page (Breadcrumbs).
-			event.preventDefault();
-			close(true);
-		}
-	}
-
 	// Tab out of the calendar closes it.
 	function focusout(event: FocusEvent) {
-		if (open && !box.contains(event.relatedTarget as Node | null)) close(false);
+		if (popup.open && !box.contains(event.relatedTarget as Node | null)) close(false);
 	}
-
-	$effect(() => {
-		if (!open) return;
-
-		return closeWhenLeft(() => [box], close);
-	});
 
 	// Where a day sits in the chosen range: the range is one band, its first day rounded on the
 	// left, its last on the right, the days between square (a range of one day is a circle).
@@ -196,38 +186,35 @@ outside, scrolling or resizing close it.
 
 <!-- The focus leaving the field and its calendar closes it; Esc anywhere in them too. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<span bind:this={box} class="relative inline-flex" onfocusout={focusout} onkeydown={keydown}>
+<span
+	bind:this={box}
+	class="relative inline-flex"
+	onfocusout={focusout}
+	onkeydown={(event) => popup.escape(event)}
+>
 	<button
 		bind:this={field}
 		type="button"
 		aria-haspopup="dialog"
-		aria-expanded={open}
-		aria-controls={open ? `${id}-calendar` : undefined}
+		aria-expanded={popup.open}
+		aria-controls={popup.open ? `${id}-calendar` : undefined}
 		title="Days in UTC"
 		class={[
 			controlClasses,
-			'w-[220px] cursor-pointer truncate pr-7 text-left transition-[border-color,box-shadow]',
-			open && openControlClasses
+			'w-[220px] cursor-pointer truncate pr-8 text-left transition-[border-color,box-shadow]',
+			popup.open && openControlClasses
 		]}
-		onclick={() => (open ? close(false) : show())}
+		onclick={() => (popup.open ? close(false) : show())}
 	>
 		{#if text}<span class="sr-only">Date range:</span> {text}{:else}<span class="text-muted">
 				Date range
 			</span>{/if}
 	</button>
 	{#if text}
-		<button
-			type="button"
-			title="Clear dates"
-			aria-label="Clear dates"
-			class="absolute top-1/2 right-1 -translate-y-1/2 cursor-pointer rounded-control px-1 text-h2 leading-none text-muted focus-ring hover:text-text"
-			onclick={clear}
-		>
-			×
-		</button>
+		<ClearButton label="Clear dates" onclick={clear} />
 	{/if}
 
-	{#if open}
+	{#if popup.open}
 		<div
 			bind:this={calendar}
 			id="{id}-calendar"
@@ -236,8 +223,8 @@ outside, scrolling or resizing close it.
 			tabindex="-1"
 			data-popup
 			class={[popupClasses, 'fixed z-40 text-text']}
-			style:top="{place.top}px"
-			style:left="{place.left}px"
+			style:top="{popup.place.top}px"
+			style:left="{popup.place.left}px"
 		>
 			<div class="flex items-center justify-between gap-2 px-1 pt-1 pb-2">
 				<button

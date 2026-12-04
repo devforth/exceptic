@@ -3,6 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import SearchField from './SearchField.svelte';
 
+const navigation = vi.hoisted(() => ({ goto: vi.fn(() => Promise.resolve()) }));
+const state = vi.hoisted(() => ({ page: { url: new URL('http://localhost/logs') } }));
+
+vi.mock('$app/navigation', () => ({ goto: navigation.goto }));
+vi.mock('$app/state', () => ({ page: state.page }));
+
 describe('SearchField', () => {
 	it('reports every change of its text, and Enter to load at once', async () => {
 		const onchange = vi.fn();
@@ -30,5 +36,18 @@ describe('SearchField clear', () => {
 
 		expect(onchange).toHaveBeenLastCalledWith('', true);
 		expect(document.activeElement).toBe(screen.getByRole('searchbox'));
+	});
+});
+
+describe('SearchField param', () => {
+	it('writes its text into the list address under its name, at once on Enter', async () => {
+		state.page.url = new URL('http://localhost/logs?level=error&page=3');
+		render(SearchField, { param: 'trace_id', value: '', label: 'Trace ID' });
+		await userEvent.type(screen.getByRole('searchbox'), 'abc{Enter}');
+
+		expect(navigation.goto).toHaveBeenLastCalledWith('/logs?level=error&trace_id=abc', {
+			reset: false,
+			replace: true
+		});
 	});
 });

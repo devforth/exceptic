@@ -3,6 +3,7 @@
 	import { resolve } from '$app/paths';
 	import { post } from '#lib/api/client.ts';
 	import Breadcrumbs from '#lib/components/Breadcrumbs.svelte';
+	import { section } from '#lib/nav.ts';
 	import Button from '#lib/components/Button.svelte';
 	import ConfirmButton from '#lib/components/ConfirmButton.svelte';
 	import FormError from '#lib/components/FormError.svelte';
@@ -12,10 +13,10 @@
 	import { toast } from '#lib/toast.svelte.ts';
 	import ConnectionForm from '../ConnectionForm.svelte';
 	import RetryNowButton from '../RetryNowButton.svelte';
-	import { session } from '#lib/session.svelte.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 
 	const connection = $derived(data.connection);
 	const test = new FormState();
@@ -32,15 +33,7 @@
 	}
 </script>
 
-<Breadcrumbs
-	items={[
-		{ label: 'Notifications', href: resolve('/(app)/notifications') },
-		{
-			label: connection.name,
-			href: resolve('/(app)/notifications/[id=connectionId]', { id: connection.id })
-		}
-	]}
-/>
+<Breadcrumbs parents={[section('notifications')]} current={connection.name} />
 <PageHeading title={connection.name}>
 	{#snippet actions()}
 		<ConfirmButton icon="delete" confirm={deleteConfirmation(connection.name)} action={remove}>
@@ -50,12 +43,7 @@
 </PageHeading>
 
 {#key connection.id}
-	<ConnectionForm
-		defaults={data.defaults}
-		projects={data.projects}
-		viewerAll={session.current.all_projects}
-		{connection}
-	/>
+	<ConnectionForm defaults={data.defaults} projects={data.projects} {connection} />
 {/key}
 
 {#if connection.retrying > 0 || (connection.type === 'email' && connection.confirmed)}

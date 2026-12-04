@@ -13,10 +13,11 @@ checks every project offered.
 	import Details from './Details.svelte';
 	import ProjectsSummary from './ProjectsSummary.svelte';
 	import { toggled } from '#lib/selection.ts';
+	import type { ProjectRef } from './projectsChoice.ts';
 
 	type Props = {
 		/** The projects that can be chosen. */
-		projects: { id: number; name: string }[];
+		projects: ProjectRef[];
 		allProjects: boolean;
 		/** The chosen ids as strings, in the list's order. */
 		projectIds: string[];

@@ -19,9 +19,9 @@ is confirmed. Saved tokens are never in the page: their fields stay empty to kee
 	import LevelSummary from '#lib/components/LevelSummary.svelte';
 	import Notice from '#lib/components/Notice.svelte';
 	import ProjectsChoice from '#lib/components/ProjectsChoice.svelte';
-	import { projectsInput } from '#lib/components/projectsChoice.ts';
+	import { projectsInput, type ProjectRef } from '#lib/components/projectsChoice.ts';
+	import { session } from '#lib/session.svelte.ts';
 	import TextField from '#lib/components/TextField.svelte';
-	import Time from '#lib/components/Time.svelte';
 	import { FormState } from '#lib/form.svelte.ts';
 	import {
 		canTest,
@@ -34,18 +34,20 @@ is confirmed. Saved tokens are never in the page: their fields stay empty to kee
 	import { toast } from '#lib/toast.svelte.ts';
 	import ChatTestButton from './ChatTestButton.svelte';
 	import DuplicateNotice from './DuplicateNotice.svelte';
+	import ConfirmedAddress from './ConfirmedAddress.svelte';
 	import EmailStep from './EmailStep.svelte';
 
 	type Props = {
 		defaults: Out<'get_connection_defaults'>;
-		projects: { id: number; name: string }[];
-		/** The viewer has every project, so may choose All projects (get_session.all_projects). */
-		viewerAll: boolean;
+		projects: ProjectRef[];
 		/** A saved connection; none for a new one. */
 		connection?: Out<'get_connection'>;
 	};
 
-	let { defaults, projects, viewerAll, connection }: Props = $props();
+	let { defaults, projects, connection }: Props = $props();
+
+	// The viewer has every project, so may choose All projects.
+	const viewerAll = $derived(session.current.all_projects);
 
 	// The values the form starts with: the saved connection's, or a new one's defaults.
 	function initial() {
@@ -238,14 +240,11 @@ is confirmed. Saved tokens are never in the page: their fields stay empty to kee
 
 	{#if type === 'email'}
 		{#if connection}
-			<p class="flex flex-wrap items-center gap-2">
-				<b>{connection.email}</b>
-				{#if connection.confirmed}
-					<span class="text-sm text-success">
-						✓ confirmed{#if connection.verified_at}&nbsp;<Time at={connection.verified_at} />{/if}
-					</span>
-				{/if}
-			</p>
+			<ConfirmedAddress
+				address={connection.email ?? ''}
+				confirmed={connection.confirmed}
+				verifiedAt={connection.verified_at}
+			/>
 		{:else}
 			<EmailStep
 				bind:typed={typedAddress}

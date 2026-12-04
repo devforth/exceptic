@@ -1,5 +1,8 @@
 // What a form sends of a ProjectsChoice (ProjectsChoice.svelte).
 
+/** A project as the choices and filters name it. */
+export type ProjectRef = { id: number; name: string };
+
 /** The projects as create_user, update_user and the connection forms take them. */
 export type ProjectsInput = { all_projects: boolean; projects: string[] };
 

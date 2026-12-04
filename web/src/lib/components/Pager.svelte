@@ -2,9 +2,12 @@
 @component
 The navigation under a list: "21–40 of 134" on the left; previous and next, the first and last
 pages and two on each side of the current one (filled) in the middle; the page size on the right.
+The page and its size go into the list's address by default.
 -->
 <script lang="ts">
-	import { perPageChoices } from '#lib/filters.ts';
+	import { page as current } from '$app/state';
+	import { pageAddress, perPageChoices } from '#lib/filters.ts';
+	import { showChanged } from '#lib/navigate.svelte.ts';
 	import Select from './Select.svelte';
 
 	type Props = {
@@ -13,12 +16,21 @@ pages and two on each side of the current one (filled) in the middle; the page s
 		total: number;
 		/** There are more rows than total (a count that stopped at its limit). */
 		more?: boolean;
-		/** The address of a page. */
-		href: (page: number) => string;
-		onperpage: (perPage: number) => void;
+		/** The address of a page: the list's page in the address by default. */
+		href?: (page: number) => string;
+		/** A new page size: the list's in the address by default. */
+		onperpage?: (perPage: number) => void;
 	};
 
-	let { page, perPage, total, more = false, href, onperpage }: Props = $props();
+	let {
+		page,
+		perPage,
+		total,
+		more = false,
+		href = (number: number) => pageAddress(current.url, number),
+		onperpage = (size: number) =>
+			showChanged(current.url, { per_page: String(size) }, { now: true })
+	}: Props = $props();
 
 	const pages = $derived(Math.max(1, Math.ceil(total / perPage)));
 	const first = $derived(Math.min(total, (page - 1) * perPage + 1));

@@ -1,4 +1,5 @@
-// The menu of the app.
+// The menu of the app and the app's addresses that more than one page links to.
+import { resolve } from '$app/paths';
 import type { IconName } from './icons.ts';
 
 /** An address with its query, encoded. */
@@ -70,3 +71,32 @@ export const accountEntries: NavEntry[] = [
 		route: '/(app)/agents'
 	}
 ];
+
+/** A link in the path above a page's title. */
+export type Crumb = { label: string; href: string };
+
+/** The menu entry of that id as the first crumb of its pages. */
+export function section(id: string): Crumb {
+	const entry = [...navGroups.flatMap((group) => group.entries), ...accountEntries].find(
+		(candidate) => candidate.id === id
+	);
+
+	if (!entry) throw new Error(`no menu entry ${id}`);
+
+	return { label: entry.label, href: resolve(entry.route) };
+}
+
+/** The issue list with these filters. */
+export function issuesWith(params: Record<string, string>): string {
+	return withQuery(resolve('/(app)/issues'), params);
+}
+
+/** The logs of a project or of one request. */
+export function logsWith(params: { project: string } | { trace_id: string }): string {
+	return withQuery(resolve('/(app)/logs'), params);
+}
+
+/** An issue's page showing one of its events. */
+export function issueEventHref(issueId: string, eventId: string): string {
+	return withQuery(resolve('/(app)/issues/[id]', { id: issueId }), { event: eventId });
+}

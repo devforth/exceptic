@@ -7,7 +7,8 @@ sends it (Enter too), Esc goes back to the title and drops what was typed. A ref
 <script lang="ts">
 	import { tick } from 'svelte';
 	import Button from './Button.svelte';
-	import { fieldFrame } from './field.ts';
+	import { describedBy, fieldFrame } from './field.ts';
+	import FieldError from './FieldError.svelte';
 	import { titleClasses, type TitleField } from './heading.ts';
 
 	type Props = TitleField & { title: string; value: string };
@@ -70,12 +71,12 @@ sends it (Enter too), Esc goes back to the title and drops what was typed. A ref
 			{placeholder}
 			autocomplete="off"
 			aria-invalid={error ? 'true' : undefined}
-			aria-describedby={error ? `${id}-error` : undefined}
+			aria-describedby={describedBy(error && `${id}-error`)}
 			onkeydown={keydown}
 			{@attach selectAll}
 			class={[fieldFrame, 'h-10 w-80 max-w-full bg-surface', titleClasses]}
 		/>
-		{#if error}<p id="{id}-error" class="text-xs text-error">{error}</p>{/if}
+		<FieldError {id} {error} />
 	</div>
 {:else}
 	<div class="flex min-w-0 items-center gap-1">

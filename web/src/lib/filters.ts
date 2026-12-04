@@ -1,6 +1,8 @@
 // The filters of a list in its address: ?project=a&project=b&level=error&query=…&from=…&to=…
 // &page=2&per_page=50. Only known values are kept, so an address edited by hand still works;
 // a change of a filter starts again from the first page.
+import type { ProjectRef } from '#lib/components/projectsChoice.ts';
+import { addDays, dayStart } from '#lib/components/dates.ts';
 
 export const perPageChoices = [20, 50, 100] as const;
 const defaultPerPage = 20;
@@ -51,25 +53,23 @@ export function offered<Value extends string>(
 	return known.filter((value) => (present ?? []).includes(value) || chosen.includes(value));
 }
 
-/** The values of a list parameter that are among the known ones, in the known order. */
-export function readChoices<Value extends string>(
-	params: URLSearchParams,
-	name: string,
-	known: readonly Value[]
-): Value[] {
-	const given = params.getAll(name).flatMap((value) => value.split(','));
-
-	return known.filter((value) => given.includes(value));
+/** What a list's Projects and Levels filters offer, by `offered`. */
+export function filterChoices<Level extends string>(
+	projects: readonly { name: string }[],
+	present: { projects?: readonly string[] | null; levels?: readonly string[] | null },
+	levels: readonly Level[],
+	chosen: { project: readonly string[]; level: readonly string[] }
+): { projectNames: string[]; levelChoices: Level[] } {
+	return {
+		projectNames: offered(
+			projects.map((project) => project.name),
+			present.projects,
+			chosen.project
+		),
+		levelChoices: offered(levels, present.levels, chosen.level)
+	};
 }
 
-/** The values of a list parameter (?user=a&user=b or a,b), each once, in the order given. */
-export function readList(params: URLSearchParams, name: string): string[] {
-	const given = params.getAll(name).flatMap((value) => value.split(','));
-
-	return [...new Set(given.map((value) => value.trim()).filter(Boolean))];
-}
-
-/** The projects of a list parameter, given by name or id, as names in the projects' order. */
 /** The values of a list parameter as the address gives them, repeated or comma-separated. */
 export function readListed(params: URLSearchParams, name: string): string[] {
 	return params
@@ -78,10 +78,30 @@ export function readListed(params: URLSearchParams, name: string): string[] {
 		.filter(Boolean);
 }
 
-export function readProjects(
+/** The values of a list parameter that are among the known ones, in the known order. */
+export function readChoices<Value extends string>(
 	params: URLSearchParams,
-	projects: readonly { id: number; name: string }[]
-): string[] {
+	name: string,
+	known: readonly Value[]
+): Value[] {
+	const given = readListed(params, name);
+
+	return known.filter((value) => given.includes(value));
+}
+
+/** The values of a list parameter (?user=a&user=b or a,b), each once, in the order given. */
+export function readList(params: URLSearchParams, name: string): string[] {
+	return [
+		...new Set(
+			readListed(params, name)
+				.map((value) => value.trim())
+				.filter(Boolean)
+		)
+	];
+}
+
+/** The projects of a list parameter, given by name or id, as names in the projects' order. */
+export function readProjects(params: URLSearchParams, projects: readonly ProjectRef[]): string[] {
 	const given = readListed(params, 'project');
 
 	return projects
@@ -123,21 +143,16 @@ export function readDays(params: URLSearchParams): { from: string; to: string } 
 export function dayRange(from: string, to: string): { since?: string; until?: string } {
 	const range: { since?: string; until?: string } = {};
 
-	if (from) range.since = `${from}T00:00:00Z`;
-	if (to) range.until = new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString();
+	if (from) range.since = dayStart(from);
+	if (to) range.until = dayStart(addDays(to, 1));
 
 	return range;
-}
-
-/** Today in UTC, the last day a date field offers. */
-export function today(): string {
-	return new Date().toISOString().slice(0, 10);
 }
 
 export type Change = Record<string, string | readonly string[] | null>;
 
 /** An address: a URL, or SvelteKit's page.url. */
-type Address = { pathname: string; search: string };
+export type Address = { pathname: string; search: string };
 
 /**
  * The address with some parameters changed (null or empty removes one). Unless only the
@@ -161,6 +176,11 @@ export function changed(url: Address, change: Change): string {
 	const query = params.toString();
 
 	return url.pathname + (query ? `?${query}` : '');
+}
+
+/** The address of a list's page; the first page is not written. */
+export function pageAddress(url: Address, number: number): string {
+	return changed(url, { page: number > 1 ? String(number) : null });
 }
 
 /** Every filter removed; the page size stays. */

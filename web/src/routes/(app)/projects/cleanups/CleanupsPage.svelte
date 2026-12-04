@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
 	import { help } from '#lib/api/catalog.gen.ts';
 	import Badge from '#lib/components/Badge.svelte';
 	import Breadcrumbs from '#lib/components/Breadcrumbs.svelte';
@@ -13,8 +12,9 @@
 	import type { TableColumn } from '#lib/components/table.ts';
 	import Time from '#lib/components/Time.svelte';
 	import { exactTime } from '#lib/format.ts';
-	import { withQuery } from '#lib/nav.ts';
+	import { issuesWith, section } from '#lib/nav.ts';
 	import { session } from '#lib/session.svelte.ts';
+	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
 	import {
 		arrivedLine,
@@ -28,7 +28,7 @@
 		type Run
 	} from './cleanups.ts';
 
-	let { data }: { data: Awaited<PageData['loaded']> } = $props();
+	let { data }: { data: LoadedData<PageData> } = $props();
 	const history = $derived(data.history);
 
 	type Step = NonNullable<Run['steps']>[number];
@@ -107,12 +107,7 @@
 	const known = $derived(session.current.project_colors ?? {});
 </script>
 
-<Breadcrumbs
-	items={[
-		{ label: 'Projects', href: resolve('/(app)/projects') },
-		{ label: 'Cleanup history', href: resolve('/(app)/projects/cleanups') }
-	]}
-/>
+<Breadcrumbs parents={[section('projects')]} current="Cleanup history" />
 <PageHeading title="Cleanup history">
 	{#snippet description()}
 		When the data the database holds reaches {history.start_percent}% of
@@ -264,9 +259,7 @@
 							<Badge
 								tone="project"
 								label={row.label}
-								href={row.label in known
-									? withQuery(resolve('/(app)/issues'), { project: row.label })
-									: undefined}
+								href={row.label in known ? issuesWith({ project: row.label }) : undefined}
 							/>
 						{/if}
 					{:else}

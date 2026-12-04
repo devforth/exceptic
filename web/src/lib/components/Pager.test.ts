@@ -3,6 +3,12 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import Pager from './Pager.svelte';
 
+const navigation = vi.hoisted(() => ({ goto: vi.fn(() => Promise.resolve()) }));
+const state = vi.hoisted(() => ({ page: { url: new URL('http://localhost/logs') } }));
+
+vi.mock('$app/navigation', () => ({ goto: navigation.goto }));
+vi.mock('$app/state', () => ({ page: state.page }));
+
 function renderPager(page: number, total: number, more = false) {
 	const onperpage = vi.fn();
 	const view = render(Pager, {
@@ -55,6 +61,29 @@ describe('Pager', () => {
 		await userEvent.click(screen.getByRole('option', { name: '50 per page' }));
 
 		expect(onperpage).toHaveBeenCalledWith(50);
+	});
+
+	it('links the pages of the list in the address by default', () => {
+		state.page.url = new URL('http://localhost/logs?per_page=50&page=3');
+		render(Pager, { page: 3, perPage: 50, total: 200 });
+
+		expect(screen.getByRole('link', { name: '← Prev' }).getAttribute('href')).toBe(
+			'/logs?per_page=50&page=2'
+		);
+		expect(screen.getByRole('link', { name: '1' }).getAttribute('href')).toBe('/logs?per_page=50');
+	});
+
+	it('loads another page size of the list in the address by default', async () => {
+		state.page.url = new URL('http://localhost/logs?level=error&page=3');
+		render(Pager, { page: 3, perPage: 20, total: 200 });
+
+		await userEvent.click(screen.getByRole('button', { name: 'Rows per page 20 per page' }));
+		await userEvent.click(screen.getByRole('option', { name: '50 per page' }));
+
+		expect(navigation.goto).toHaveBeenLastCalledWith('/logs?level=error&per_page=50', {
+			reset: false,
+			replace: false
+		});
 	});
 
 	it('is not shown without rows', () => {

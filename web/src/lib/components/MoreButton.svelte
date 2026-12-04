@@ -5,9 +5,9 @@ a popup under it, fixed so a table's scroll box does not cut it. Esc, a click ou
 inside closes it. ProjectsSummary's `limit` uses it.
 -->
 <script lang="ts">
-	import { tick, type Snippet } from 'svelte';
+	import type { Snippet } from 'svelte';
 	import Badge from './Badge.svelte';
-	import { closeWhenLeft, popupPlace, type PopupPlace } from './popup.ts';
+	import { Popup } from './popup.svelte.ts';
 	import { popupClasses } from './surface.ts';
 
 	type Props = {
@@ -20,67 +20,41 @@ inside closes it. ProjectsSummary's `limit` uses it.
 
 	let { count, label, children }: Props = $props();
 
-	let open = $state(false);
-	let place: PopupPlace = $state({ top: 0, left: 0, minWidth: 0 });
 	let box: HTMLElement | undefined = $state();
-	let popup: HTMLElement | undefined = $state();
+	let element: HTMLElement | undefined = $state();
+	const popup = new Popup(() => ({
+		control: box?.querySelector('button'),
+		popup: element,
+		inside: [box]
+	}));
 
-	const button = () => box?.querySelector('button');
-
-	async function toggle() {
-		if (open) return close(false);
-
-		open = true;
-		await tick();
-
-		const control = button();
-
-		if (control && popup) {
-			place = popupPlace(control.getBoundingClientRect(), {
-				width: popup.offsetWidth,
-				height: popup.offsetHeight
-			});
-		}
-	}
-
-	function close(refocus: boolean) {
-		open = false;
-
-		if (refocus) button()?.focus();
-	}
-
-	function keydown(event: KeyboardEvent) {
-		if (open && event.key === 'Escape') {
-			// Handled: Esc must not also leave the page (Breadcrumbs).
-			event.preventDefault();
-			close(true);
-		}
-	}
-
-	$effect(() => {
-		if (!open) return;
-
-		return closeWhenLeft(() => [box], close);
-	});
+	const toggle = () => (popup.open ? popup.close(false) : popup.show());
+	const keydown = (event: KeyboardEvent) => void popup.escape(event);
 </script>
 
 <svelte:window onkeydown={keydown} />
 
 <span bind:this={box} class="ml-1 inline-flex">
-	<Badge tone="outline" label="+{count} more" title={label} expanded={open} onclick={toggle} />
-	{#if open}
+	<Badge
+		tone="outline"
+		label="+{count} more"
+		title={label}
+		expanded={popup.open}
+		onclick={toggle}
+	/>
+	{#if popup.open}
 		<span
-			bind:this={popup}
+			bind:this={element}
 			data-popup
 			role="dialog"
 			aria-label={label}
 			tabindex="-1"
 			class={[popupClasses, 'fixed z-40 flex max-w-80 flex-wrap gap-1 p-2']}
-			style:top="{place.top}px"
-			style:left="{place.left}px"
+			style:top="{popup.place.top}px"
+			style:left="{popup.place.left}px"
 			onkeydown={keydown}
 			onclick={(event) => {
-				if ((event.target as Element).closest('a')) close(false);
+				if ((event.target as Element).closest('a')) popup.close(false);
 			}}
 		>
 			{@render children()}

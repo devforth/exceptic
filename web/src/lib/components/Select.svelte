@@ -10,19 +10,12 @@ choose, Esc closes it back on the button, Tab closes it. The list is fixed under
 close it.
 -->
 <script lang="ts">
-	import { tick } from 'svelte';
 	import { controlClasses, controlHoverClasses } from './field.ts';
 	import Icon from './Icon.svelte';
-	import {
-		chevronClasses,
-		closeWhenLeft,
-		listMinWidth,
-		openControlClasses,
-		popupPlace,
-		type PopupPlace
-	} from './popup.ts';
+	import { chevronClasses, listMinWidth, openControlClasses } from './popup.ts';
+	import { Popup } from './popup.svelte.ts';
 	import type { SelectOption } from './select.ts';
-	import { popupClasses } from './surface.ts';
+	import { popupClasses, popupItemClasses, popupItemTones } from './surface.ts';
 
 	type Props = {
 		/** Its accessible name, e.g. "Rows per page". */
@@ -43,32 +36,21 @@ close it.
 	const choices = $derived(all === undefined ? options : [{ value: '', label: all }, ...options]);
 	const chosen = $derived(choices.find((choice) => choice.value === value));
 
-	let open = $state(false);
-	let place: PopupPlace = $state({ top: 0, left: 0, minWidth: 0 });
 	let button: HTMLButtonElement;
 	let list: HTMLElement | undefined = $state();
+	const popup = new Popup(() => ({ control: button, popup: list, inside: [list, button] }));
 
 	const items = () => [...(list?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])];
 
 	async function show() {
-		open = true;
-		await tick();
-
-		place = popupPlace(button.getBoundingClientRect(), {
-			width: list?.offsetWidth ?? 0,
-			height: list?.offsetHeight ?? 0
-		});
+		await popup.show();
 
 		const elements = items();
 
 		(elements[choices.findIndex((choice) => choice.value === value)] ?? elements[0])?.focus();
 	}
 
-	function close(focusButton: boolean) {
-		open = false;
-
-		if (focusButton) button.focus();
-	}
+	const close = (focusButton: boolean) => popup.close(focusButton);
 
 	function choose(choice: SelectOption) {
 		close(true);
@@ -77,7 +59,7 @@ close it.
 	}
 
 	function buttonKeydown(event: KeyboardEvent) {
-		if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+		if (!popup.open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
 			event.preventDefault();
 			void show();
 		}
@@ -107,10 +89,9 @@ close it.
 
 				return;
 			case 'Escape':
-				// Handled: Esc must not also leave the page (Breadcrumbs).
-				event.preventDefault();
+				popup.escape(event);
 
-				return close(true);
+				return;
 			case 'Tab':
 				return close(false);
 		}
@@ -124,12 +105,6 @@ close it.
 			if (next !== undefined) go(next);
 		}
 	}
-
-	$effect(() => {
-		if (!open) return;
-
-		return closeWhenLeft(() => [list, button], close);
-	});
 </script>
 
 {#snippet trigger()}
@@ -137,16 +112,16 @@ close it.
 		bind:this={button}
 		type="button"
 		aria-haspopup="listbox"
-		aria-expanded={open}
-		aria-controls={open ? `${id}-list` : undefined}
+		aria-expanded={popup.open}
+		aria-controls={popup.open ? `${id}-list` : undefined}
 		aria-labelledby="{id}-label {id}-value"
 		class={[
 			controlClasses,
 			'inline-flex min-w-0 cursor-pointer items-center justify-between gap-2.5 text-left whitespace-nowrap transition-[background-color,border-color,box-shadow]',
 			field && 'w-full',
-			open ? openControlClasses : `${controlHoverClasses} hover:bg-hover`
+			popup.open ? openControlClasses : `${controlHoverClasses} hover:bg-hover`
 		]}
-		onclick={() => (open ? close(false) : show())}
+		onclick={() => (popup.open ? close(false) : show())}
 		onkeydown={buttonKeydown}
 	>
 		<!-- Every label in one cell: the button takes the width of the longest. -->
@@ -156,7 +131,7 @@ close it.
 			{/each}
 			<span id="{id}-value" class="col-start-1 row-start-1 truncate">{chosen?.label ?? ''}</span>
 		</span>
-		<span class={chevronClasses(open)}>
+		<span class={chevronClasses(popup.open)}>
 			<Icon name="expand" size={16} />
 		</span>
 	</button>
@@ -172,7 +147,7 @@ close it.
 	{@render trigger()}
 {/if}
 
-{#if open}
+{#if popup.open}
 	<div
 		bind:this={list}
 		id="{id}-list"
@@ -181,9 +156,9 @@ close it.
 		tabindex="-1"
 		data-popup
 		class={[popupClasses, 'fixed z-40 text-sm text-text']}
-		style:top="{place.top}px"
-		style:left="{place.left}px"
-		style:min-width="{Math.max(place.minWidth, listMinWidth)}px"
+		style:top="{popup.place.top}px"
+		style:left="{popup.place.left}px"
+		style:min-width="{Math.max(popup.place.minWidth, listMinWidth)}px"
 		onkeydown={listKeydown}
 	>
 		{#each choices as choice (choice.value)}
@@ -195,7 +170,9 @@ close it.
 				tabindex="-1"
 				aria-selected={selected}
 				class={[
-					'flex cursor-pointer items-center justify-between gap-4 rounded-control px-2.5 py-[7px] whitespace-nowrap outline-none hover:bg-accent-soft focus:bg-accent-soft forced-colors:focus:outline-2',
+					popupItemClasses,
+					popupItemTones.plain,
+					'cursor-pointer justify-between gap-4 outline-none focus:bg-accent-soft forced-colors:focus:outline-2',
 					selected && 'font-semibold text-accent'
 				]}
 				onclick={() => choose(choice)}

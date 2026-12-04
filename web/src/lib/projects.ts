@@ -2,8 +2,11 @@
 import { limits, projectPalette } from '#lib/api/catalog.gen.ts';
 import { post, type In, type Item, type Out } from '#lib/api/client.ts';
 import type { Confirmation } from '#lib/components/confirm.ts';
+import type { ProjectRef } from '#lib/components/projectsChoice.ts';
+import type { StatusTone } from '#lib/components/status.ts';
 import type { UsageSegment } from '#lib/components/usage.ts';
-import { countOf, shortDate } from '#lib/format.ts';
+import type { IconName } from '#lib/icons.ts';
+import { countOf, dayMs, shortDate } from '#lib/format.ts';
 import { toast } from '#lib/toast.svelte.ts';
 
 /** The question before deleting a project. */
@@ -33,6 +36,21 @@ export type ProjectFormValues = {
 	allowedOrigins: string;
 };
 
+/** The form's values of a stored project, or of get_project_defaults for a new one. */
+export function projectFormValues(record: {
+	shown_color: string;
+	log_levels?: string[] | null;
+	disk_share: number;
+	allowed_origins?: string[] | null;
+}): ProjectFormValues {
+	return {
+		color: record.shown_color,
+		logLevels: record.log_levels ?? [],
+		diskShare: record.disk_share,
+		allowedOrigins: (record.allowed_origins ?? []).join(', ')
+	};
+}
+
 /** The sites of an allowed-origins text: split at commas and white space, empty ones left out. */
 export function originList(text: string): string[] {
 	return text.split(/[\s,]+/).filter(Boolean);
@@ -45,6 +63,26 @@ export function pauseConfirmation(name: string): Confirmation {
 		message: `Pause ${name}? Its apps are answered as usual, but no error or log is stored and nothing is notified until it is resumed.`,
 		confirmLabel: 'Pause'
 	};
+}
+
+/** Pauses or resumes a project and says so. Paused: what its apps send is answered but not stored. */
+export async function setProjectActive(project: ProjectRef, active: boolean): Promise<void> {
+	await post('set_project_active', { project: String(project.id), active });
+	toast.show(
+		active ? `Recording ${project.name} again.` : `${project.name} paused: nothing is stored.`
+	);
+}
+
+/** A project's state as shown beside it. */
+export function projectState(paused = false): { label: 'Paused' | 'Active'; tone: StatusTone } {
+	return paused ? { label: 'Paused', tone: 'muted' } : { label: 'Active', tone: 'success' };
+}
+
+/** The action that switches a project's recording. */
+export function pauseToggle(paused = false): { label: string; icon: IconName } {
+	return paused
+		? { label: 'Resume recording', icon: 'resume' }
+		: { label: 'Pause recording', icon: 'pause' };
 }
 
 /** The server's rules of a project name (the generated limits). */
@@ -81,12 +119,12 @@ type Oldest = NonNullable<Out<'get_storage'>['projects']>[number]['oldest'];
 function daysBetween(time: Date, now: Date): number {
 	const midnight = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
 
-	return Math.max(0, Math.round((midnight(now) - midnight(time)) / (24 * 60 * 60 * 1000)));
+	return Math.max(0, Math.round((midnight(now) - midnight(time)) / dayMs));
 }
 
 /** An age in calendar days: "today", "1 day", "7 days". */
 function ageText(days: number): string {
-	return days === 0 ? 'today' : `${days} ${days === 1 ? 'day' : 'days'}`;
+	return days === 0 ? 'today' : countOf(days, 'days');
 }
 
 /** How far back a project's records of each kind go: "since 10 Nov · 7 days", or none stored. */

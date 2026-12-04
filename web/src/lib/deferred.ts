@@ -31,3 +31,6 @@ export function loads<Event, Requests extends Record<string, Promise<unknown>>>(
 		};
 	});
 }
+
+/** What a page component gets from its load's `{ loaded }`. */
+export type LoadedData<Data extends { loaded: Promise<unknown> }> = Awaited<Data['loaded']>;

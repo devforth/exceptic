@@ -6,6 +6,8 @@ the least value it takes (least): the thumb stops there.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import FieldError from './FieldError.svelte';
+	import { describedBy, fieldLabelClasses } from './field.ts';
 	import Hint from './Hint.svelte';
 	import { thumbCenter } from './slider.ts';
 
@@ -54,7 +56,7 @@ the least value it takes (least): the thumb stops there.
 </script>
 
 <div class="flex flex-col gap-2.5">
-	<span class="flex items-center gap-1.25 text-label text-muted">
+	<span class={fieldLabelClasses}>
 		<label for={id}>{label}</label>
 		{#if hint}<Hint text={hint} />{/if}
 	</span>
@@ -69,9 +71,7 @@ the least value it takes (least): the thumb stops there.
 				{step}
 				{value}
 				oninput={input}
-				aria-describedby={[output && `${id}-out`, error && `${id}-error`]
-					.filter(Boolean)
-					.join(' ') || undefined}
+				aria-describedby={describedBy(output && `${id}-out`, error && `${id}-error`)}
 				aria-invalid={error ? 'true' : undefined}
 				class={[
 					'block h-2.5 w-full cursor-pointer appearance-none rounded-full focus-visible:shadow-[0_0_0_3px_var(--color-focus)] focus-visible:outline-hidden',
@@ -96,7 +96,5 @@ the least value it takes (least): the thumb stops there.
 			</output>
 		{/if}
 	</div>
-	{#if error}
-		<p id="{id}-error" class="text-xs text-error">{error}</p>
-	{/if}
+	<FieldError {id} {error} />
 </div>

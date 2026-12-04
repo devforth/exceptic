@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { limits } from '#lib/api/catalog.gen.ts';
 import { ApiError } from '#lib/api/client.ts';
+import { session, type Session } from '#lib/session.svelte.ts';
 import ConnectionForm from './ConnectionForm.svelte';
 
 const api = vi.hoisted(() => ({ post: vi.fn() }));
@@ -17,6 +18,11 @@ vi.mock('$app/paths', () => ({
 		route.replace('/(app)', '').replace('[id=connectionId]', params?.id ?? '')
 }));
 vi.mock('$app/state', () => ({ page: { data: {} } }));
+
+/** The viewer's session: whether they have every project. */
+function viewAs(allProjects: boolean) {
+	session.set(() => ({ all_projects: allProjects }) as Session);
+}
 
 const type = (name: string, available = true) => ({
 	type: name,
@@ -61,10 +67,10 @@ beforeEach(() => api.post.mockReset());
 
 describe('ConnectionForm', () => {
 	it('locks a new email connection until its address is confirmed', () => {
+		viewAs(true);
 		const { container } = render(ConnectionForm, {
 			defaults: defaults(true),
-			projects,
-			viewerAll: true
+			projects
 		});
 
 		expect(container.querySelector('fieldset[disabled]')).not.toBeNull();
@@ -73,10 +79,10 @@ describe('ConnectionForm', () => {
 	});
 
 	it('lays the sections out as the design: type card, project names, levels in a column', () => {
+		viewAs(true);
 		const { container } = render(ConnectionForm, {
 			defaults: defaults(true),
-			projects,
-			viewerAll: true
+			projects
 		});
 		const typeGroup = screen.getByRole('group', { name: /^Type/ });
 
@@ -113,10 +119,10 @@ describe('ConnectionForm', () => {
 
 	it('lists the projects one per line as badges once All projects is off, every one checked, and the chosen ones in the heading', async () => {
 		const user = userEvent.setup();
+		viewAs(true);
 		const { container } = render(ConnectionForm, {
 			defaults: defaults(false),
-			projects,
-			viewerAll: true
+			projects
 		});
 
 		await user.click(screen.getByRole('radio', { name: 'Telegram' }));
@@ -145,7 +151,8 @@ describe('ConnectionForm', () => {
 	});
 
 	it('hides the empty list under All projects, so it adds no gap', () => {
-		render(ConnectionForm, { defaults: defaults(true), projects, viewerAll: true });
+		viewAs(true);
+		render(ConnectionForm, { defaults: defaults(true), projects });
 
 		const group = screen.getByRole('group', { name: 'Projects that are sent' });
 		const empty = [...group.querySelectorAll('div')].filter((div) => div.childElementCount === 0);
@@ -157,7 +164,8 @@ describe('ConnectionForm', () => {
 	it('checks the chat fields with the server patterns and links getUpdates for a valid token', async () => {
 		const user = userEvent.setup();
 
-		render(ConnectionForm, { defaults: defaults(false), projects, viewerAll: true });
+		viewAs(true);
+		render(ConnectionForm, { defaults: defaults(false), projects });
 		await user.click(screen.getByRole('radio', { name: 'Telegram' }));
 
 		const token = field(/^Bot token/);
@@ -195,7 +203,8 @@ describe('ConnectionForm', () => {
 		api.post.mockRejectedValueOnce(
 			new ApiError(400, 'chat_id: wrong', { fields: { chat_id: 'Enter the chat ID.' } })
 		);
-		render(ConnectionForm, { defaults: defaults(false), projects, viewerAll: true });
+		viewAs(true);
+		render(ConnectionForm, { defaults: defaults(false), projects });
 		await user.click(screen.getByRole('radio', { name: 'Telegram' }));
 		await user.type(field(/^Bot token/), '123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ');
 		await user.type(field(/^Chat ID/), '-100');
@@ -225,10 +234,10 @@ describe('ConnectionForm', () => {
 		const user = userEvent.setup();
 
 		api.post.mockResolvedValue({});
+		viewAs(true);
 		render(ConnectionForm, {
 			defaults: defaults(true),
 			projects,
-			viewerAll: true,
 			connection: savedSlack
 		});
 
@@ -263,10 +272,10 @@ describe('ConnectionForm', () => {
 		const save = () => screen.getByRole('button', { name: 'Save' });
 
 		api.post.mockResolvedValue({});
+		viewAs(true);
 		render(ConnectionForm, {
 			defaults: defaults(true),
 			projects,
-			viewerAll: true,
 			connection: savedSlack
 		});
 
@@ -297,10 +306,10 @@ describe('ConnectionForm', () => {
 		const save = () => screen.getByRole('button', { name: 'Save' });
 
 		api.post.mockResolvedValue({});
+		viewAs(true);
 		const { rerender } = render(ConnectionForm, {
 			defaults: defaults(true),
 			projects,
-			viewerAll: true,
 			connection: savedSlack
 		});
 
@@ -326,7 +335,8 @@ describe('ConnectionForm', () => {
 		// Saved through the API in its own order.
 		const connection = { ...savedSlack, all_projects: false, project_ids: [2, 1] };
 
-		render(ConnectionForm, { defaults: defaults(true), projects, viewerAll: true, connection });
+		viewAs(true);
+		render(ConnectionForm, { defaults: defaults(true), projects, connection });
 
 		await user.click(screen.getByRole('checkbox', { name: 'frontend' }));
 		await user.click(screen.getByRole('checkbox', { name: 'frontend' }));
@@ -334,10 +344,10 @@ describe('ConnectionForm', () => {
 	});
 
 	it('starts a limited viewer at his own projects and does not let him choose All', () => {
+		viewAs(false);
 		render(ConnectionForm, {
 			defaults: { ...defaults(true), all_projects: false, project_ids: [1] },
-			projects: [projects[0]],
-			viewerAll: false
+			projects: [projects[0]]
 		});
 
 		const all = screen.getByRole<HTMLInputElement>('checkbox', { name: /All projects/ });

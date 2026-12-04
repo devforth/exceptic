@@ -2,6 +2,7 @@
 // checked logs (admins only; the server checks it too).
 import { post, type In, type Out } from '#lib/api/client.ts';
 import type { Confirmation } from '#lib/components/confirm.ts';
+import { countOf, doneOf, plural, selectedOf } from '#lib/format.ts';
 import { toast } from '#lib/toast.svelte.ts';
 
 /** Why the checked logs cannot be deleted, if they cannot. */
@@ -12,8 +13,8 @@ export function selectionProblem(count: number): string | undefined {
 /** The question before deleting one log or the checked ones. */
 export function deleteConfirmation(count: number): Confirmation {
 	return {
-		title: count === 1 ? 'Delete log' : 'Delete logs',
-		message: `Delete ${count === 1 ? 'this log' : `${count} selected logs`}? This cannot be undone.`,
+		title: `Delete ${plural(count, 'logs')}`,
+		message: `Delete ${selectedOf(count === 1 ? undefined : count, 'logs')}? This cannot be undone.`,
 		confirmLabel: 'Delete'
 	};
 }
@@ -22,7 +23,7 @@ export function deleteConfirmation(count: number): Confirmation {
 export function deletedMessage(count: number): string {
 	if (count === 0) return 'The logs were already deleted.';
 
-	return count === 1 ? 'Log deleted.' : `${count} logs deleted.`;
+	return doneOf(count, 'logs', 'deleted');
 }
 
 /** Deletes logs and says how many went. */
@@ -60,7 +61,7 @@ export function stoppedList(
 
 /** After "The search stopped after 10 s at the logs received <time>:". */
 export function stoppedSearch(count: Pick<LogCount, 'count'>): string {
-	const found = count.count === 0 ? 'No log' : count.count === 1 ? '1 log' : `${count.count} logs`;
+	const found = count.count === 0 ? 'No log' : countOf(count.count, 'logs');
 
 	return `${found} found in the newer ones. Narrow the search by date, project or level to search further.`;
 }

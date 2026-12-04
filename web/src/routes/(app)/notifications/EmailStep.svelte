@@ -11,7 +11,7 @@ of saving the connection; the rest of the connection form opens once it is verif
 	import FormError from '#lib/components/FormError.svelte';
 	import Notice from '#lib/components/Notice.svelte';
 	import TextField from '#lib/components/TextField.svelte';
-	import Time from '#lib/components/Time.svelte';
+	import ConfirmedAddress from './ConfirmedAddress.svelte';
 	import { FormState } from '#lib/form.svelte.ts';
 	import { emailStepAfter, type EmailStepState } from '#lib/notifications.ts';
 	import DuplicateNotice from './DuplicateNotice.svelte';
@@ -79,14 +79,11 @@ of saving the connection; the rest of the connection form opens once it is verif
 			</TextField>
 		</form>
 	{:else}
-		<p class="flex flex-wrap items-center gap-2">
-			<b>{progress.address}</b>
-			{#if progress.step === 'verified'}
-				<span class="text-sm text-success">
-					✓ confirmed{#if progress.verifiedAt}&nbsp;<Time at={progress.verifiedAt} />{/if}
-				</span>
-			{/if}
-		</p>
+		<ConfirmedAddress
+			address={progress.address}
+			confirmed={progress.step === 'verified'}
+			verifiedAt={progress.verifiedAt}
+		/>
 		{#if progress.step === 'code'}
 			<form onsubmit={confirm}>
 				<TextField
