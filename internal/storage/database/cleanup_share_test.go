@@ -298,6 +298,27 @@ func measured(t *testing.T, database *Store, project int) int64 {
 	return onDisk
 }
 
+// shownAsMeasured is the Projects page's size of project and the cleanup's, taken while
+// goleveldb's own compactions left the files alone: each moves both measures.
+func shownAsMeasured(t *testing.T, database *Store, project int) (int64, int64) {
+	t.Helper()
+
+	for range 20 {
+		before := measured(t, database, project)
+		shown := usage(t, database).OnDisk[project]
+
+		if after := measured(t, database, project); after == before {
+			return shown, after
+		}
+
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	t.Fatal("the files kept changing")
+
+	return 0, 0
+}
+
 // limitFor is the MAX_DATABASE_SIZE at which a project measured at onDisk
 // holds times its share of percent: 1.5 is half as much again as it may hold.
 func limitFor(onDisk int64, share int, times float64) int64 {
@@ -490,8 +511,8 @@ func testFloodCutBack(t *testing.T, percent, floodEvents, floodLogs int, times f
 		t.Errorf("project 2 measures %.3f of its share after the run, want about 0.8", float64(after)/float64(share))
 	}
 
-	if shown := usage(t, database).OnDisk[2]; shown != after || run.SizeAfter < after*99/100 || run.SizeAfter > after*101/100 {
-		t.Errorf("the Projects page shows %d, the run recorded %d, the cleanup measures %d", shown, run.SizeAfter, after)
+	if shown, now := shownAsMeasured(t, database, 2); shown != now || run.SizeAfter < now*99/100 || run.SizeAfter > now*101/100 {
+		t.Errorf("the Projects page shows %d, the run recorded %d, the cleanup measures %d", shown, run.SizeAfter, now)
 	}
 
 	compactCleanups(t, database)
