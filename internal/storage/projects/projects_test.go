@@ -78,7 +78,7 @@ func TestReloadKeepsTheNewestList(t *testing.T) {
 }
 
 // A delete whose request ends early still removes the project from the list
-// ingest checks and deletes its data.
+// ingest checks; its data goes in the purge, apart from the request.
 func TestDeleteOutlivesTheRequest(t *testing.T) {
 	ctx := context.Background()
 	database := storetest.Open(t)
@@ -108,6 +108,10 @@ func TestDeleteOutlivesTheRequest(t *testing.T) {
 
 	if _, listed := registry.List().ByID(id); listed {
 		t.Fatal("a deleted project is still listed, so its DSN is accepted")
+	}
+
+	if err := database.PurgeProjects(ctx); err != nil {
+		t.Fatal(err)
 	}
 
 	if issues, _, _ := database.CountIssues(ctx, store.IssueFilter{ProjectIDs: []int{id}}); issues != 0 {

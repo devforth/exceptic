@@ -87,9 +87,8 @@ type Store interface {
 	// SetProjectPaused pauses or resumes storing what the project's apps send.
 	SetProjectPaused(ctx context.Context, id int, paused bool) error
 	// DeleteProject deletes a project at once, also from connections and
-	// users' access; PurgeProjects then deletes its data.
+	// users' access; the project purge job of the database deletes its data.
 	DeleteProject(ctx context.Context, id int) error
-	PurgeProjects(ctx context.Context) error
 
 	// Reading issues, events and logs.
 

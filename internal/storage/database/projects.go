@@ -334,7 +334,7 @@ func (database *Store) AddDropped(_ context.Context, totals []store.DroppedTotal
 // DeleteProject deletes the project and its place in connections and users'
 // access in one batch,
 // so its DSN stops at once and no later event or log of it is stored, and
-// marks its data for PurgeProjects.
+// marks its data for PurgeProjects, whose job of the database lane it wakes.
 func (database *Store) DeleteProject(_ context.Context, id int) error {
 	return database.db.Update(true, func(batch *kv.Batch) error {
 		project, err := database.projects.Get(batch, projectKey(id))
@@ -369,6 +369,11 @@ func (database *Store) DeleteProject(_ context.Context, id int) error {
 			database.contactsMutex.Lock()
 			delete(database.contacted, id)
 			database.contactsMutex.Unlock()
+
+			select {
+			case database.purgeWake <- struct{}{}:
+			default:
+			}
 		})
 
 		if err := database.dropProjectFromConnections(batch, id); err != nil {
@@ -388,13 +393,18 @@ func (database *Store) PurgeProjects(ctx context.Context) error {
 		return err
 	}
 
+	freed := false
+
 	for _, purge := range purges {
-		if err := database.purgeProject(ctx, purge.ProjectID); err != nil {
+		deleted, err := database.purgeProject(ctx, purge.ProjectID)
+		freed = freed || deleted
+
+		if err != nil {
 			return err
 		}
 	}
 
-	if len(purges) == 0 {
+	if !freed {
 		return nil
 	}
 
@@ -404,7 +414,10 @@ func (database *Store) PurgeProjects(ctx context.Context) error {
 	return err
 }
 
-func (database *Store) purgeProject(ctx context.Context, id int) error {
+// purgeProject reports whether it deleted anything, which leaves bytes to compact.
+func (database *Store) purgeProject(ctx context.Context, id int) (bool, error) {
+	freed := false
+
 	// The project's issues by the index, in chunks that DeleteIssues spreads over batches.
 	for ctx.Err() == nil {
 		var issueIDs []string
@@ -416,7 +429,7 @@ func (database *Store) purgeProject(ctx context.Context, id int) error {
 		})
 
 		if err != nil {
-			return err
+			return freed, err
 		}
 
 		if len(issueIDs) == 0 {
@@ -424,8 +437,10 @@ func (database *Store) purgeProject(ctx context.Context, id int) error {
 		}
 
 		if _, err := database.DeleteIssues(ctx, issueIDs); err != nil {
-			return err
+			return freed, err
 		}
+
+		freed = true
 	}
 
 	// Each chunk goes on after the last log deleted, so no walk passes deleted keys again.
@@ -452,10 +467,12 @@ func (database *Store) purgeProject(ctx context.Context, id int) error {
 			return err
 		})
 
+		freed = freed || deleted > 0
+
 		if err != nil || deleted < deleteChunk {
-			return err
+			return freed, err
 		}
 	}
 
-	return ctx.Err()
+	return freed, ctx.Err()
 }

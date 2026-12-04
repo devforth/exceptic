@@ -4,7 +4,7 @@ The fields of the settings pages. The UI shows these descriptions in the hints (
 
 ## Projects
 
-A project is one service (backend, frontend, worker) with its own DSN. Deleting a project stops its DSN at once and deletes its data. Only admins delete projects.
+A project is one service (backend, frontend, worker) with its own DSN. Deleting a project stops its DSN at once; its data is deleted in the background. Only admins delete projects.
 
 | Field | |
 |---|---|

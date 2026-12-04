@@ -1083,6 +1083,54 @@ func TestDeleteConnectionDestination(t *testing.T) {
 	}
 }
 
+// Deleting a project wakes the purge job, and a purge that deleted nothing
+// compacts nothing (one over a whole database takes minutes).
+func TestPurgeCompactsOnlyWhatItDeleted(t *testing.T) {
+	ctx := context.Background()
+	database := openTest(t)
+
+	if err := database.AddProjects(ctx, time.Now(), store.Project{ID: 1, Name: "empty", PublicKey: "0123456789abcdef"},
+		store.Project{ID: 2, Name: "worker", PublicKey: "abcdef0123456789"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := database.SaveLogs(ctx, []store.NewLog{{ProjectID: 2, Level: "info", Body: "line", Timestamp: time.Now()}}, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	compactions := 0
+	database.compactFault = func() error {
+		compactions++
+
+		return nil
+	}
+
+	for _, project := range []struct {
+		id      int
+		compact bool
+	}{{1, false}, {2, true}} {
+		if err := database.DeleteProject(ctx, project.id); err != nil {
+			t.Fatal(err)
+		}
+
+		select {
+		case <-database.purgeWake:
+		default:
+			t.Fatalf("deleting project %d did not wake the purge", project.id)
+		}
+
+		before := compactions
+
+		if err := database.PurgeProjects(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		if compacted := compactions > before; compacted != project.compact {
+			t.Errorf("purge of project %d compacted: %v, want %v", project.id, compacted, project.compact)
+		}
+	}
+}
+
 // A project deleted before a restart stays deleted for ingest and its data
 // goes at the next purge; ids past 32 bits never reach a stored project.
 func TestDeleteProjectAcrossRestart(t *testing.T) {

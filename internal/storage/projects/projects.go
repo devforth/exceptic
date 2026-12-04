@@ -122,8 +122,8 @@ func (registry *Registry) RotateKey(ctx context.Context, id int) error {
 	return registry.Reload(ctx)
 }
 
-// Delete removes a project, then all its data, even when ctx ends first; a
-// purge stopped by a restart goes on in the background job.
+// Delete removes a project even when ctx ends first; its data goes in the
+// project purge job of the database lane, which the deletion wakes.
 func (registry *Registry) Delete(ctx context.Context, id int) error {
 	ctx = context.WithoutCancel(ctx)
 
@@ -131,11 +131,7 @@ func (registry *Registry) Delete(ctx context.Context, id int) error {
 		return err
 	}
 
-	if err := registry.Reload(ctx); err != nil {
-		return err
-	}
-
-	return registry.store.PurgeProjects(ctx)
+	return registry.Reload(ctx)
 }
 
 // NewPublicKey returns a random DSN key (32 hex characters).
