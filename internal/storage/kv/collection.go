@@ -236,13 +236,15 @@ func (collection *Collection[T]) GetValue(reader Reader, key Key) ([]byte, error
 	return reader.Get(collection.primaryKey(key))
 }
 
-// Has reports whether a record is stored under key, without reading its value.
+// Has reports whether a record is stored under key, a batch's own writes included, without decoding it.
 func (collection *Collection[T]) Has(reader Reader, key Key) (bool, error) {
-	primary := collection.primaryKey(key)
-	iterator := reader.Iterate(primary, append(bytes.Clone(primary), 0))
-	found := iterator.First()
+	_, err := reader.Get(collection.primaryKey(key))
 
-	return found, iterator.Close()
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+
+	return err == nil, err
 }
 
 // GetEntry reads the record under key with its stored size, for Write.

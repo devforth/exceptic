@@ -474,6 +474,22 @@ func TestHas(t *testing.T) {
 			t.Errorf("Has(%x) = %v, %v; want %v", key, found, err, want)
 		}
 	}
+
+	err := store.db.Update(false, func(batch *Batch) error {
+		if err := store.items.Insert(batch, item{ID: 2, Project: 1}); err != nil {
+			return err
+		}
+
+		if found, err := store.items.Has(batch, K(U64(2))); err != nil || !found {
+			t.Errorf("Has in the batch that put it = %v, %v", found, err)
+		}
+
+		return nil
+	})
+
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // compactingEngine runs during on every CompactRange, as a write that comes while a compaction runs.
