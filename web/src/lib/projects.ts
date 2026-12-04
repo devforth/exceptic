@@ -88,10 +88,7 @@ export function pauseToggle(paused = false): { label: string; icon: IconName } {
 }
 
 /** The server's rules of a project name (the generated limits). */
-export const projectNameRules = {
-	maxlength: limits.projectName,
-	pattern: limits.projectNamePattern
-};
+export const projectNameRules = { maxlength: limits.projectName };
 
 /**
  * The input of create_project and update_project but the name: the whole form, levels as full

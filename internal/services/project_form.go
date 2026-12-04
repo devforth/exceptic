@@ -21,7 +21,7 @@ type ProjectChange struct {
 }
 
 // projectNameProblem is the name field's problem of an invalid name.
-const projectNameProblem = "Use lowercase letters, digits, '-' and '_', starting with a letter or digit, not digits only."
+const projectNameProblem = "Use letters, digits, '-' and '_' (saved in lowercase), starting with a letter or digit, not digits only."
 
 // applyProjectChange applies change to project and checks every value,
 // the stored ones it keeps too, returning the problems by input field.
@@ -30,7 +30,7 @@ const projectNameProblem = "Use lowercase letters, digits, '-' and '_', starting
 func applyProjectChange(change ProjectChange, project *store.Project, recording config.Recording, paletteColor string) Problems {
 	problems := Problems{}
 
-	project.Name = strings.TrimSpace(keepOr(change.Name, project.Name))
+	project.Name = config.ProjectNameOf(keepOr(change.Name, project.Name))
 
 	if !config.ValidProjectName(project.Name) {
 		problems["name"] = projectNameProblem

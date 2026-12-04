@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/devforth/exceptic/internal/platform/config"
@@ -84,7 +83,7 @@ func (service *Projects) Check(access store.Access, id int) error {
 // Find is the project of a name or ID among every project: store.ErrNotFound
 // when there is none, ErrHidden outside access. The refusals name it as given.
 func (service *Projects) Find(access store.Access, nameOrID string) (config.Project, error) {
-	project, ok := service.List().Find(strings.TrimSpace(nameOrID))
+	project, ok := service.List().Find(config.ProjectNameOf(nameOrID))
 
 	switch {
 	case !ok:
@@ -223,7 +222,7 @@ func (service *Projects) FindWithData(access store.Access, nameOrID string) (con
 // FindDeleted is the deleted project of an ID, name or label ("name
 // (deleted)"); of two with one name, the newest deletion.
 func (service *Projects) FindDeleted(nameOrID string) (config.Project, bool) {
-	nameOrID = strings.TrimSpace(nameOrID)
+	nameOrID = config.ProjectNameOf(nameOrID)
 
 	for _, project := range service.registry.Deleted() {
 		if strconv.Itoa(project.ID) == nameOrID || project.Name == nameOrID || service.Name(project.ID) == nameOrID {
@@ -237,7 +236,7 @@ func (service *Projects) FindDeleted(nameOrID string) (config.Project, bool) {
 // Restore undoes the delete of a project, renamed unless name is "". A
 // taken name is ErrConflict at the name field; a purge started, ErrConflict.
 func (service *Projects) Restore(ctx context.Context, id int, name string) (store.Project, Problems, error) {
-	name = strings.TrimSpace(name)
+	name = config.ProjectNameOf(name)
 
 	if name != "" && !config.ValidProjectName(name) {
 		return store.Project{}, Problems{"name": projectNameProblem}, nil

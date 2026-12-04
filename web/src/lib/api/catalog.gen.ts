@@ -1629,7 +1629,6 @@ export const limits = {
 	minPassword: 12,
 	maxPassword: 256,
 	projectName: 64,
-	projectNamePattern: '[a-z][a-z0-9_\\-]*|[0-9][a-z0-9_\\-]*[a-z_\\-][a-z0-9_\\-]*',
 	verificationCode: 6,
 	telegramToken: '\\d+:[A-Za-z0-9_\\-]{20,}',
 	telegramChat: '-?\\d+|@[A-Za-z0-9_]{5,}',

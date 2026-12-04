@@ -627,7 +627,7 @@ Every component with its variants, on sample data. Served only by the dev server
 					label="Refused name"
 					name="refused"
 					value="Back End"
-					error="Use lowercase letters, digits, - and _."
+					error="Use letters, digits, '-' and '_' (saved in lowercase)."
 				/>
 				<Row
 					caption="FieldError: the server's error under a field (TextField, Slider, ChoiceGroup)"
