@@ -817,6 +817,7 @@ func TestQuotesInTextStayLinear(t *testing.T) {
 		"escaped quotes":    `"token": [` + strings.Repeat(`\\\"a`, size/5),
 		"service paths":     strings.Repeat("/services/T1/B1/a bot1:a webhooks/1/a ", size/38),
 		"digits and colons": strings.Repeat("1:", size/2),
+		"github prefixes":   strings.Repeat("ghp_a1 github_pat_"+strings.Repeat("a1", 11)+"_b2 ", size/48),
 	} {
 		started := time.Now()
 

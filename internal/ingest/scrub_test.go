@@ -690,6 +690,48 @@ func TestScrubServiceTokensInPaths(t *testing.T) {
 	assertScrubbed(t, payload, string(scrubJSON([]byte(payload))))
 }
 
+// GitHub tokens go by their prefixes wherever they are, with no secret's
+// name before them; they are built here, so none sits in the repository.
+func TestScrubGitHubTokens(t *testing.T) {
+	secret := strings.Repeat("a1B2", 9)
+	fineGrained := "github_pat_" + strings.Repeat("A1b2", 5) + "c3_" + strings.Repeat("d4E5f", 11) + "g6h7"
+
+	for _, token := range []string{"ghp_" + secret, "gho_" + secret, "ghu_" + secret, "ghs_" + secret, "ghr_" + secret, fineGrained} {
+		for input, want := range map[string]string{
+			"push to origin failed with " + token + " as the remote":     "push to origin failed with [Filtered] as the remote",
+			"githubpat=" + token + " retries=3":                          "githubpat=[Filtered] retries=3",
+			"GET https://api.example.com/repos?ref=" + token + "&page=2": "GET https://api.example.com/repos?ref=[Filtered]&page=2",
+			"GET /search?q=token%20" + token + " 200":                    "GET /search?q=token%20[Filtered] 200",
+		} {
+			if got := scrubText(input); got != want {
+				t.Errorf("scrubText(%q)\ngot  %q\nwant %q", input, got, want)
+			}
+		}
+
+		for _, payload := range []string{
+			`{"items":[{"level":"error","body":"keep-1 clone failed with ` + token + ` keep-2"}]}`,
+			`{"exception":{"values":[{"type":"Error","value":"keep-1 bad credentials ` + token + `"}]}}`,
+			`{"extra":{"remote":"https://keep-1.example.com/repo.git?ref=` + token + `"}}`,
+		} {
+			for _, scrubbed := range []string{string(prepareEvent([]byte(payload))), string(scrubJSON([]byte(payload)))} {
+				if strings.Contains(scrubbed, token[len(token)-20:]) || !strings.Contains(scrubbed, "Filtered") {
+					t.Errorf("the token survived:\n%s", scrubbed)
+				}
+
+				assertScrubbed(t, payload, scrubbed)
+			}
+		}
+	}
+
+	for _, text := range []string{
+		"ghp_ alone", "a ghp_abc too short", "a ghost_story", "ghp_" + strings.Repeat("a", 29), "github_pat_" + strings.Repeat("a", 82), "laughs_" + secret,
+	} {
+		if got := scrubText(text); got != text {
+			t.Errorf("scrubText(%q) = %q, want it unchanged", text, got)
+		}
+	}
+}
+
 // Key names in other languages and a card's number under its card.
 func TestScrubLocalizedKeysAndCards(t *testing.T) {
 	for _, payload := range []string{

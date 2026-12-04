@@ -832,8 +832,42 @@ func mayHoldCredential(raw []byte) bool {
 		}
 	}
 
-	return hasEscapeTrigger(raw) || hasCardDigits(raw) || hasAuthScheme(raw)
+	return hasEscapeTrigger(raw) || hasCardDigits(raw) || hasAuthScheme(raw) || hasGitHubPrefix(raw)
 }
+
+// hasGitHubPrefix reports whether raw holds a GitHub token's prefix (textutil.GitHubPrefixLength).
+func hasGitHubPrefix(raw []byte) bool { return holdsGitHubPrefix(raw, gitHubStarts, bytes.Index) }
+
+// mayHoldGitHubToken is hasGitHubPrefix for decoded text.
+func mayHoldGitHubToken(text string) bool {
+	return holdsGitHubPrefix(text, textutil.GitHubTokenStarts, strings.Index)
+}
+
+func holdsGitHubPrefix[Text ~string | ~[]byte](text Text, starts []Text, find func(Text, Text) int) bool {
+	for _, start := range starts {
+		for index := 0; ; index += len(start) {
+			next := find(text[index:], start)
+
+			if next < 0 {
+				break
+			}
+
+			if index += next; textutil.GitHubPrefixLength(text[index:]) > 0 {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+var gitHubStarts = func() (starts [][]byte) {
+	for _, start := range textutil.GitHubTokenStarts {
+		starts = append(starts, []byte(start))
+	}
+
+	return starts
+}()
 
 // gateMarkers start a private key, a chat path, a bot token's "%3A" and a JWT.
 var gateMarkers = [][]byte{[]byte(pemBegin), []byte("/services/"), []byte("webhooks/"), []byte("%3"), []byte(jwtStart)}
@@ -884,10 +918,11 @@ var schemeFirst = func() (first [256]bool) {
 }()
 
 // mayHoldServiceToken reports whether text may hold a token that
-// textutil.ReplaceServiceTokens replaces: a webhook's path, or before ':'
-// or '%' (of "%3A") a bot's id: 6 digits or more, or digits after "bot".
+// textutil.ReplaceServiceTokens replaces: a webhook's path, a GitHub token's
+// prefix, or before ':' or '%' (of "%3A") a bot's id: 6 digits or more, or
+// digits after "bot".
 func mayHoldServiceToken(text string) bool {
-	if strings.Contains(text, "/services/") || strings.Contains(text, "webhooks/") {
+	if strings.Contains(text, "/services/") || strings.Contains(text, "webhooks/") || mayHoldGitHubToken(text) {
 		return true
 	}
 
@@ -1044,7 +1079,8 @@ func scrubText(text string) string {
 }
 
 // scrubFreeText removes credentials from free text: the bodies of private
-// keys (scrubPrivateKeys), JWTs (scrubJWTs), the tokens of chat services in URL paths, the
+// keys (scrubPrivateKeys), JWTs (scrubJWTs), the tokens of chat services in URL
+// paths and GitHub tokens anywhere (textutil.ReplaceServiceTokens), the
 // secret fields of multipart form data (scrubMultipart), "key": value pairs
 // of JSON inside it or cut short,
 // the credentials of authorization schemes (authCredential) and of command
