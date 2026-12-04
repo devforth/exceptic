@@ -180,6 +180,7 @@ type loginAttempt struct {
 	addressCount, emailCount int    // addressCount is the pair's for a known device
 	addressStart, emailStart time.Time
 	wideKey                  string // the IPv6 /48 it was counted in
+	wideCount                int
 	wideStart, overflowStart time.Time
 }
 
@@ -237,7 +238,7 @@ func (limiter *loginLimiter) begin(client netip.Addr, email string, knownDevice 
 	}
 
 	if wide != "" && !limiter.byWide.full(wide) {
-		limiter.byWide.add(wide, now)
+		attempt.wideCount = limiter.byWide.add(wide, now)
 		attempt.wideKey, attempt.wideStart = wide, limiter.byWide[wide].start
 	}
 
@@ -583,6 +584,10 @@ func (auth *Auth) failed(client netip.Addr, attempt loginAttempt) {
 
 	if attempt.emailCount == MaxLoginFailures {
 		auth.logger.Warn("too many wrong passwords, email blocked for browsers that never logged in as it", "email", attempt.email, "client", client.String(), "attempts", MaxLoginFailures, "for", LoginWindow)
+	}
+
+	if attempt.wideCount == maxWideNetworkFailures {
+		auth.logger.Warn("too many wrong passwords from one IPv6 /48, network blocked", "network", attempt.wideKey, "client", client.String(), "attempts", maxWideNetworkFailures, "for", LoginWindow)
 	}
 }
 
