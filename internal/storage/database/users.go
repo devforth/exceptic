@@ -195,10 +195,30 @@ func (database *Store) changeUser(id string, change func(batch *kv.Batch, user *
 	})
 }
 
+// actorAsStored is by as the batch reads it, so a role or access changed meanwhile
+// decides; no ID is taken as given, a deleted user is ErrTakeOverLocked.
+func (database *Store) actorAsStored(batch *kv.Batch, by store.User) (store.User, error) {
+	if by.ID == "" {
+		return by, nil
+	}
+
+	stored, err := database.user(batch, by.ID)
+
+	if errors.Is(err, store.ErrNotFound) {
+		return by, store.ErrTakeOverLocked
+	}
+
+	return stored.User, err
+}
+
 // signInsOf refuses by ending the sessions or agents of user id unless by
-// may (store.User.CanAccessSignInsOf), read in the batch of the change.
+// may (store.User.CanAccessSignInsOf), both read in the batch of the change.
 func (database *Store) signInsOf(batch *kv.Batch, id string, by store.User) error {
 	user, err := database.user(batch, id)
+
+	if err == nil {
+		by, err = database.actorAsStored(batch, by)
+	}
 
 	if err == nil && !by.CanAccessSignInsOf(user.User) {
 		err = store.ErrTakeOverLocked
@@ -220,9 +240,15 @@ func emailTaken(err error) error {
 // merged with the stored one (store.Access.Replace).
 func (database *Store) UpdateUser(_ context.Context, id string, change store.UserChange) error {
 	return emailTaken(database.changeUser(id, func(batch *kv.Batch, user *userRecord) error {
-		viewer := change.By.ProjectAccess()
+		by, err := database.actorAsStored(batch, change.By)
 
-		if !change.By.CanManage(user.User) || (user.Role != change.Role || user.DisplayName() != change.Name) && !user.CoveredBy(viewer) {
+		if err != nil {
+			return err
+		}
+
+		viewer := by.ProjectAccess()
+
+		if !by.CanManage(user.User) || (user.Role != change.Role || user.DisplayName() != change.Name) && !user.CoveredBy(viewer) {
 			return store.ErrTakeOverLocked
 		}
 
@@ -299,8 +325,16 @@ func (database *Store) UpdateUserTheme(_ context.Context, id string, theme strin
 // SetPassword replaces a user's password, ends their other sessions and, if asked, disconnects their agents.
 func (database *Store) SetPassword(_ context.Context, id string, change store.PasswordChange) error {
 	return database.changeUser(id, func(batch *kv.Batch, user *userRecord) error {
-		if change.By != nil && !change.By.CanTakeOver(user.User) {
-			return store.ErrTakeOverLocked
+		if change.By != nil {
+			by, err := database.actorAsStored(batch, *change.By)
+
+			if err == nil && !by.CanTakeOver(user.User) {
+				err = store.ErrTakeOverLocked
+			}
+
+			if err != nil {
+				return err
+			}
 		}
 
 		user.PasswordHash, user.MustChangePassword = change.Hash, change.MustChangePassword
@@ -321,6 +355,10 @@ func (database *Store) DeleteUser(_ context.Context, id string, by store.User) e
 		user, err := database.user(batch, id)
 
 		if err != nil {
+			return err
+		}
+
+		if by, err = database.actorAsStored(batch, by); err != nil {
 			return err
 		}
 
