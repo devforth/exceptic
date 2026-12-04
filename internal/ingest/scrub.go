@@ -173,6 +173,10 @@ func wordNamesSecret(word, previous string) bool {
 		return true
 	}
 
+	if word == "oldpwd" { // the shell's previous directory
+		return false
+	}
+
 	for _, suffix := range secretSuffixes {
 		if len(word) > len(suffix) && strings.HasSuffix(word, suffix) {
 			return true
@@ -208,7 +212,7 @@ var (
 		"lösenord", "losenord", "passord", "adgangskode", "salasana", "jelszó", "jelszo", "пароль", "密码", "密碼", "パスワード", "비밀번호",
 	)
 	// secretSuffixes end words that join a secret to the word before it.
-	secretSuffixes = []string{"token", "secret", "password", "passwd", "apikey", "privatekey", "secretkey", "accesskey", "sessid", "sessionid"}
+	secretSuffixes = []string{"token", "secret", "password", "passwd", "apikey", "privatekey", "secretkey", "accesskey", "sessid", "sessionid", "pwd"}
 	// qualifiedSecrets name a secret only after one of their words.
 	qualifiedSecrets = map[string]map[string]bool{
 		"tokens": wordSet("access", "refresh", "api", "auth", "id", "bearer", "session", "csrf", "xsrf", "oauth", "personal", "device"),
