@@ -64,10 +64,8 @@ func sameSecret(typed, wanted string) int {
 // changing them ends the setups started with the old ones.
 func (auth *Auth) setupTag(seconds string) string {
 	credentials := sha256.Sum256([]byte(emailKey(auth.adminEmail) + "\x00" + auth.adminPassword))
-	mac := hmac.New(sha256.New, auth.deviceKey)
-	_, _ = mac.Write([]byte("admin setup\x00" + seconds + "\x00" + hex.EncodeToString(credentials[:])))
 
-	return hex.EncodeToString(mac.Sum(nil))
+	return hex.EncodeToString(auth.sign("admin setup", seconds, hex.EncodeToString(credentials[:])))
 }
 
 func (auth *Auth) setSetupCookie(w http.ResponseWriter, r *http.Request, now time.Time) {
@@ -81,10 +79,7 @@ func (auth *Auth) clearSetupCookie(w http.ResponseWriter, r *http.Request) {
 }
 
 func (auth *Auth) writeSetupCookie(w http.ResponseWriter, r *http.Request, value string, expires time.Time) {
-	http.SetCookie(w, &http.Cookie{
-		Name: setupCookie, Value: value, Path: setupPath, Expires: expires, HttpOnly: true,
-		Secure: auth.secure(r), SameSite: http.SameSiteStrictMode,
-	})
+	auth.setCookie(w, r, &http.Cookie{Name: setupCookie, Value: value, Path: setupPath, Expires: expires, SameSite: http.SameSiteStrictMode})
 }
 
 // validSetup reports a setup cookie of the current env credentials that has not expired.

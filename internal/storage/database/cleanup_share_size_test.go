@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/devforth/exceptic/internal/platform/config"
-	"github.com/devforth/exceptic/internal/storage/kv"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
@@ -121,7 +120,7 @@ func keptTail(t *testing.T, database *Store, project, written int) measuredPart 
 		return part
 	}
 
-	oldest, err := database.logs.By("project", kv.U32(uint32(project)), kv.U8(levelRank("error"))).First(database.db)
+	oldest, err := database.logsOf(project, levelRank("error")).First(database.db)
 
 	if err != nil {
 		t.Fatal(err)

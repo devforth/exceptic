@@ -1,17 +1,9 @@
 package kv
 
-import (
-	"bytes"
-	"errors"
-	"fmt"
-)
+import "fmt"
 
 // recountBatch is how many records one batch of a recount counts.
 const recountBatch = 2000
-
-func (db *DB) recountKey(collection, name string) Key {
-	return db.meta.With(Text("recount"), Text(collection), Text(name))
-}
 
 // Recount runs the recounts (Definition.Recount) left to do, once the
 // opener has checked the database is its own, before anything else writes.
@@ -28,7 +20,7 @@ func (db *DB) Recount() error {
 // markRecounted records the recount done: a new database has nothing to count.
 func (collection *Collection[T]) markRecounted(db *DB, batch *Batch) {
 	if name := collection.definition.Recount; name != "" {
-		batch.Put(db.recountKey(collection.name, name), []byte{backfillDone})
+		batch.Put(db.progressKey("recount", collection.name, name), progressState(nil))
 	}
 }
 
@@ -42,57 +34,34 @@ func (collection *Collection[T]) recount(db *DB) error {
 		return nil
 	}
 
-	key := db.recountKey(collection.name, name)
-	value, err := db.Get(key)
-	position := Key{}
+	key := db.progressKey("recount", collection.name, name)
+	position, done, err := readProgress(db, key, "recount "+name)
 
-	switch {
-	case errors.Is(err, ErrNotFound):
-	case err != nil:
+	if err != nil || done {
 		return err
-	case len(value) == 1 && value[0] == backfillDone:
-		return nil
-	case len(value) > 0 && value[0] == backfillPending:
-		position = Key(bytes.Clone(value[1:]))
-	default:
-		return fmt.Errorf("kv: recount %s: unknown state %q", name, value)
 	}
 
 	for position != nil {
 		err := db.Update(true, func(batch *Batch) error {
-			iterator := batch.Iterate(collection.primaryKey(position), prefixEnd(collection.prefix))
-			counted := 0
-			position = nil
+			var err error
 
-			for valid := iterator.First(); valid; valid = iterator.Next() {
-				if counted == recountBatch {
-					position = Key(bytes.Clone(iterator.Key()[len(collection.prefix):]))
-
-					break
-				}
-
-				record, err := collection.definition.Decode(iterator.Value())
+			position, err = collection.step(batch, position, recountBatch, func(primary, value []byte) error {
+				record, err := collection.definition.Decode(value)
 
 				if err != nil {
-					return errors.Join(fmt.Errorf("kv: %s %x: %w", collection.name, iterator.Key(), err), iterator.Close())
+					return fmt.Errorf("kv: %s %x: %w", collection.name, primary, err)
 				}
 
 				collection.countRecord(batch, record, 1)
 
-				counted++
-			}
+				return nil
+			})
 
-			if err := iterator.Close(); err != nil {
+			if err != nil {
 				return err
 			}
 
-			state := []byte{backfillDone}
-
-			if position != nil {
-				state = append([]byte{backfillPending}, position...)
-			}
-
-			batch.Put(key, state)
+			batch.Put(key, progressState(position))
 
 			return nil
 		})

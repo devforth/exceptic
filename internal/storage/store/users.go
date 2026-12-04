@@ -1,10 +1,13 @@
 package store
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/devforth/exceptic/internal/platform/textutil"
 )
 
 // Roles of the users (RoleSummaries). What each may do is decided by the
@@ -117,7 +120,7 @@ func (user User) CanTakeOver(target User) bool {
 
 // DisplayName is the name, or the email when no name is set.
 func (user User) DisplayName() string {
-	return displayName(user.Name, user.Email)
+	return NameOr(user.Name, user.Email)
 }
 
 // CanAdminister: projects, notifications, users and deleting issues.
@@ -210,16 +213,10 @@ func NameAfterEmail(name, previous, email string) string {
 // DefaultName is a user's name when none is given: the email before the @
 // (the whole login when it is no email), so other users never see the address.
 func DefaultName(email string) string {
-	local, _, _ := strings.Cut(email, "@")
-
-	return local
+	return textutil.EmailLocalPart(email)
 }
 
-// displayName is the name to show: the name, or the default one without it.
-func displayName(name, email string) string {
-	if name != "" {
-		return name
-	}
-
-	return DefaultName(email)
+// NameOr is the name to show and save: the name, or the default one without it.
+func NameOr(name, email string) string {
+	return cmp.Or(strings.TrimSpace(name), DefaultName(email))
 }

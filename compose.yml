@@ -17,7 +17,7 @@ services:
     # 512 MB is all it needs; it sizes its memory and queue by this limit (docs/deployment.md, Resources).
     mem_limit: 512m
     ports:
-      # Only on this machine, for its reverse proxy. A try over plain http from elsewhere: "8000:8000" with an http PUBLIC_URL.
+      # Only for the reverse proxy on this machine (docs/deployment.md).
       - "127.0.0.1:8000:8000"
     env_file: .env
     logging: *logging

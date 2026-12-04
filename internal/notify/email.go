@@ -40,18 +40,34 @@ var emailTemplates = template.Must(template.New("email.html").Funcs(template.Fun
 	"shownLevel":   config.ShownLevel,
 	"excerpt":      func(text string) string { return textutil.Shorten(text, exceptionLength) },
 	"link":         func(url, text string) emailLink { return emailLink{URL: url, Text: text} },
+	"tone":         func(name string) string { return emailTones[name].Text },
 }).ParseFS(emailTemplateFiles, "templates/email.html"))
 
-// levelStyles color level badges in an email, by config.ShownLevel.
-var levelStyles = map[string]template.CSS{
-	"error":   "color:#c62828;background:#fdecea",
-	"warning": "color:#9a6700;background:#fff4d6",
-	"info":    "color:#1f5fbf;background:#e5efff",
-	"debug":   "color:#555560;background:#ececf0",
+// emailTone is a color pair of the design system in both themes.
+type emailTone struct{ Text, Background, DarkText, DarkBackground string }
+
+// emailTones are the web app's tokens (layout.css, checked by TestEmailTonesFollowTheWebApp):
+// the levels by config.ShownLevel, success, and the accent on --color-selected.
+var emailTones = map[string]emailTone{
+	"error":   {"#c62828", "#fdecea", "#ff8a80", "#3b1f1f"},
+	"warning": {"#9a6700", "#fff4d6", "#ffd166", "#3a3118"},
+	"success": {"#2e7d32", "#e8f5e9", "#7fd18b", "#1d3323"},
+	"info":    {"#1f5fbf", "#e5efff", "#8ab4ff", "#1d2a45"},
+	"debug":   {"#555560", "#ececf0", "#b5b5c0", "#2a2a33"},
+	"accent":  {"#4f46e5", "#eef0ff", "#8b85ff", "#262640"},
 }
 
+// frameTones are the tones of a frame and the emailTones each is drawn in.
+var frameTones = map[string]string{"info": "accent", "error": "error", "warning": "warning", "success": "success"}
+
 func levelStyle(level string) template.CSS {
-	return levelStyles[config.ShownLevel(level)]
+	tone, ok := emailTones[config.ShownLevel(level)]
+
+	if !ok {
+		return ""
+	}
+
+	return template.CSS("color:" + tone.Text + ";background:" + tone.Background) //nolint:gosec // constant colors
 }
 
 // projectColor is the color of a project badge in an email; anything other
@@ -61,7 +77,7 @@ func projectColor(color string) string {
 		return color
 	}
 
-	return "#555560"
+	return emailTones["debug"].Text
 }
 
 // projectBadge is a project as the web app shows it: its name with a capital
@@ -75,8 +91,11 @@ func newProjectBadge(name, color string) projectBadge {
 // Class names the badge's color for the dark theme's rule (ProjectStyles).
 func (badge projectBadge) Class() string { return "x-p-" + strings.TrimPrefix(badge.Color, "#") }
 
-// darkProjectColor is a project color as the web app shows it on dark: 60% of
-// it and 40% white (layout.css, --project-text-share).
+// darkProjectShare is the percent of a project color shown on dark, the rest
+// white (layout.css, --project-text-share).
+const darkProjectShare = 60
+
+// darkProjectColor is a project color as the web app shows it on dark.
 func darkProjectColor(color string) string {
 	var red, green, blue int
 
@@ -84,7 +103,7 @@ func darkProjectColor(color string) string {
 		return color
 	}
 
-	mix := func(part int) int { return (part*60 + 255*40) / 100 }
+	mix := func(part int) int { return (part*darkProjectShare + 255*(100-darkProjectShare)) / 100 }
 
 	return fmt.Sprintf("#%02x%02x%02x", mix(red), mix(green), mix(blue))
 }
@@ -126,6 +145,35 @@ func (view emailView) ProjectStyles() template.CSS {
 
 	// Every color is "#rrggbb" (projectColor), so the rules hold nothing else.
 	return template.CSS(rules.String()) //nolint:gosec // only validated hex colors
+}
+
+// ToneStyles are the dark theme's colors of the levels, the frame's tones,
+// links and buttons, from emailTones.
+func (emailView) ToneStyles() template.CSS {
+	accent, failure := emailTones["accent"], emailTones["error"]
+
+	var rules strings.Builder
+
+	fmt.Fprintf(&rules, "  .x-link { color: %s !important; }\n", accent.DarkText)
+	fmt.Fprintf(&rules, "  .x-error { color: %s !important; }\n", failure.DarkText)
+	fmt.Fprintf(&rules, "  td.x-button { background: %s !important; }\n", accent.DarkText)
+
+	for _, level := range config.Levels {
+		if config.ShownLevel(level) != level {
+			continue // a badge shows fatal as error
+		}
+
+		tone := emailTones[level]
+		fmt.Fprintf(&rules, "  .x-lv-%s { color: %s !important; background: %s !important; }\n", level, tone.DarkText, tone.DarkBackground)
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(frameTones)) {
+		tone := emailTones[frameTones[name]]
+		fmt.Fprintf(&rules, "  .x-tag-%s { color: %s !important; background: %s !important; }\n", name, tone.DarkText, tone.DarkBackground)
+		fmt.Fprintf(&rules, "  .x-stripe-%s { border-top-color: %s !important; }\n", name, tone.DarkText)
+	}
+
+	return template.CSS(rules.String()) //nolint:gosec // constant colors
 }
 
 // Email sends the long format, with the stack trace and context, through any
@@ -170,15 +218,6 @@ type emailFrame struct {
 	Width             int
 }
 
-// emailTones are the colors of a frame by tone, the design system's tokens
-// (error, warning, success; info is the accent on --selected).
-var emailTones = map[string][2]string{
-	"error":   {"#c62828", "#fdecea"},
-	"warning": {"#9a6700", "#fff4d6"},
-	"success": {"#2e7d32", "#e8f5e9"},
-	"info":    {"#4f46e5", "#eef0ff"},
-}
-
 // Widths of the card: an issue shows code, the others a short text.
 const (
 	issueEmailWidth = 720
@@ -186,13 +225,15 @@ const (
 )
 
 func frame(label, tone string, width int) emailFrame {
-	colors, ok := emailTones[tone]
+	name, ok := frameTones[tone]
 
 	if !ok {
-		tone, colors = "info", emailTones["info"]
+		tone, name = "info", frameTones["info"]
 	}
 
-	return emailFrame{Label: label, Tone: tone, Color: colors[0], Background: colors[1], Width: width}
+	colors := emailTones[name]
+
+	return emailFrame{Label: label, Tone: tone, Color: colors.Text, Background: colors.Background, Width: width}
 }
 
 // IsNumeric says whether a column holds numbers, aligned right.
@@ -244,20 +285,7 @@ func (emailView) Exceptions(list sentry.ExceptionList) []sentry.Exception {
 // InAppFrames returns the frames to show for an exception, their text cut:
 // the newest in-app ones, or the newest frames at all when none is in-app.
 func (emailView) InAppFrames(stacktrace *sentry.Stacktrace) []sentry.Frame {
-	frames := stacktrace.NewestFirst()
-
-	var inApp []sentry.Frame
-
-	for _, frame := range frames {
-		if frame.IsInApp() {
-			inApp = append(inApp, frame)
-		}
-	}
-
-	if len(inApp) > 0 {
-		frames = inApp
-	}
-
+	frames := sentry.AppFrames(stacktrace.NewestFirst())
 	frames = frames[:min(len(frames), maxEmailFrames)]
 
 	for index, frame := range frames {

@@ -8,6 +8,8 @@ import (
 	"io"
 	"maps"
 	"net"
+	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -434,7 +436,7 @@ func TestNoticeEmail(t *testing.T) {
 		">2.0 GB</div>", "https://errors.example.com/projects/cleanups", "Sent by Exceptic to ops@example.com.",
 		// A dark theme for the clients that read <style>, in the web app's dark colors: the card keeps its stripe
 		// in the tone's, the project its color lightened as the web app shows it (#db2777 -> #e97dad).
-		"@media (prefers-color-scheme: dark)", `<td class="x-card x-stripe-success" style="background:#ffffff;border:1px solid #e3e3e8;border-top:4px solid #2e7d32`,
+		"@media (prefers-color-scheme: dark)", `<td class="x-card x-stripe-success" style="background:#ffffff;border:1px solid #e3e3e8;border-top:4px solid #2e7d32`, `border-radius:3px;background:#4f46e5"`,
 		".x-stripe-success { border-top-color: #7fd18b !important; }", `class="x-p-db2777"`, ".x-p-db2777 { color: #e97dad !important; border-color: #e97dad !important; }"} {
 		if !strings.Contains(htmlPart, want) {
 			t.Errorf("the HTML lacks %q", want)
@@ -451,10 +453,11 @@ func TestNoticeEmail(t *testing.T) {
 func TestEmailUnsubscribe(t *testing.T) {
 	settings, sessions := fixtures.FakeSMTP(t)
 	unsubscriber := NewUnsubscriber("0123456789abcdef0123456789abcdef")
-	link := unsubscriber.URL("https://errors.example.com", "dst12345")
+	public := config.Notifications{PublicURL: "https://errors.example.com"}.Link
+	link := unsubscriber.URL(public, "dst12345")
 
-	if !strings.HasPrefix(link, "https://errors.example.com/unsubscribe/dst12345?token=") || NewUnsubscriber("").URL("https://errors.example.com", "dst12345") != "" ||
-		unsubscriber.URL("", "dst12345") != "" {
+	if !strings.HasPrefix(link, "https://errors.example.com/unsubscribe/dst12345?token=") || NewUnsubscriber("").URL(public, "dst12345") != "" ||
+		unsubscriber.URL(config.Notifications{}.Link, "dst12345") != "" || unsubscriber.URL(nil, "dst12345") != "" {
 		t.Fatalf("link %q", link)
 	}
 
@@ -488,5 +491,68 @@ func TestEmailUnsubscribe(t *testing.T) {
 
 	if raw := (<-sessions).Data; strings.Contains(raw, "List-Unsubscribe") || strings.Contains(raw, "stop these emails") {
 		t.Error("a confirmation code offers to unsubscribe")
+	}
+}
+
+// TestEmailTonesFollowTheWebApp checks the email's colors against the web app's tokens.
+func TestEmailTonesFollowTheWebApp(t *testing.T) {
+	data, err := os.ReadFile("../../web/src/routes/layout.css")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	light, dark, found := strings.Cut(string(data), "@variant dark {")
+
+	if !found {
+		t.Fatal("layout.css has no @variant dark block")
+	}
+
+	dark, _, _ = strings.Cut(dark, "}")
+	token := regexp.MustCompile(`--([a-z-]+):\s*([^;]+);`)
+	tokens := func(block string) map[string]string {
+		values := map[string]string{}
+
+		for _, match := range token.FindAllStringSubmatch(block, -1) {
+			if _, seen := values[match[1]]; !seen {
+				values[match[1]] = match[2]
+			}
+		}
+
+		return values
+	}
+	lightTokens, darkTokens := tokens(light), tokens(dark)
+
+	for name, tone := range emailTones {
+		text, background := "color-"+name, "color-"+name+"-bg"
+
+		if name == "accent" {
+			background = "color-selected"
+		}
+
+		got := emailTone{lightTokens[text], lightTokens[background], darkTokens[text], darkTokens[background]}
+
+		if got != tone {
+			t.Errorf("emailTones[%q] = %v, layout.css has %v", name, tone, got)
+		}
+	}
+
+	if share := darkTokens["project-text-share"]; share != strconv.Itoa(darkProjectShare)+"%" {
+		t.Errorf("darkProjectShare = %d, layout.css has %s", darkProjectShare, share)
+	}
+
+	// The template takes the tones' colors through its tone function, never as copies.
+	source, err := emailTemplateFiles.ReadFile("templates/email.html")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, tone := range emailTones {
+		for _, color := range []string{tone.Text, tone.DarkText} {
+			if strings.Contains(strings.ToLower(string(source)), color) {
+				t.Errorf("email.html copies %s of emailTones[%q]", color, name)
+			}
+		}
 	}
 }

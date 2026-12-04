@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,28 @@ func TestDocsAgentCommands(t *testing.T) {
 	for _, command := range commands {
 		if !strings.Contains(document, command) {
 			t.Errorf("docs/mcp.md lacks %q", command)
+		}
+	}
+}
+
+// TestDocsSDKSetups: the setup code docs/sdk.md and the README show is the
+// setup page's, for the example DSN.
+func TestDocsSDKSetups(t *testing.T) {
+	languages := map[string]string{"node": "js", "browser": "js", "python": "python"}
+	setups := SDKSetups("https://<key>@errors.example.com/<project id>")
+
+	for _, setup := range setups {
+		language, ok := languages[setup.Platform]
+
+		if !ok {
+			continue
+		}
+
+		block := fmt.Sprintf("```sh\n%s\n```\n\n%s\n\n```%s\n%s\n```\n", setup.Install, setup.Where, language, setup.Init)
+		fixtures.DocBlock(t, "docs/sdk.md", "sdk-"+setup.Platform, block)
+
+		if setup.Platform == "node" {
+			fixtures.DocBlock(t, "README.md", "readme-node", fmt.Sprintf("```js\n%s\n```\n", setup.Init))
 		}
 	}
 }

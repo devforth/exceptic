@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
+import { session, type Session } from '#lib/session.svelte.ts';
 import Badge from './Badge.svelte';
 import StatusBadge from './StatusBadge.svelte';
 import StatusText from './StatusText.svelte';
@@ -26,6 +27,17 @@ describe('Badge', () => {
 		expect(container.querySelector('[data-project="backend"]')?.textContent?.trim()).toBe(
 			'backend'
 		);
+	});
+
+	it('links only a project the session knows, never a deleted one', () => {
+		session.set(() => ({ project_colors: { backend: '#123456' } }) as unknown as Session);
+
+		const known = render(Badge, { tone: 'project', label: 'backend', href: '/issues' });
+		const deleted = render(Badge, { tone: 'project', label: '#7', href: '/issues' });
+
+		expect(known.container.querySelector('a')?.getAttribute('href')).toBe('/issues');
+		expect(deleted.container.querySelector('a')).toBeNull();
+		session.set(() => undefined);
 	});
 });
 

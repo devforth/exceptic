@@ -114,12 +114,7 @@ func (database *Store) GetOAuthClient(_ context.Context, clientID string) (store
 // CreateOAuthCode stores a code by its hash, dropping expired ones.
 func (database *Store) CreateOAuthCode(_ context.Context, codeHash string, code store.OAuthCode, now time.Time) error {
 	return database.db.Update(true, func(batch *kv.Batch) error {
-		err := database.oauthCodes.Primary().Where(func(stored codeRecord) bool { return !stored.ExpiresAt.After(now) }).
-			Each(batch, func(entry kv.Entry[codeRecord]) (bool, error) {
-				database.oauthCodes.DeleteEntry(batch, entry)
-
-				return true, nil
-			})
+		err := database.oauthCodes.Primary().Where(func(stored codeRecord) bool { return !stored.ExpiresAt.After(now) }).Delete(batch)
 
 		if err != nil {
 			return err
@@ -196,12 +191,7 @@ func (database *Store) RotateGrant(_ context.Context, clientID, refreshHash stri
 	revoked := false
 
 	err := database.db.Update(true, func(batch *kv.Batch) error {
-		err := database.spentTokens.Primary().Where(func(spent spentToken) bool { return !spent.ExpiresAt.After(now) }).
-			Each(batch, func(entry kv.Entry[spentToken]) (bool, error) {
-				database.spentTokens.DeleteEntry(batch, entry)
-
-				return true, nil
-			})
+		err := database.spentTokens.Primary().Where(func(spent spentToken) bool { return !spent.ExpiresAt.After(now) }).Delete(batch)
 
 		if err != nil {
 			return err
@@ -399,13 +389,8 @@ func (database *Store) HasPersonalToken(_ context.Context, userID string) (bool,
 func (database *Store) deleteGrant(batch *kv.Batch, grant grantRecord) error {
 	if grant.Kind == store.GrantOAuth {
 		codes := database.oauthCodes.By("client", kv.Text(grant.ClientID)).Where(func(code codeRecord) bool { return code.UserID == grant.UserID })
-		err := codes.Each(batch, func(entry kv.Entry[codeRecord]) (bool, error) {
-			database.oauthCodes.DeleteEntry(batch, entry)
 
-			return true, nil
-		})
-
-		if err != nil {
+		if err := codes.Delete(batch); err != nil {
 			return err
 		}
 	}
@@ -415,28 +400,14 @@ func (database *Store) deleteGrant(batch *kv.Batch, grant grantRecord) error {
 
 // deleteAgentsOf disconnects every agent of a user and drops the codes they allowed.
 func (database *Store) deleteAgentsOf(batch *kv.Batch, userID string) error {
-	err := database.oauthCodes.By("user", kv.Text(userID)).Each(batch, func(entry kv.Entry[codeRecord]) (bool, error) {
-		database.oauthCodes.DeleteEntry(batch, entry)
-
-		return true, nil
-	})
-
-	if err != nil {
+	if err := database.oauthCodes.By("user", kv.Text(userID)).Delete(batch); err != nil {
 		return err
 	}
 
-	return database.grants.By("user", kv.Text(userID)).Each(batch, func(entry kv.Entry[grantRecord]) (bool, error) {
-		database.grants.DeleteEntry(batch, entry)
-
-		return true, nil
-	})
+	return database.grants.By("user", kv.Text(userID)).Delete(batch)
 }
 
 // dropExpiredGrants deletes agents whose refresh token has expired.
 func (database *Store) dropExpiredGrants(batch *kv.Batch, now time.Time) error {
-	return database.grants.Primary().Where(func(grant grantRecord) bool { return refreshExpired(grant, now) }).Each(batch, func(entry kv.Entry[grantRecord]) (bool, error) {
-		database.grants.DeleteEntry(batch, entry)
-
-		return true, nil
-	})
+	return database.grants.Primary().Where(func(grant grantRecord) bool { return refreshExpired(grant, now) }).Delete(batch)
 }

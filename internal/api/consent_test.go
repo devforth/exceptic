@@ -1,14 +1,14 @@
 package api_test
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+
+	"golang.org/x/oauth2"
 
 	"github.com/devforth/exceptic/internal/fixtures"
 	"github.com/devforth/exceptic/internal/session"
@@ -28,12 +28,11 @@ func (server *restServer) authorizationParams() url.Values {
 	client := decoded[struct {
 		ID string `json:"client_id"`
 	}](server.t, serve(server, request), http.StatusCreated)
-	challenge := sha256.Sum256([]byte(verifier))
 
 	return url.Values{
 		"client_id": {client.ID}, "redirect_uri": {"http://127.0.0.1:44891/callback"},
 		"response_type": {"code"}, "state": {"opaque state & return"},
-		"code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])},
+		"code_challenge_method": {"S256"}, "code_challenge": {oauth2.S256ChallengeFromVerifier(verifier)},
 		"resource": {"http://example.com/mcp"},
 	}
 }

@@ -40,12 +40,12 @@ func (unsubscriber Unsubscriber) Valid(destinationID, token string) bool {
 	return unsubscriber.key != nil && err == nil && hmac.Equal(given, unsubscriber.token(destinationID))
 }
 
-// URL is the link that stops the emails to the destination; empty without a
-// key or a public address to put in it.
-func (unsubscriber Unsubscriber) URL(publicURL, destinationID string) string {
-	if unsubscriber.key == nil || publicURL == "" || destinationID == "" {
+// URL is the link that stops the emails to the destination, built by link
+// (config.Notifications.Link); empty without a key or a public address.
+func (unsubscriber Unsubscriber) URL(link func(path string) string, destinationID string) string {
+	if unsubscriber.key == nil || link == nil || destinationID == "" {
 		return ""
 	}
 
-	return publicURL + UnsubscribePath + url.PathEscape(destinationID) + "?" + url.Values{"token": {hex.EncodeToString(unsubscriber.token(destinationID))}}.Encode()
+	return link(UnsubscribePath + url.PathEscape(destinationID) + "?" + url.Values{"token": {hex.EncodeToString(unsubscriber.token(destinationID))}}.Encode())
 }

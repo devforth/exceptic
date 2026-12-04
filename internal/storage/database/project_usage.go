@@ -68,8 +68,7 @@ func (database *Store) ProjectUsage(_ context.Context, only []int) (store.Projec
 
 	// The newest issue of each project, by the "seen" index.
 	for _, prefix := range database.issuePrefixes(store.IssueFilter{ProjectIDs: only}) {
-		newest, err := database.issues.By("seen", kv.U8(statusRank(prefix.status)), kv.U32(uint32(prefix.project)), kv.U8(levelRank(prefix.level))).
-			Newest().First(database.db)
+		newest, err := database.issueIndex("seen", prefix).Newest().First(database.db)
 
 		switch {
 		case errors.Is(err, kv.ErrNotFound):
@@ -162,7 +161,7 @@ func (database *Store) newestLog(projectID int) (time.Time, error) {
 	var newest kv.Key
 
 	for _, rank := range allRanks {
-		err := database.logs.By("project", kv.U32(uint32(projectID)), kv.U8(rank)).Newest().Limit(1).Keys(database.db, func(key kv.Key) (bool, error) {
+		err := database.logsOf(projectID, rank).Newest().Limit(1).Keys(database.db, func(key kv.Key) (bool, error) {
 			if newest == nil || sequenceOf(key) > sequenceOf(newest) {
 				newest = key
 			}

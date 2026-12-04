@@ -38,16 +38,12 @@ func (handlers agentRequests) actingUser(w http.ResponseWriter, r *http.Request)
 	viewer, ok := sessionViewer(handlers.logger, handlers.auth, w, r)
 
 	if ok && viewer.MustChangePassword {
-		handlers.failed(w, r, "", errPasswordChange)
+		failPlain(handlers.logger, w, r, "", errPasswordChange)
 
 		return store.User{}, false
 	}
 
 	return viewer, ok
-}
-
-func (handlers agentRequests) failed(w http.ResponseWriter, r *http.Request, name string, err error) {
-	fail(handlers.logger, TransportUI, w, r, Endpoint{Name: name}, err)
 }
 
 // personalToken replaces the viewer's personal token. The answer is the only
@@ -62,7 +58,7 @@ func (handlers agentRequests) personalToken(w http.ResponseWriter, r *http.Reque
 	token, err := handlers.agents.NewPersonalToken(r.Context(), viewer, handlers.agents.Address(r))
 
 	if err != nil {
-		handlers.failed(w, r, "personal_token", err)
+		failPlain(handlers.logger, w, r, "personal_token", err)
 
 		return
 	}
@@ -165,5 +161,5 @@ func (handlers agentRequests) authorizationError(w http.ResponseWriter, r *http.
 		return
 	}
 
-	handlers.failed(w, r, name, err)
+	failPlain(handlers.logger, w, r, name, err)
 }

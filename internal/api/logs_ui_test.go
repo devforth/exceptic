@@ -98,6 +98,8 @@ func TestUIDeleteLogs(t *testing.T) {
 
 	for _, input := range []map[string]any{
 		{},
+		{"log_ids": nil},
+		{"log_ids": []int64{}},
 		{"log_ids": make([]int64, 1001)},
 	} {
 		if code, _ := remove(admin, input); code != http.StatusBadRequest {

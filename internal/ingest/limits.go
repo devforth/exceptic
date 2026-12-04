@@ -203,15 +203,29 @@ func countItems(envelope *sentry.Envelope) itemCounts {
 	var counts itemCounts
 
 	for _, item := range envelope.Items {
-		switch item.Header.Type {
-		case sentry.ItemEvent:
-			counts[categoryEvents]++
-		case sentry.ItemLog:
-			counts[categoryLogs] += max(logsInItem(item.Payload), 1)
+		switch kind, ok := categoryOf(item.Header.Type); {
+		case !ok:
+		case kind == categoryLogs:
+			counts[kind] += max(logsInItem(item.Payload), 1)
+		default:
+			counts[kind]++
 		}
 	}
 
 	return counts
+}
+
+// categoryOf is the category an item type counts in, false for the types
+// that are never stored.
+func categoryOf(itemType string) (category, bool) {
+	switch itemType {
+	case sentry.ItemEvent:
+		return categoryEvents, true
+	case sentry.ItemLog:
+		return categoryLogs, true
+	}
+
+	return 0, false
 }
 
 // logsInItem counts the elements of the payload's "items" (in any case, as
@@ -264,7 +278,8 @@ func logsInItem(payload []byte) int {
 // withoutLimited leaves out the envelope's items of the limited categories.
 func withoutLimited(envelope *sentry.Envelope, decision rateDecision) {
 	envelope.Items = slices.DeleteFunc(envelope.Items, func(item sentry.Item) bool {
-		return item.Header.Type == sentry.ItemEvent && decision.limited[categoryEvents] ||
-			item.Header.Type == sentry.ItemLog && decision.limited[categoryLogs]
+		kind, ok := categoryOf(item.Header.Type)
+
+		return ok && decision.limited[kind]
 	})
 }

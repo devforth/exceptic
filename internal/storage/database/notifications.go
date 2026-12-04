@@ -42,7 +42,7 @@ func (database *Store) destination(reader kv.Reader, id string) (destinationReco
 }
 
 func (database *Store) CreateDestination(_ context.Context, destination store.Destination, now time.Time) (string, error) {
-	destination.Address, destination.CreatedAt = strings.ToLower(destination.Address), now.UTC()
+	destination.Address, destination.CreatedAt = destinationAddress(destination.Address), now.UTC()
 
 	err := database.db.Update(true, func(batch *kv.Batch) error {
 		var err error
@@ -65,7 +65,7 @@ func (database *Store) GetDestination(_ context.Context, id string) (store.Desti
 
 // FindEmailDestination returns the destination of an address (in any case), a confirmed one if there is any.
 func (database *Store) FindEmailDestination(_ context.Context, address string) (store.Destination, error) {
-	destination, err := database.destinations.By("email", kv.Text(strings.ToLower(address))).First(database.db)
+	destination, err := database.destinations.By("email", kv.Text(destinationAddress(address))).First(database.db)
 
 	return destination.Record.Destination, notFound(err)
 }
@@ -288,11 +288,7 @@ func (database *Store) DeleteConnection(_ context.Context, id string) error {
 			return err
 		}
 
-		return database.outbox.By("channel", kv.Text(id)).Head().Each(batch, func(entry kv.Entry[store.OutboxRecord]) (bool, error) {
-			database.outbox.DeleteEntry(batch, entry)
-
-			return true, nil
-		})
+		return database.outbox.By("channel", kv.Text(id)).Head().Delete(batch)
 	})
 }
 

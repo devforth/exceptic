@@ -76,12 +76,13 @@ func TestNoticeRouting(t *testing.T) {
 }
 
 // A cleanup notice names its scope, the data before and after and what each
-// step deleted per project; a dropped notice the count, kind and reason.
+// step deleted per project, one deleted meanwhile by its id; a dropped
+// notice the count, kind and reason.
 func TestNoticeTexts(t *testing.T) {
 	run := store.CleanupRun{
 		SizeBefore: 2 << 30, SizeAfter: 3 << 29, Limit: 2 << 30, Duration: 29 * time.Second,
 		Steps: []store.CleanupStep{
-			{Number: 5, Name: "logs below error, oldest first", Projects: map[int]*store.CleanupCounts{2: {Logs: 25458}}},
+			{Number: 5, Name: "logs below error, oldest first", Projects: map[int]*store.CleanupCounts{2: {Logs: 25458}, 3: {Logs: 12}}},
 			{Number: 6, Name: "events below error but the latest of their issue", Projects: map[int]*store.CleanupCounts{1: {Events: 1302}, 2: {Events: 231}}},
 		},
 	}
@@ -92,6 +93,7 @@ func TestNoticeTexts(t *testing.T) {
 2.0 GB → 1.5 GB of 2.0 GB, 29s
 Step  Project   Deleted
 5     frontend  25,458 logs
+5     #3        12 logs
 6     backend   1,302 events
 6     frontend  231 events`
 
@@ -99,7 +101,7 @@ Step  Project   Deleted
 		t.Errorf("cleanup notice:\n%s\nwant:\n%s", text, want)
 	}
 
-	if projects := RunProjects(run); len(projects) != 2 || projects[0] != 1 || projects[1] != 2 {
+	if projects := RunProjects(run); !slices.Equal(projects, []int{1, 2, 3}) {
 		t.Errorf("run projects %v", projects)
 	}
 

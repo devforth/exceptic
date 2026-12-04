@@ -228,6 +228,24 @@ func (frame Frame) IsInApp() bool {
 	return frame.InApp != nil && *frame.InApp && !IsLibraryPath(frame.Filename) && !IsLibraryPath(frame.AbsPath)
 }
 
+// AppFrames are the frames of the application (IsInApp), or all of them
+// when none is.
+func AppFrames(frames []Frame) []Frame {
+	var inApp []Frame
+
+	for _, frame := range frames {
+		if frame.IsInApp() {
+			inApp = append(inApp, frame)
+		}
+	}
+
+	if len(inApp) > 0 {
+		return inApp
+	}
+
+	return frames
+}
+
 // IsLibraryPath reports whether a frame's file belongs to an installed
 // package (node_modules, also as Vite's /node_modules/.vite/deps/).
 func IsLibraryPath(path string) bool {

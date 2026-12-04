@@ -137,10 +137,7 @@ func (handler *handlers) connectionView(call Call, connection store.Connection, 
 		output.Email = connection.Address
 	}
 
-	for _, id := range connection.ProjectIDs {
-		output.Projects = append(output.Projects, handler.projectName(id))
-		output.ProjectIDs = append(output.ProjectIDs, id)
-	}
+	output.Projects, output.ProjectIDs = handler.projectNamesOf(connection.ProjectIDs), append([]int{}, connection.ProjectIDs...)
 
 	if state, ok := health[connection.ID]; ok {
 		output.Delivery = &deliveryHealth{
@@ -310,16 +307,19 @@ func emailStep(step services.EmailStep, field string) (emailStepOutput, error) {
 		output.VerifiedAt = &step.VerifiedAt
 	}
 
+	// The message is the mail step's own text, not prefixed with the field.
+	refused := func(status int, problem string) error {
+		return InputError{status: status, message: problem, fields: map[string]string{field: problem}}
+	}
+
 	switch {
-	case step.Duplicate != nil && step.Duplicate.ID == "":
-		return output, InputError{status: http.StatusConflict, message: hiddenDuplicate, fields: map[string]string{field: hiddenDuplicate}}
 	case step.Duplicate != nil:
-		return output, duplicateError(*step.Duplicate, "sends to this address")
+		return output, duplicateError(*step.Duplicate, "sends to this address", field)
 	case step.Unsent:
 		// The mail server's failure, not the input's.
-		return output, InputError{status: http.StatusBadGateway, message: step.Error, fields: map[string]string{field: step.Error}}
+		return output, refused(http.StatusBadGateway, step.Error)
 	case step.Error != "":
-		return output, InputError{message: step.Error, fields: map[string]string{field: step.Error}}
+		return output, refused(0, step.Error)
 	case output.Confirmed:
 		output.Message = "Confirmed: create_connection can use this address."
 	default:
@@ -445,7 +445,7 @@ func (handler *handlers) saveConnection(ctx context.Context, call Call, change s
 	}
 
 	if saved.Duplicate != nil {
-		return connectionOutput{}, duplicateError(*saved.Duplicate, "sends there")
+		return connectionOutput{}, duplicateError(*saved.Duplicate, "sends there", "")
 	}
 
 	if err := problemsError(saved.Problems); err != nil {
@@ -511,7 +511,7 @@ type connectionInput struct {
 }
 
 type updateConnectionInput struct {
-	ConnectionID string `json:"connection_id" jsonschema:"id from list_connections."`
+	connectionInput
 	connectionFields
 	chatFields
 }
@@ -533,8 +533,8 @@ func (handler *handlers) updateConnection(ctx context.Context, call Call, input 
 }
 
 type setConnectionActiveInput struct {
-	ConnectionID string `json:"connection_id" jsonschema:"id from list_connections."`
-	Active       bool   `json:"active" jsonschema:"true sends notifications, false stops them."`
+	connectionInput
+	Active bool `json:"active" jsonschema:"true sends notifications, false stops them."`
 }
 
 // setConnectionActive changes only active: a save of the whole form would
@@ -555,13 +555,7 @@ func (handler *handlers) setConnectionActive(ctx context.Context, call Call, inp
 
 	before := connection.Active
 	connection.Active = input.Active
-	action := store.AuditResume
-
-	if !input.Active {
-		action = store.AuditPause
-	}
-
-	handler.audit(ctx, call, connectionChange(action, connection, map[string]bool{"active": before}, map[string]bool{"active": input.Active}))
+	handler.audit(ctx, call, connectionChange(pauseAction(input.Active), connection, map[string]bool{"active": before}, map[string]bool{"active": input.Active}))
 
 	return handler.connectionView(call, connection, nil), nil
 }
@@ -624,10 +618,7 @@ func (handler *handlers) sendTestMessage(ctx context.Context, call Call, input c
 
 // unconfirmed refuses at field what an unconfirmed address may not do (409).
 func unconfirmed(field, problem string) error {
-	input, _ := problemsError(map[string]string{field: problem}).(InputError)
-	input.status = http.StatusConflict
-
-	return input
+	return fieldError(http.StatusConflict, field, problem)
 }
 
 func (handler *handlers) retryConnection(ctx context.Context, call Call, input connectionInput) (doneOutput, error) {
@@ -675,8 +666,8 @@ func (filter deliveriesFilter) outbox() store.OutboxFilter {
 
 type listDeliveriesInput struct {
 	deliveriesFilter
-	Limit  int    `json:"limit,omitempty" jsonschema:"Messages per page."`
-	Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page."`
+	Limit int `json:"limit,omitempty" jsonschema:"Messages per page."`
+	cursorInput
 }
 
 // deliveryItemOutput is an issue a message is about; a summary lists several.
@@ -727,9 +718,7 @@ func (handler *handlers) listDeliveries(ctx context.Context, call Call, input li
 		return output, err
 	}
 
-	records, more := store.Page(records, limit)
-
-	for _, record := range records {
+	return offsetPage(records, offset, limit, func(record store.OutboxRecord) deliveryOutput {
 		message := notify.Describe(record.Kind, record.Payload)
 		row := deliveryOutput{
 			ID: record.ID, ConnectionID: record.Channel, deliveryItemOutput: deliveryItem(call, message), More: message.More,
@@ -741,14 +730,8 @@ func (handler *handlers) listDeliveries(ctx context.Context, call Call, input li
 			row.Items = append(row.Items, deliveryItem(call, item))
 		}
 
-		output.Items = append(output.Items, row)
-	}
-
-	if more {
-		output.NextCursor = strconv.Itoa(offset + limit)
-	}
-
-	return output, nil
+		return row
+	}), nil
 }
 
 func (handler *handlers) countDeliveries(ctx context.Context, call Call, input deliveriesFilter) (countOutput, error) {

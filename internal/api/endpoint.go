@@ -54,6 +54,8 @@ type Endpoint struct {
 	// item's; an optional field also ""), set as the schema's enum: clients
 	// see them, Run checks them.
 	Choices map[string][]string
+	// MaxIDs bounds its list of IDs (issue_ids, log_ids) to 1 to MaxIDs in the schema.
+	MaxIDs int
 	// InputSchema describes the input, inferred from the handler's input type.
 	InputSchema *jsonschema.Schema
 	// output is the handler's output type, for the web app's generated types.
@@ -191,6 +193,18 @@ func Define[In, Out any](endpoint Endpoint, handler func(context.Context, Call, 
 	if limit, ok := schema.Properties["limit"]; ok {
 		limit.Minimum, limit.Maximum = new(float64(0)), new(float64(MaxLimit))
 		limit.Default = json.RawMessage(strconv.Itoa(DefaultLimit))
+	}
+
+	if endpoint.MaxIDs > 0 {
+		ids := cmp.Or(schema.Properties["issue_ids"], schema.Properties["log_ids"])
+
+		if ids == nil {
+			panic(fmt.Sprintf("endpoint %s: MaxIDs without a list of IDs", endpoint.Name))
+		}
+
+		// Not null either: a null list would pass the bounds as no list.
+		ids.Type, ids.Types = "array", nil
+		ids.MinItems, ids.MaxItems = new(1), new(endpoint.MaxIDs)
 	}
 
 	if events, ok := schema.Properties["ignore_until_events"]; ok {
@@ -390,11 +404,16 @@ func notFound(format string, args ...any) error {
 }
 
 // duplicateError: the connection duplicate already sends where the input
-// asks (what is said of it: "sends there"); one the viewer does not see is
-// not named.
-func duplicateError(duplicate services.Duplicate, what string) error {
+// asks (what: "sends there"); one the viewer does not see is not named, refused at field when given.
+func duplicateError(duplicate services.Duplicate, what, field string) error {
 	if duplicate.ID == "" {
-		return InputError{status: http.StatusConflict, message: hiddenDuplicate}
+		refusal := InputError{status: http.StatusConflict, message: hiddenDuplicate}
+
+		if field != "" {
+			refusal.fields = map[string]string{field: hiddenDuplicate}
+		}
+
+		return refusal
 	}
 
 	return InputError{
@@ -424,6 +443,11 @@ func problemsError(problems map[string]string) error {
 	slices.Sort(lines)
 
 	return InputError{message: strings.Join(lines, "; "), fields: maps.Clone(problems)}
+}
+
+// fieldError is the problem of one field with its status (0: 400).
+func fieldError(status int, field, problem string) InputError {
+	return InputError{status: status, message: field + ": " + problem, fields: map[string]string{field: problem}}
 }
 
 // formError is the error of a form: a services.Refusal with its status
@@ -505,6 +529,8 @@ func OutcomeOf(err error) Outcome {
 		outcome.Status, outcome.Body.Error = http.StatusNotFound, ErrNotFound.Error()
 	case errors.Is(err, services.ErrForbidden), errors.Is(err, services.ErrHidden):
 		outcome.Status, outcome.Body.Error = http.StatusForbidden, err.Error()
+	case errors.Is(err, store.ErrBoundWithoutIgnore):
+		outcome.Status, outcome.Body.Error = http.StatusBadRequest, err.Error()
 	default:
 		outcome.Logged = true
 	}

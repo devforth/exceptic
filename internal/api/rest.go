@@ -59,10 +59,18 @@ func (handler *REST) Register(router *http.ServeMux, protect func(http.Handler) 
 var apiActor = store.Actor{Name: "API token", Source: store.SourceAPI}
 
 func (handler *REST) caller(_ http.ResponseWriter, r *http.Request) (Call, bool) {
+	call := requestCall(r, TransportREST, handler.publicURL, handler.trustedProxies)
+	call.Actor = apiActor
+
+	return call, true
+}
+
+// requestCall is a call of transport with the server's address and the client's IP as the request gives them.
+func requestCall(r *http.Request, transport Transport, publicURL string, trustedProxies config.Proxies) Call {
 	return Call{
-		Transport: TransportREST, Actor: apiActor, Address: server.PublicURL(r, handler.publicURL, handler.trustedProxies),
-		IP: server.ClientIP(r, handler.trustedProxies).String(),
-	}, true
+		Transport: transport, Address: server.PublicURL(r, publicURL, trustedProxies),
+		IP: server.ClientIP(r, trustedProxies).String(),
+	}
 }
 
 // register adds the routes of the endpoints transport serves, one by one: a
@@ -75,10 +83,17 @@ func register(router *http.ServeMux, logger *slog.Logger, transport Transport, e
 		if endpoint.Serves(transport) {
 			route := Route(transport, endpoint)
 			method, path, _ := strings.Cut(route, " ")
-			router.Handle(route, protect(serve(logger, transport, endpoint, caller)))
-			router.Handle(path, protect(wrongMethod(method, caller)))
+			handleRoute(router, method, path, serve(logger, transport, endpoint, caller), protect, caller)
 		}
 	}
+}
+
+// handleRoute registers handler for method at path, and 405 for any other method there.
+func handleRoute(router *http.ServeMux, method, path string, handler http.Handler,
+	protect func(http.Handler) http.Handler, caller func(http.ResponseWriter, *http.Request) (Call, bool),
+) {
+	router.Handle(method+" "+path, protect(handler))
+	router.Handle(path, protect(wrongMethod(method, caller)))
 }
 
 // wrongMethod answers a request with another method than method, the

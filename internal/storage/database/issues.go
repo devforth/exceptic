@@ -119,7 +119,7 @@ func (issue *issueRecord) copy() *issueRecord {
 
 // fingerprintKey names a fingerprint of a project, for the groups of one batch.
 func fingerprintKey(projectID int, fingerprint string) string {
-	return string(kv.K(kv.U32(uint32(projectID)), kv.Text(fingerprint)))
+	return string(kv.K(fingerprintParts(projectID, fingerprint)...))
 }
 
 type match int

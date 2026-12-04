@@ -16,10 +16,6 @@ For local development copy [.env.example](../.env.example) to `.env.local`.
 | `GOMEMLIMIT` | 75% of the container's memory limit, else `200MiB` | Memory the server tries to stay under, in Go's units (`384MiB`, `1GiB`; `MB` and `GB` are refused). The start logs the value and where it came from. |
 | `LOG_FORMAT` | `auto` | `auto` (colored in a terminal, logfmt elsewhere), `pretty`, `text` or `json`. |
 
-## Projects
-
-Projects are added on the Projects page (or by a coding agent with `create_project`), one per service: backend, frontend, worker. Each gets a random id, the number at the end of its DSN.
-
 ## Access
 
 | Variable | Default | |

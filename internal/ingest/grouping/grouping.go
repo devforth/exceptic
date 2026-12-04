@@ -159,21 +159,7 @@ func groupingFrames(stacktrace *sentry.Stacktrace) []sentry.Frame {
 		return nil
 	}
 
-	frames := synchronousFrames(stacktrace.Frames)
-
-	var inApp []sentry.Frame
-
-	for _, frame := range frames {
-		if frame.IsInApp() {
-			inApp = append(inApp, frame)
-		}
-	}
-
-	if len(inApp) > 0 {
-		return inApp
-	}
-
-	return frames
+	return sentry.AppFrames(synchronousFrames(stacktrace.Frames))
 }
 
 // synchronousFrames are the frames (oldest first) after the newest async

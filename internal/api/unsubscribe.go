@@ -1,8 +1,6 @@
 package api
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"html/template"
 	"log/slog"
@@ -35,11 +33,8 @@ var unsubscribePage = template.Must(template.New("unsubscribe").Parse(`<!doctype
 {{if .Confirm}}<form method="post"><button type="submit">Stop these emails</button></form>{{end}}
 </main></body></html>`))
 
-var unsubscribePolicy = func() string {
-	sum := sha256.Sum256([]byte(unsubscribeStyle))
-
-	return "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-}()
+var unsubscribePolicy = "default-src 'none'; style-src " + server.InlineHash([]byte(unsubscribeStyle)) +
+	"; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 type unsubscribeView struct {
 	AppName, Heading, Text string

@@ -91,20 +91,28 @@ func member(name string, decoder *jsontext.Decoder, encoder *jsontext.Encoder, w
 
 // breadcrumbs keeps the newest maxBreadcrumbs, as a list or {"values": [...]}.
 func breadcrumbs(decoder *jsontext.Decoder, encoder *jsontext.Encoder) error {
+	return listOrValues(decoder, encoder, newest, scrubValue, scrubObject)
+}
+
+// listOrValues writes a list with list, as it is or as {"values": [...]},
+// and anything else with other; object copies the object around the values.
+func listOrValues(decoder *jsontext.Decoder, encoder *jsontext.Encoder, list, other func(*jsontext.Decoder, *jsontext.Encoder) error,
+	object func(*jsontext.Decoder, *jsontext.Encoder, func(string, *jsontext.Decoder, *jsontext.Encoder) (bool, error)) error,
+) error {
 	switch decoder.PeekKind() {
 	case '[':
-		return newest(decoder, encoder)
+		return list(decoder, encoder)
 	case '{':
-		return scrubObject(decoder, encoder, func(name string, decoder *jsontext.Decoder, encoder *jsontext.Encoder) (bool, error) {
+		return object(decoder, encoder, func(name string, decoder *jsontext.Decoder, encoder *jsontext.Encoder) (bool, error) {
 			if sentry.FoldedName(name) != "values" || decoder.PeekKind() != '[' {
 				return false, nil
 			}
 
-			return true, member(name, decoder, encoder, newest)
+			return true, member(name, decoder, encoder, list)
 		})
 	}
 
-	return scrubValue(decoder, encoder)
+	return other(decoder, encoder)
 }
 
 // newest writes the last maxBreadcrumbs elements of the next list.
@@ -139,20 +147,7 @@ func (stacks *stackCompactor) withStacktraces(decoder *jsontext.Decoder, encoder
 		})
 	}
 
-	switch decoder.PeekKind() {
-	case '[':
-		return items(decoder, encoder)
-	case '{':
-		return scrubObject(decoder, encoder, func(name string, decoder *jsontext.Decoder, encoder *jsontext.Encoder) (bool, error) {
-			if sentry.FoldedName(name) != "values" || decoder.PeekKind() != '[' {
-				return false, nil
-			}
-
-			return true, member(name, decoder, encoder, items)
-		})
-	}
-
-	return scrubValue(decoder, encoder)
+	return listOrValues(decoder, encoder, items, scrubValue, scrubObject)
 }
 
 // stacktrace drops the source and variables of library frames when the

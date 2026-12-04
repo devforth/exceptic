@@ -143,6 +143,15 @@ func (query Query[T]) Each(reader Reader, visit func(Entry[T]) (bool, error)) er
 	}
 }
 
+// Delete deletes in the batch every record the query reaches (Where applies).
+func (query Query[T]) Delete(batch *Batch) error {
+	return query.Each(batch, func(entry Entry[T]) (bool, error) {
+		query.collection.DeleteEntry(batch, entry)
+
+		return true, nil
+	})
+}
+
 // Keys walks the primary keys without reading the records; Where does not apply.
 func (query Query[T]) Keys(reader Reader, visit func(key Key) (bool, error)) error {
 	lower, upper := query.bounds()

@@ -674,14 +674,12 @@ func (scope cleanupScope) all() bool { return scope.project == AllProjects }
 // name names the scope in the log.
 func (scope cleanupScope) name() string {
 	if scope.all() {
-		return "all projects"
+		return store.AllProjectsLabel
 	}
 
-	if stored, err := scope.database.projects.Get(scope.database.db, projectKey(scope.project)); err == nil {
-		return stored.Name
-	}
+	stored, err := scope.database.projects.Get(scope.database.db, projectKey(scope.project))
 
-	return fmt.Sprintf("project %d", scope.project)
+	return store.ProjectName(scope.project, stored.Name, err == nil)
 }
 
 // share is a project's disk share, 0 over all projects; found is false
@@ -744,11 +742,7 @@ func (scope cleanupScope) compactBefore() (bool, error) {
 // logs walks the logs of a level by arrival, each without its body and
 // attributes (decodeLogHead): to delete or date them, never to write back.
 func (scope cleanupScope) logs(rank byte) kv.Query[logRecord] {
-	if scope.project == AllProjects {
-		return scope.database.logs.Primary(kv.U8(rank)).Head()
-	}
-
-	return scope.database.logs.By("project", kv.U32(uint32(scope.project)), kv.U8(rank)).Head()
+	return scope.database.logsOf(scope.project, rank).Head()
 }
 
 // events walks the events of a level by arrival.
@@ -1022,6 +1016,26 @@ func (scope cleanupScope) deleteOldestLogs(ranks []byte) cleanupBatch {
 	}
 }
 
+// issueQueries walks an index of issues over the scope's projects, one query
+// per prefix the tallies hold, of the statuses given (nil: all).
+func (scope cleanupScope) issueQueries(index string, statuses []string) []kv.Query[issueRecord] {
+	var filter store.IssueFilter
+
+	if !scope.all() {
+		filter.ProjectIDs = []int{scope.project}
+	}
+
+	var queries []kv.Query[issueRecord]
+
+	for _, prefix := range scope.database.issuePrefixes(filter) {
+		if statuses == nil || slices.Contains(statuses, prefix.status) {
+			queries = append(queries, scope.database.issueIndex(index, prefix))
+		}
+	}
+
+	return queries
+}
+
 // eachIndexed visits the issues of the scope in the order of an index of
 // issues (schema.go), from where the cursor stopped: the prefixes of the
 // statuses given (nil: all), oldest first, until beyond says no
@@ -1031,30 +1045,15 @@ func (scope cleanupScope) deleteOldestLogs(ranks []byte) cleanupBatch {
 func (scope cleanupScope) eachIndexed(index string, statuses []string, beyond, accepts func(*issueRecord) bool,
 	visit func(writer *batchWriter, cursor *cleanupCursor, issue *issueRecord) (bool, error),
 ) cleanupBatch {
-	database := scope.database
 	wants := func(issue *issueRecord) bool { return scope.has(issue) && accepts(issue) }
 
 	return func(writer *batchWriter, cursor *cleanupCursor) (bool, error) {
-		var filter store.IssueFilter
+		queries := scope.issueQueries(index, statuses)
 
-		if !scope.all() {
-			filter.ProjectIDs = []int{scope.project}
-		}
-
-		var queries []kv.Query[issueRecord]
-
-		for _, prefix := range database.issuePrefixes(filter) {
-			if statuses != nil && !slices.Contains(statuses, prefix.status) {
-				continue
+		if len(cursor.position) > 0 {
+			for at := range queries {
+				queries[at] = queries[at].FromRest(cursor.position)
 			}
-
-			query := database.issues.By(index, kv.U8(statusRank(prefix.status)), kv.U32(uint32(prefix.project)), kv.U8(levelRank(prefix.level)))
-
-			if len(cursor.position) > 0 {
-				query = query.FromRest(cursor.position)
-			}
-
-			queries = append(queries, query)
 		}
 
 		finished := true
@@ -1386,8 +1385,6 @@ func (database *Store) newestEvent(reader kv.Reader, issueID string) (uint64, er
 // Position: last seen and ID of the last issue done, then the ID of an issue
 // whose events took more than a batch and the sequence its next batch starts at.
 func (scope cleanupScope) deleteUnseen(seenBefore time.Time, whole bool) cleanupBatch {
-	database := scope.database
-
 	type unseen struct {
 		lastSeen int64
 		id       string
@@ -1423,22 +1420,12 @@ func (scope cleanupScope) deleteUnseen(seenBefore time.Time, whole bool) cleanup
 
 		// Longest unseen first: the "seen" index of every status and level of
 		// the scope's projects, merged, from where the last batch stopped.
-		var filter store.IssueFilter
+		queries := scope.issueQueries("seen", nil)
 
-		if !scope.all() {
-			filter.ProjectIDs = []int{scope.project}
-		}
-
-		var queries []kv.Query[issueRecord]
-
-		for _, prefix := range database.issuePrefixes(filter) {
-			query := database.issues.By("seen", kv.U8(statusRank(prefix.status)), kv.U32(uint32(prefix.project)), kv.U8(levelRank(prefix.level)))
-
-			if after.id != "" {
-				query = query.From(kv.U64(uint64(max(after.lastSeen, 0))))
+		if after.id != "" {
+			for at := range queries {
+				queries[at] = queries[at].From(kv.U64(uint64(max(after.lastSeen, 0))))
 			}
-
-			queries = append(queries, query)
 		}
 
 		finished := true

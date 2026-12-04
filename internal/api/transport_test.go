@@ -231,7 +231,7 @@ func TestInputErrorBody(t *testing.T) {
 			"invalid: log_levels: unknown level; name: taken",
 		},
 		"duplicate": {
-			duplicateError(services.Duplicate{ID: "conn0001", Name: "alerts"}, "sends there"), http.StatusConflict,
+			duplicateError(services.Duplicate{ID: "conn0001", Name: "alerts"}, "sends there", ""), http.StatusConflict,
 			ErrorBody{Error: "connection conn0001 (alerts) already sends there: update it instead", Duplicate: &DuplicateOutput{ID: "conn0001", Name: "alerts"}},
 			"conflict: connection conn0001 (alerts) already sends there: update it instead",
 		},

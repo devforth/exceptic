@@ -413,20 +413,7 @@ func (cutter *eventCutter) breadcrumbs(decoder *jsontext.Decoder, encoder *jsont
 		})
 	}
 
-	switch decoder.PeekKind() {
-	case '[':
-		return newest(decoder, encoder)
-	case '{':
-		return cutter.object(decoder, encoder, func(name string, decoder *jsontext.Decoder, encoder *jsontext.Encoder) (bool, error) {
-			if sentry.FoldedName(name) != "values" || decoder.PeekKind() != '[' {
-				return false, nil
-			}
-
-			return true, member(name, decoder, encoder, newest)
-		})
-	}
-
-	return cutter.value(decoder, encoder)
+	return listOrValues(decoder, encoder, newest, cutter.value, cutter.object)
 }
 
 // stack copies exception, threads or stacktrace without the frame fields

@@ -210,21 +210,12 @@ func (database *Store) outboxQuery(filter store.OutboxFilter) kv.Query[store.Out
 
 // ListOutbox returns outbox messages for the delivery log, newest first.
 func (database *Store) ListOutbox(_ context.Context, filter store.OutboxFilter) ([]store.OutboxRecord, error) {
-	var (
-		records []store.OutboxRecord
-		skipped int
-	)
+	var records []store.OutboxRecord
+
+	visit := paged(filter.Offset, filter.Limit, &records, func(entry kv.Entry[store.OutboxRecord]) store.OutboxRecord { return entry.Record })
 
 	err := database.outboxQuery(filter).Each(database.db, func(entry kv.Entry[store.OutboxRecord]) (bool, error) {
-		if skipped < filter.Offset {
-			skipped++
-
-			return true, nil
-		}
-
-		records = append(records, entry.Record)
-
-		return filter.Limit <= 0 || len(records) < filter.Limit, nil
+		return visit(entry), nil
 	})
 
 	return records, err

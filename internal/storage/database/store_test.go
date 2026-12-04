@@ -208,7 +208,7 @@ func TestDeleteIssue(t *testing.T) {
 		t.Errorf("size %d %v", size, err)
 	}
 
-	if _, err := database.SetIssuesStatus(ctx, []string{result.IssueID}, store.StatusResolved, store.Actor{Source: store.SourceAPI}); err != nil {
+	if _, err := database.SetIssuesStatus(ctx, []string{result.IssueID}, store.StatusResolved, store.IgnoreBound{}, store.Actor{Source: store.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -263,7 +263,7 @@ func TestEventBeforeResolveDoesNotReopen(t *testing.T) {
 	result := saveEvent(t, database, "fixed", resolvedAt.Add(-10*time.Minute))
 	database.SetClock(func() time.Time { return resolvedAt })
 
-	if _, err := database.SetIssuesStatus(ctx, []string{result.IssueID}, store.StatusResolved, store.Actor{Source: store.SourceAPI}); err != nil {
+	if _, err := database.SetIssuesStatus(ctx, []string{result.IssueID}, store.StatusResolved, store.IgnoreBound{}, store.Actor{Source: store.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -293,7 +293,7 @@ func TestVerifyFindsWhatIsLeft(t *testing.T) {
 
 	result := saveEvent(t, database, "orphan", time.Now())
 
-	if _, err := database.SetIssuesStatus(ctx, []string{result.IssueID}, store.StatusResolved, store.Actor{}); err != nil {
+	if _, err := database.SetIssuesStatus(ctx, []string{result.IssueID}, store.StatusResolved, store.IgnoreBound{}, store.Actor{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1294,7 +1294,7 @@ func TestEventsPerIssueCap(t *testing.T) {
 
 	database.SetClock(func() time.Time { return start.Add(45 * time.Second) })
 
-	if _, err := database.SetIssuesStatus(ctx, []string{issue.ID}, store.StatusResolved, store.Actor{Source: store.SourceAPI}); err != nil {
+	if _, err := database.SetIssuesStatus(ctx, []string{issue.ID}, store.StatusResolved, store.IgnoreBound{}, store.Actor{Source: store.SourceAPI}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1489,5 +1489,33 @@ func TestPingFailsWhileWritesFail(t *testing.T) {
 
 	if err := database.Ping(context.Background()); err != nil {
 		t.Errorf("after a write passed: %v", err)
+	}
+}
+
+func TestPagedSkipsTheOffsetAndStopsAtTheLimit(t *testing.T) {
+	cases := []struct {
+		offset, limit int
+		want          []int
+	}{
+		{offset: 2, limit: 2, want: []int{20, 30}},
+		{offset: -1, limit: 2, want: []int{0, 10}},
+		{offset: 3, limit: 0, want: []int{30, 40}},
+		{offset: 9, limit: 2, want: nil},
+	}
+
+	for _, test := range cases {
+		var rows []int
+
+		visit := paged(test.offset, test.limit, &rows, func(row int) int { return row * 10 })
+
+		for row := range 5 {
+			if !visit(row) {
+				break
+			}
+		}
+
+		if !slices.Equal(rows, test.want) {
+			t.Errorf("offset %d limit %d: %v, want %v", test.offset, test.limit, rows, test.want)
+		}
 	}
 }

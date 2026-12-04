@@ -2,7 +2,8 @@
 @component
 A short label: a level or role filled in its tone, or a project outlined in its color (from
 the session, or `color` for one not saved yet; set through the style: directive, which the CSP
-allows), with `size="heading"` beside a page's title. With an href it is a link; with `onclick`
+allows), with `size="heading"` beside a page's title. With an href it is a link (a project only
+while the session knows it: a deleted one's "#N" has no list); with `onclick`
 a button (`expanded`: what it opens is open, a popup); with `remove` the whole badge
 links to where it goes away (a filter's value), a × inside it. A state (on, off) is a StatusText.
 -->
@@ -54,26 +55,26 @@ links to where it goes away (a filter's value), a × inside it. A state (on, off
 			'border border-project-text px-[7px] align-[1px] text-project-text first-letter:uppercase'
 	};
 
+	const project = $derived(tone === 'project' ? label : undefined);
+	const known = $derived(session.value?.project_colors);
+	const color = $derived(project ? (chosen ?? known?.[project]) : undefined);
+	const link = $derived(project && known && !(project in known) ? undefined : href);
+
 	const classes = $derived([
 		'inline-block rounded-full font-semibold whitespace-nowrap forced-colors:border',
 		size === 'heading' ? 'text-h2' : 'text-2xs',
 		tones[tone],
-		(href || remove || onclick) && 'no-underline hover:no-underline hover:brightness-92',
+		(link || remove || onclick) && 'no-underline hover:no-underline hover:brightness-92',
 		onclick && 'cursor-pointer border-0 focus-ring',
 		remove && 'group inline-flex items-center gap-0.5 pr-[3px] focus-ring'
 	]);
-
-	const project = $derived(tone === 'project' ? label : undefined);
-	const color = $derived(
-		project ? (chosen ?? session.value?.project_colors?.[project]) : undefined
-	);
 </script>
 
 <!-- A link with href or remove (callers pass resolved paths), else plain text; a removable badge
      is a link as a whole, its × a sign of what it does. -->
 <svelte:element
-	this={onclick ? 'button' : href || remove ? 'a' : 'span'}
-	href={onclick ? undefined : (remove?.href ?? href)}
+	this={onclick ? 'button' : link || remove ? 'a' : 'span'}
+	href={onclick ? undefined : (remove?.href ?? link)}
 	type={onclick ? 'button' : undefined}
 	role={onclick ? 'button' : undefined}
 	{onclick}

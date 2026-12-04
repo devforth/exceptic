@@ -82,7 +82,7 @@ server {
 
 - Apps send errors to `/api/<project id>/envelope/`. It must stay reachable for them (and for browsers, if you monitor a frontend). It accepts only requests with the project's key.
 - Limit the UI, REST API and MCP to your office or VPN with `ALLOWED_IPS`.
-- Passwords, cookies and tokens are removed from incoming errors and logs before they are stored. The queue on disk keeps envelopes as the apps sent them until they are stored and the queue is compacted, and a backup taken meanwhile holds them too ([Ingest](configuration.md#ingest)).
+- Credentials are removed before anything is stored ([What is stored](sdk.md#what-is-stored)). The queue on disk keeps envelopes as the apps sent them until they are stored and the queue is compacted, and a backup taken meanwhile holds them too ([Ingest](configuration.md#ingest)).
 - Two roles: **admin** (everything: every project, users, settings, deleting) and **user** (issue statuses, logs, projects, notifications and users within their projects, and their own coding agents; not deleting projects or data, nor disk shares). A user sees only the projects given to them. Add users on the **Users** page: [Users](ui.md#users).
 - After 10 wrong passwords in 15 minutes a login is blocked until the window ends. Browsers the user logged in from before can still log in.
 

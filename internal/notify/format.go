@@ -3,11 +3,14 @@ package notify
 import (
 	"encoding/json"
 	"fmt"
+	"html"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/devforth/exceptic/internal/agentprompt"
 	"github.com/devforth/exceptic/internal/platform/config"
+	"github.com/devforth/exceptic/internal/platform/textutil"
 )
 
 // Wording shared by every channel; email's long format is in email.go.
@@ -83,6 +86,91 @@ func (summary Summary) note() string {
 	}
 
 	return note
+}
+
+// chatMarkup is how a chat writes the short formats: bold, code and italic
+// around text, escape for text in markup, text for free text, link, icons.
+type chatMarkup struct {
+	bold, code, italic, escape, text func(string) string
+	link                             func(url, text string) string
+	newIcon, regressionIcon          string
+	summaryIcon, noticeIcon          string
+}
+
+var telegramMarkup = chatMarkup{
+	bold:   func(text string) string { return "<b>" + text + "</b>" },
+	code:   func(text string) string { return "<code>" + html.EscapeString(text) + "</code>" },
+	italic: func(text string) string { return "<i>" + html.EscapeString(text) + "</i>" },
+	escape: html.EscapeString, text: html.EscapeString, link: telegramLink,
+	newIcon: "🚨", regressionIcon: "🔁", summaryIcon: "⚠️", noticeIcon: "ℹ️",
+}
+
+var slackMarkup = chatMarkup{
+	bold:   func(text string) string { return "*" + text + "*" },
+	code:   func(text string) string { return "`" + slackEscape(text) + "`" },
+	italic: func(text string) string { return "_" + text + "_" },
+	escape: slackEscape, text: slackText, link: slackLink,
+	newIcon: ":rotating_light:", regressionIcon: ":repeat:", summaryIcon: ":warning:", noticeIcon: ":information_source:",
+}
+
+// alertLines are the message of a new issue, a regression or a test.
+func alertLines(markup chatMarkup, appName string, notification Notification) []string {
+	icon := markup.newIcon
+
+	if notification.Kind == Regression {
+		icon = markup.regressionIcon
+	}
+
+	lines := []string{
+		icon + " " + markup.bold(notification.Kind.label()) + " in " + markup.code(notification.Project) + " · " + markup.escape(notification.Level),
+		markup.bold(markup.link(notification.IssueURL, textutil.Shorten(notification.Title, titleLength))),
+	}
+
+	// Capped so the text fits a Telegram file caption (1024 characters).
+	if details := notification.details(); details != "" {
+		lines = append(lines, markup.text(textutil.Shorten(details, detailsLength)))
+	}
+
+	if reference := mcpReference(appName, notification); reference != "" {
+		lines = append(lines, markup.code(reference))
+	}
+
+	return lines
+}
+
+// summaryLines list a summary's issues, each a numbered block with its MCP
+// request under it, an empty line between.
+func summaryLines(markup chatMarkup, appName string, summary Summary) []string {
+	lines := []string{markup.summaryIcon + " " + markup.bold(markup.escape(summary.heading()))}
+
+	for index, item := range summary.Items {
+		lines = append(lines, "", markup.bold(strconv.Itoa(index+1)+".")+" "+markup.code(item.Project)+" "+markup.link(item.IssueURL, textutil.Shorten(item.Title, shortTitleLength)))
+
+		if reference := mcpReference(appName, item); reference != "" {
+			lines = append(lines, markup.code(reference))
+		}
+	}
+
+	return append(lines, "", markup.italic(summary.note()))
+}
+
+// noticeLines are a notice with its table as the chat renders it (none when empty).
+func noticeLines(markup chatMarkup, notice Notice, table string) []string {
+	lines := []string{markup.noticeIcon + " " + markup.bold(markup.escape(notice.Heading))}
+
+	for _, line := range notice.Lines {
+		lines = append(lines, markup.escape(line))
+	}
+
+	if table != "" {
+		lines = append(lines, table)
+	}
+
+	if notice.URL != "" {
+		lines = append(lines, markup.link(notice.URL, notice.LinkText))
+	}
+
+	return lines
 }
 
 // How much of free text a message keeps.

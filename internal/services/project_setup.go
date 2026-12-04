@@ -8,15 +8,15 @@ import (
 // SDKSetup is how an app of one platform reports to a project: the one
 // source of the installation code the project's setup page shows.
 type SDKSetup struct {
-	Platform string // its ID, such as "node"
-	Label    string // "Node.js"
-	Install  string // the command that installs the SDK
+	Platform string `json:"id"`      // its ID, such as "node"
+	Label    string `json:"label"`   // "Node.js"
+	Install  string `json:"install"` // the command that installs the SDK
 	// Where says where Init goes, as a sentence.
-	Where string
-	Init  string // the code that starts the SDK with the project's DSN
-	Test  string // a line that sends a test error
+	Where string `json:"where"`
+	Init  string `json:"init"` // the code that starts the SDK with the project's DSN
+	Test  string `json:"test"` // a line that sends a test error
 	// AgentPrompt asks a coding agent to do the same in the user's app.
-	AgentPrompt string
+	AgentPrompt string `json:"agent_prompt"`
 }
 
 // dsnMark stands for the DSN in the snippets below.
@@ -33,7 +33,12 @@ import * as Sentry from "@sentry/node";
 
 Sentry.init({
   dsn: "{dsn}",
-  enableLogs: true,
+  environment: process.env.NODE_ENV,
+  enableLogs: true, // send logs: Sentry.logger.info(...)
+  tracesSampleRate: 0.1, // ties logs to the request that failed
+  integrations: [
+    Sentry.consoleLoggingIntegration({ levels: ["log", "warn", "error"] }),
+  ],
 });`,
 		Test: `Sentry.captureException(new Error("Test error"));`,
 	},
@@ -45,6 +50,8 @@ Sentry.init({
 Sentry.init({
   dsn: "{dsn}",
   enableLogs: true,
+  integrations: [Sentry.browserTracingIntegration()],
+  tracesSampleRate: 0.1, // ties logs to the request that failed
 });`,
 		Test: `Sentry.captureException(new Error("Test error"));`,
 	},
@@ -56,6 +63,7 @@ Sentry.init({
 sentry_sdk.init(
     dsn="{dsn}",
     enable_logs=True,
+    traces_sample_rate=0.1,  # ties logs to the request that failed
 )`,
 		Test: `sentry_sdk.capture_exception(Exception("Test error"))`,
 	},

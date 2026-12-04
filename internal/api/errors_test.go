@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/devforth/exceptic/internal/services"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
 
@@ -44,6 +46,14 @@ func TestUIErrorCodes(t *testing.T) {
 	// The role: an admin endpoint, deleting issues.
 	wantStatus(t, "an admin endpoint", backend.call(http.MethodPost, "delete_project", `{"project":"backend"}`), http.StatusForbidden, "your role may not")
 	wantStatus(t, "delete by a user", backend.call(http.MethodPost, "apply_issue_action", fmt.Sprintf(`{"action":"delete","issue_ids":[%q]}`, data.backendIssue)), http.StatusForbidden, "your role may not delete issues")
+
+	// An ignore bound with another action is the input's fault.
+	wantStatus(t, "a bound with resolve", backend.call(http.MethodPost, "apply_issue_action", fmt.Sprintf(`{"action":"resolve","issue_ids":[%q],"ignore_for":"1h"}`, data.backendIssue)),
+		http.StatusBadRequest, store.ErrBoundWithoutIgnore.Error())
+	wantStatus(t, "no issues", backend.call(http.MethodPost, "apply_issue_action", `{"action":"resolve","issue_ids":[]}`), http.StatusBadRequest, "minItems")
+
+	tooMany := `"` + data.backendIssue + strings.Repeat(`","`+data.backendIssue, services.MaxActionIssues) + `"`
+	wantStatus(t, "too many issues", backend.call(http.MethodPost, "apply_issue_action", `{"action":"resolve","issue_ids":[`+tooMany+`]}`), http.StatusBadRequest, "maxItems")
 
 	// A temporary password opens only the account page.
 	temporary := server.webUser(store.RoleAdmin, true)
@@ -167,6 +177,8 @@ func TestMCPErrorCodes(t *testing.T) {
 		{"get_event", map[string]any{"project": "nosuch", "event_id": frontendEventID}, `not found: project "nosuch"`},
 		{"update_issue_status", map[string]any{"issue_ids": []string{data.frontendIssue, missingID}, "status": "resolved"}, "forbidden: issue " + data.frontendIssue + " is not in your projects (backend)"},
 		{"update_issue_status", map[string]any{"issue_ids": []string{missingID}, "status": "resolved"}, "not found: issue " + missingID},
+		{"update_issue_status", map[string]any{"issue_ids": []string{data.backendIssue}, "status": "resolved", "ignore_for": "1h"}, "invalid: " + store.ErrBoundWithoutIgnore.Error()},
+		{"get_issues", map[string]any{"issue_ids": slices.Repeat([]string{data.backendIssue}, store.MaxIssueBatch+1)}, "invalid: validating root: validating /properties/issue_ids: maxItems"},
 		{"list_issues", map[string]any{"project": []string{"frontend"}}, `forbidden: project "frontend" is not in your projects (backend)`},
 		{"list_issues", map[string]any{"since": "yesterday"}, "invalid: since must be"},
 	}
