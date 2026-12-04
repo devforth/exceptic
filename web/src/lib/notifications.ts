@@ -133,6 +133,20 @@ export function deliveryHealth(
 	return { kind: 'none' };
 }
 
+/** The messages of a connection waiting for a retry: none unless its delivery is failing. */
+export function waitingRetry(health: Health | null | undefined): number {
+	const state = deliveryHealth(health);
+
+	return state.kind === 'failing' ? state.retrying : 0;
+}
+
+export const retriedMessage = 'The waiting messages are being sent again now.';
+
+/** Sends at once the messages of these connections that wait for a retry. */
+export async function retryNow(connectionIds: string[]): Promise<void> {
+	for (const id of connectionIds) await post('retry_connection', { connection_id: id });
+}
+
 const failingLength = 60;
 
 /** A failing delivery's error, cut for the list (the whole one is its tooltip). */

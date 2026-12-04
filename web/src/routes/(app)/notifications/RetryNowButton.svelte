@@ -1,15 +1,16 @@
 <!--
 @component
-"Retry now (N)": the messages of a connection that wait for a retry are sent again at once,
+"Retry now (N)": the messages of the connections that wait for a retry are sent again at once,
 for when the cause was fixed outside this server.
 -->
 <script lang="ts">
-	import { invalidateAll } from '$app/navigation';
-	import { post, errorMessage } from '#lib/api/client.ts';
+	import { errorMessage } from '#lib/api/client.ts';
 	import Button from '#lib/components/Button.svelte';
+	import { retriedMessage, retryNow } from '#lib/notifications.ts';
+	import { reloadAfter } from '#lib/reload.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 
-	let { connectionId, waiting }: { connectionId: string; waiting: number } = $props();
+	let { connectionIds, waiting }: { connectionIds: string[]; waiting: number } = $props();
 
 	let busy = $state(false);
 
@@ -17,9 +18,8 @@ for when the cause was fixed outside this server.
 		busy = true;
 
 		try {
-			await post('retry_connection', { connection_id: connectionId });
-			toast.show('The waiting messages are being sent again now.');
-			await invalidateAll();
+			await retryNow(connectionIds);
+			reloadAfter(retriedMessage);
 		} catch (failure) {
 			toast.show(errorMessage(failure), 'error');
 		} finally {

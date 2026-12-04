@@ -23,6 +23,7 @@
 	import { Pending } from '#lib/pending.svelte.ts';
 	import type { LoadedData } from '#lib/deferred.ts';
 	import type { PageData } from './$types';
+	import RetryNowButton from '../RetryNowButton.svelte';
 
 	let { data }: { data: LoadedData<PageData> } = $props();
 
@@ -55,6 +56,14 @@
 		label: status
 	}));
 	const filtered = $derived(Boolean(data.filters.connection || data.filters.status));
+	// The filtered connection, else every connection, with messages waiting for a retry.
+	const waiting = $derived(
+		data.connections.filter(
+			(connection) =>
+				connection.waiting > 0 &&
+				(!data.filters.connection || connection.id === data.filters.connection)
+		)
+	);
 
 	// The issues a summary stood for, in a dialog.
 	let summary: Delivery | undefined = $state();
@@ -68,6 +77,14 @@
 
 <Breadcrumbs parents={[section('notifications')]} current="Delivery log" />
 <PageHeading title="Delivery log">
+	{#snippet actions()}
+		{#if waiting.length}
+			<RetryNowButton
+				connectionIds={waiting.map((connection) => connection.id)}
+				waiting={waiting.reduce((total, connection) => total + connection.waiting, 0)}
+			/>
+		{/if}
+	{/snippet}
 	{#snippet description()}
 		Every notification message and what happened to it. Failed attempts are retried for a while (<code>
 			NOTIFY_RETRY_FOR
