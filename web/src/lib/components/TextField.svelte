@@ -7,13 +7,14 @@ secret, its mask in the placeholder and in a description for screen readers (a p
 reliably read, and goes once typing starts); the field may stay empty to keep it. `action`: a
 button beside the field (Verify, Find chat ID). `variant="hero"`: the one large, centered field
 of a page, its label only for screen readers; `variant="code"`: a short code (a confirmation
-code), narrow and monospace.
+code), narrow and monospace. `type="password"` has an eye inside the field that shows the value.
 -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
-	import { fieldClasses, heroFieldClasses } from './field.ts';
+	import { fieldClasses, heroFieldClasses, inFieldButtonClasses } from './field.ts';
 	import Hint from './Hint.svelte';
+	import Icon from './Icon.svelte';
 
 	type Props = {
 		label: string;
@@ -64,6 +65,8 @@ code), narrow and monospace.
 	}: Props = $props();
 
 	const hero = $derived(variant === 'hero');
+	const secret = $derived(type === 'password');
+	let revealed = $state(false);
 
 	function focus(input: HTMLInputElement) {
 		if (autofocus) input.focus();
@@ -78,11 +81,11 @@ code), narrow and monospace.
 	);
 </script>
 
-{#snippet input()}
+{#snippet field()}
 	<input
 		{id}
 		{name}
-		{type}
+		type={secret && revealed ? 'text' : type}
 		bind:value
 		{readonly}
 		required={required && !saved}
@@ -103,9 +106,30 @@ code), narrow and monospace.
 							? 'w-[140px] font-mono text-sm tracking-[.15em]'
 							: 'w-full min-w-0 text-sm'
 					],
-			'bg-surface'
+			'bg-surface',
+			secret && 'pr-8'
 		]}
 	/>
+{/snippet}
+
+{#snippet input()}
+	{#if secret}
+		<span class="relative flex min-w-0 flex-1">
+			{@render field()}
+			<button
+				type="button"
+				class={inFieldButtonClasses}
+				title={revealed ? 'Hide' : 'Show'}
+				aria-label="Show {label}"
+				aria-pressed={revealed}
+				onclick={() => (revealed = !revealed)}
+			>
+				<Icon name={revealed ? 'hide' : 'view'} size={16} />
+			</button>
+		</span>
+	{:else}
+		{@render field()}
+	{/if}
 {/snippet}
 
 <div class="flex flex-col gap-1">

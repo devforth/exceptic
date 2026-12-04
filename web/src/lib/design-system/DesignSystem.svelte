@@ -623,6 +623,7 @@ Every component with its variants, on sample data. Served only by the dev server
 					note="optional: the email before @ when empty"
 				/>
 				<TextField label="Email" name="email" value="developer@example.com" readonly />
+				<TextField label="Password" name="password" type="password" value="root-password" />
 				<TextField label="Bot token" name="bot_token" type="password" saved="1234…wxyz" />
 				<TextField
 					label="Connection name"

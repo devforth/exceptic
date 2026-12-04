@@ -21,6 +21,11 @@ export const fieldFrame = `rounded-control border border-border px-2.5 text-text
 /** The frame of a field. */
 export const fieldClasses = `h-9 ${fieldFrame}`;
 
+/** A small round button inside a field, at its right end (SearchField's ×, a password's eye);
+ * the field leaves room for it with pr-8. */
+export const inFieldButtonClasses =
+	'absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full text-base leading-none text-muted focus-ring hover:bg-hover hover:text-text';
+
 /** The one large, centered field of a page (TextField's hero). */
 export const heroFieldClasses = `w-full rounded-popup border border-border px-4 py-3 text-center text-lg text-text ${focusGlow} ${invalidGlow}`;
 
