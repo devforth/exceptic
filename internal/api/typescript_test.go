@@ -270,6 +270,7 @@ func writeRules(file *strings.Builder) error {
 	fmt.Fprintf(file, "] as const;\n\n/** The most issues one action takes. */\nexport const maxActionIssues = %d;\n\n", services.MaxActionIssues)
 	fmt.Fprintf(file, "/** The events an issue stores a minute; the others only count (not_stored). */\nexport const eventsPerIssuePerMinute = %d;\n\n", config.EventsPerIssuePerMinute)
 	fmt.Fprintf(file, "/** How long one log search runs before it stops (count_logs, list_logs: stopped). */\nexport const logSearchSeconds = %d;\n\n", int(config.LogSearchTime/time.Second))
+	fmt.Fprintf(file, "/** The days a deleted project stays restorable before its data is purged. */\nexport const deletedProjectKeepDays = %d;\n\n", int(config.DeletedProjectKeep/(24*time.Hour)))
 	fmt.Fprintf(file, "/** The kind of a connected agent that is a personal token (list_agents). */\nexport const personalTokenKind = '%s';\n\n", store.GrantToken)
 	file.WriteString("/** The palette of project colors: a project follows it by its ID until it has its own color. */\nexport const projectPalette = [\n")
 

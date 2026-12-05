@@ -129,7 +129,15 @@ func TestCleanupDeletesLogsByTheirHead(t *testing.T) {
 	}
 
 	// Project 2's logs by the purge, then the rest, a month old, by the cleanup.
-	if _, err := database.purgeProject(ctx, 2); err != nil {
+	if err := database.AddProjects(ctx, database.now(), store.Project{ID: 2, Name: "frontend", PublicKey: "abcdef0123456789"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := database.DeleteProject(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := database.purgeProject(ctx, 2, true); err != nil {
 		t.Fatal(err)
 	}
 

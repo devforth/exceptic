@@ -101,6 +101,8 @@ Every component with its variants, on sample data. Served only by the dev server
 		deleteConfirmation as logsDeleteConfirmation,
 		selectionProblem as logsSelectionProblem
 	} from '../../routes/(app)/logs/logs.ts';
+	import DeletedProjects from '../../routes/(app)/projects/DeletedProjects.svelte';
+	import type { DeletedProject } from '../../routes/(app)/projects/deletedProjects.ts';
 	import Toast from '#lib/components/Toast.svelte';
 	import { toastPositions, type ToastPosition } from '#lib/components/toast.ts';
 	import { toast, ToastStore } from '#lib/toast.svelte.ts';
@@ -311,6 +313,28 @@ Every component with its variants, on sample data. Served only by the dev server
 	};
 
 	const sampleProjectDelete = deleteConfirmation('worker');
+
+	const sampleDeleted: DeletedProject[] = [
+		{
+			id: 12345678,
+			name: 'billing',
+			label: 'billing (deleted)',
+			color: '#2563eb',
+			deleted_at: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+			purge_at: new Date(Date.now() + 28 * 86_400_000).toISOString(),
+			size_bytes: 52_428_800,
+			size: '50.0 MB'
+		}
+	];
+	// The sample's name was taken: it asks for a new one, then restores.
+	const sampleRestore = async (_project: DeletedProject, name?: string) => {
+		await pause();
+		if (!name) {
+			throw new ApiError(409, 'refused', {
+				fields: { name: 'A project took this name meanwhile: choose another.' }
+			});
+		}
+	};
 
 	const sampleMenu: MenuItem[] = [
 		{ label: 'Rename', icon: 'edit', action: () => toast.show('Rename chosen.') },
@@ -603,7 +627,7 @@ Every component with its variants, on sample data. Served only by the dev server
 					label="Refused name"
 					name="refused"
 					value="Back End"
-					error="Use lowercase letters, digits, - and _."
+					error="Use letters, digits, '-' and '_' (saved in lowercase)."
 				/>
 				<Row
 					caption="FieldError: the server's error under a field (TextField, Slider, ChoiceGroup)"
@@ -843,6 +867,10 @@ Every component with its variants, on sample data. Served only by the dev server
 			<Badge tone="project" label="worker" href="#badges" title="Issues of worker" />
 			<Badge tone="error" label="error" href="#badges" />
 		</Row>
+		<Row caption="project tone of a deleted project (not in the session): muted, never a link">
+			<Badge tone="project" label="billing (deleted)" href="#badges" />
+			<Badge tone="project" label="#12345678" href="#badges" />
+		</Row>
 		<Row
 			caption="StatusBadge: an issue status, its sign and name in its tone (its meaning in the tooltip)"
 		>
@@ -863,8 +891,10 @@ Every component with its variants, on sample data. Served only by the dev server
 			<RoleBadge role="admin" />
 			<RoleBadge role="user" />
 		</Row>
-		<Row caption="AuditActionBadge: create green, edit blue, delete red, the other actions plain">
-			{#each ['create', 'edit', 'delete', 'pause', 'reset_key'] as action (action)}
+		<Row
+			caption="AuditActionBadge: create and restore green, edit blue, delete red, the other actions plain"
+		>
+			{#each ['create', 'restore', 'edit', 'delete', 'pause', 'reset_key'] as action (action)}
 				<AuditActionBadge {action} />
 			{/each}
 		</Row>
@@ -1057,6 +1087,12 @@ Every component with its variants, on sample data. Served only by the dev server
 			needs it.
 		{/snippet}
 		<Row
+			caption="DeletedProjects: the Projects page's deleted projects for admins; this sample's name is taken, so Restore asks for a new one"
+			wide
+		>
+			<DeletedProjects projects={sampleDeleted} restore={sampleRestore} />
+		</Row>
+		<Row
 			caption="ConfirmDialog: every delete, reset and bulk action asks here; Cancel has the focus first, Esc and a click beside it cancel, the action shows its progress and a refusal stays inside"
 		>
 			<ConfirmButton confirm={sampleProjectDelete} action={pause}>Delete</ConfirmButton>
@@ -1087,7 +1123,7 @@ Every component with its variants, on sample data. Served only by the dev server
 		>
 			<div class="flex flex-col gap-2.5">
 				<Notice tone="info">Old logs are deleted first, errors last.</Notice>
-				<Notice tone="success">Project and its data deleted.</Notice>
+				<Notice tone="success">Project restored.</Notice>
 				<Notice tone="warning">
 					This server is reached over plain HTTP, so sign-in codes and tokens cross the network
 					unencrypted.

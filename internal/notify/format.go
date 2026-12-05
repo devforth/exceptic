@@ -185,12 +185,13 @@ const (
 
 // Description is what the delivery log shows of an outbox message.
 type Description struct {
-	Label   string // "New issue", "Regression", "Test message", "Summary" or a notice's label
-	Project string
-	Title   string // the issue; for a summary, how many issues it covers
-	IssueID string
-	Items   []Description // a summary's first issues
-	More    int           // issues of a summary not in Items
+	Label     string // "New issue", "Regression", "Test message", "Summary" or a notice's label
+	ProjectID int
+	Project   string // its name when the message was queued
+	Title     string // the issue; for a summary, how many issues it covers
+	IssueID   string
+	Items     []Description // a summary's first issues
+	More      int           // issues of a summary not in Items
 }
 
 // Describe reads an outbox message (kind "notification", "summary" or
@@ -227,7 +228,7 @@ func Describe(kind string, payload []byte) Description {
 
 func describeNotification(notification Notification) Description {
 	return Description{
-		Label: notification.Kind.label(), Project: notification.Project,
+		Label: notification.Kind.label(), ProjectID: notification.ProjectID, Project: notification.Project,
 		Title: notification.Title, IssueID: notification.IssueID,
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -21,6 +22,7 @@ type Registry struct {
 	// reloadMutex keeps two reloads from storing an older list last.
 	reloadMutex sync.Mutex
 	current     atomic.Pointer[config.Projects]
+	deleted     atomic.Pointer[config.Projects]
 }
 
 var _ config.ProjectList = (*Registry)(nil)
@@ -36,10 +38,20 @@ func Open(ctx context.Context, database store.Store) (*Registry, error) {
 	return registry, nil
 }
 
-// List returns the current projects.
-func (registry *Registry) List() config.Projects {
-	if current := registry.current.Load(); current != nil {
-		return *current
+// List returns the current projects, never a deleted one.
+func (registry *Registry) List() config.Projects { return loaded(&registry.current) }
+
+// Deleted returns the deleted projects not purged yet, the newest deletion first.
+func (registry *Registry) Deleted() config.Projects { return loaded(&registry.deleted) }
+
+// Named returns every project whose data may still be shown: the current ones, then the deleted.
+func (registry *Registry) Named() config.Projects {
+	return slices.Concat(registry.List(), registry.Deleted())
+}
+
+func loaded(list *atomic.Pointer[config.Projects]) config.Projects {
+	if projects := list.Load(); projects != nil {
+		return *projects
 	}
 
 	return nil
@@ -56,15 +68,33 @@ func (registry *Registry) Reload(ctx context.Context) error {
 		return fmt.Errorf("load projects: %w", err)
 	}
 
-	list := make(config.Projects, 0, len(stored))
+	current, deleted := make(config.Projects, 0, len(stored)), config.Projects{}
+
+	// Newest deletion first.
+	slices.SortStableFunc(stored, func(first, second store.Project) int {
+		return cmp.Compare(deletedAt(second), deletedAt(first))
+	})
 
 	for _, project := range stored {
-		list = append(list, ConfigOf(project))
+		if project.DeletedAt == nil {
+			current = append(current, ConfigOf(project))
+		} else {
+			deleted = append(deleted, ConfigOf(project))
+		}
 	}
 
-	registry.current.Store(&list)
+	registry.current.Store(&current)
+	registry.deleted.Store(&deleted)
 
 	return nil
+}
+
+func deletedAt(project store.Project) int64 {
+	if project.DeletedAt == nil {
+		return 0
+	}
+
+	return project.DeletedAt.UnixNano()
 }
 
 // ConfigOf is a stored project as the server uses it, its color the
@@ -73,6 +103,7 @@ func ConfigOf(project store.Project) config.Project {
 	return config.Project{
 		ID: project.ID, Name: project.Name, PublicKey: project.PublicKey, Color: cmp.Or(project.Color, config.DefaultProjectColor(project.ID)),
 		LogLevels: project.LogLevels, DiskShare: project.Share(), AllowedOrigins: project.AllowedOrigins, Paused: project.Paused,
+		Deleted: project.DeletedAt != nil,
 	}
 }
 
@@ -123,12 +154,21 @@ func (registry *Registry) RotateKey(ctx context.Context, id int) error {
 	return registry.Reload(ctx)
 }
 
-// Delete removes a project even when ctx ends first; its data goes in the
-// project purge job of the database lane, which the deletion wakes.
+// Delete deletes a project even when ctx ends first: its DSN stops at once,
+// its data waits for the purge (store.DeleteProject).
 func (registry *Registry) Delete(ctx context.Context, id int) error {
 	ctx = context.WithoutCancel(ctx)
 
 	if err := registry.store.DeleteProject(ctx, id); err != nil {
+		return err
+	}
+
+	return registry.Reload(ctx)
+}
+
+// Restore undoes a delete (store.RestoreProject), renamed unless name is "".
+func (registry *Registry) Restore(ctx context.Context, id int, name string) error {
+	if err := registry.store.RestoreProject(ctx, id, name); err != nil {
 		return err
 	}
 

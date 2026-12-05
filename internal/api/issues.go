@@ -130,13 +130,14 @@ func (handler *handlers) listIssueProjects(ctx context.Context, call Call, _ noI
 	return handler.projectNames(ids), err
 }
 
-// projectNames are the names of the projects of ids, in the projects' order.
+// projectNames are the labels of the projects of ids in the projects'
+// order, the deleted ones last ("name (deleted)"); a purged one is left out.
 func (handler *handlers) projectNames(ids []int) projectNamesOutput {
 	output := projectNamesOutput{Projects: []string{}}
 
-	for _, project := range handler.services.Projects.List() {
+	for _, project := range handler.services.Projects.Named() {
 		if slices.Contains(ids, project.ID) {
-			output.Projects = append(output.Projects, project.Name)
+			output.Projects = append(output.Projects, handler.services.Projects.Name(project.ID))
 		}
 	}
 
@@ -200,7 +201,7 @@ type getEventInput struct {
 }
 
 func (handler *handlers) findEvent(ctx context.Context, call Call, input getEventInput) (store.Event, error) {
-	project, err := handler.services.Projects.Find(call.Access(), input.Project)
+	project, err := handler.services.Projects.FindWithData(call.Access(), input.Project)
 
 	if err != nil {
 		return store.Event{}, err

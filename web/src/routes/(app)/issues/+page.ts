@@ -1,7 +1,7 @@
 import { levels } from '#lib/api/catalog.gen.ts';
 import { reader } from '#lib/api/client.ts';
 import { deferred } from '#lib/deferred.ts';
-import { filterChoices, pagedList, readPaging } from '#lib/filters.ts';
+import { deletedNames, filterChoices, pagedList, readPaging } from '#lib/filters.ts';
 import type { PageLoadEvent } from './$types';
 import { issueInput, readIssueFilters } from './issues.ts';
 
@@ -15,7 +15,7 @@ export const load = deferred(async ({ url, fetch }: PageLoadEvent) => {
 		get('list_issue_levels'),
 		get('list_issue_projects')
 	]);
-	const filters = readIssueFilters(params, projects);
+	const filters = readIssueFilters(params, projects, deletedNames(projects, withIssues.projects));
 	const input = issueInput(filters);
 	const paging = readPaging(params);
 	// The count and the rows load after the page shows: a text search can take a while.

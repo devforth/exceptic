@@ -57,6 +57,13 @@ func New(ctx context.Context, options Options) (*App, error) {
 		return nil, err
 	}
 
+	// A purged project's records are labeled "#<id>" from then on.
+	db.OnProjectPurged(func(id int) {
+		if err := registry.Reload(context.Background()); err != nil {
+			logger.Error("reload the projects after a purge", "project_id", id, "err", err)
+		}
+	})
+
 	authorization := &oauth.Server{
 		Name: settings.AppName, Store: db, PublicURL: settings.Notifications.PublicURL, TrustedProxies: settings.TrustedProxies, ResourcePath: api.MCPPath,
 		Logger: logger,
@@ -147,7 +154,7 @@ func noticeStorage(db *database.Store, registry *projects.Registry, notifier *no
 	}
 
 	db.OnCleanupDone(func(run database.CleanupRun) {
-		notifier.NoticeWithin(notify.RunProjects(run), cleanupNotice(run, registry.List(), stepNames, page("/projects/cleanups")))
+		notifier.NoticeWithin(notify.RunProjects(run), cleanupNotice(run, registry.Named(), stepNames, page("/projects/cleanups")))
 	})
 
 	return nil
@@ -166,7 +173,7 @@ func cleanupNotice(run database.CleanupRun, projectList config.Projects, stepNam
 
 	if run.Project != database.AllProjects {
 		project, ok := byID[run.Project]
-		scope = fmt.Sprintf("%s, down to its disk share of %d%%", store.ProjectName(run.Project, project.Name, ok), run.Share)
+		scope = fmt.Sprintf("%s, down to its disk share of %d%%", store.ProjectName(run.Project, project.Name, ok, project.Deleted), run.Share)
 	}
 
 	return func(access store.Access) (notify.Notice, bool) {

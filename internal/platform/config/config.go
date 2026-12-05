@@ -42,6 +42,8 @@ type Project struct {
 	AllowedOrigins []string
 	// Paused: ingest answers its apps but stores nothing.
 	Paused bool
+	// Deleted: its data is kept until the purge; never in a registry's List.
+	Deleted bool
 }
 
 // DSN is what a Sentry SDK is configured with: the server address (base,
@@ -96,6 +98,11 @@ func (projects Projects) List() Projects {
 // (used in URLs and filters, where digits are an ID), up to MaxProjectName.
 func ValidProjectName(name string) bool {
 	return len(name) <= MaxProjectName && projectNameRe.MatchString(name)
+}
+
+// ProjectNameOf is an entered project name as stored and checked: trimmed, in lowercase.
+func ProjectNameOf(entered string) string {
+	return strings.ToLower(strings.TrimSpace(entered))
 }
 
 // ParseEmail is an entered email address as stored: lowercase, without a
@@ -230,14 +237,13 @@ const (
 	// project id (stored as 32 bits).
 	MaxProjectName = 64
 	MaxProjectID   = math.MaxUint32
-	// ProjectNamePattern: lowercase letters, digits, '-' and '_', starting
+	// projectNamePattern: lowercase letters, digits, '-' and '_', starting
 	// with a letter or digit, not digits only (that reads as a project ID).
-	// Also the pattern attribute of the project form, hence the escaped '-'.
-	ProjectNamePattern = `[a-z][a-z0-9_\-]*|[0-9][a-z0-9_\-]*[a-z_\-][a-z0-9_\-]*`
+	projectNamePattern = `[a-z][a-z0-9_-]*|[0-9][a-z0-9_-]*[a-z_-][a-z0-9_-]*`
 )
 
 var (
-	projectNameRe = regexp.MustCompile(`^(?:` + ProjectNamePattern + `)$`)
+	projectNameRe = regexp.MustCompile(`^(?:` + projectNamePattern + `)$`)
 	adminLoginRe  = regexp.MustCompile(`^[A-Za-z0-9._@-]+$`)
 )
 

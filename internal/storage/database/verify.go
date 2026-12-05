@@ -6,6 +6,7 @@ import (
 	"maps"
 
 	"github.com/devforth/exceptic/internal/storage/kv"
+	"github.com/devforth/exceptic/internal/storage/store"
 )
 
 // Verify checks the index keys of every collection, the byte counters and the
@@ -87,6 +88,88 @@ func (database *Store) Verify() ([]string, error) {
 	err = database.status.Primary().Each(database.db, func(entry kv.Entry[statusRecord]) (bool, error) {
 		if _, err := database.issues.GetValue(database.db, kv.K(kv.Text(entry.Record.IssueID))); errors.Is(err, kv.ErrNotFound) {
 			problems = append(problems, fmt.Sprintf("status change %x of missing issue %s", entry.Key, entry.Record.IssueID))
+		}
+
+		return true, nil
+	})
+
+	if err != nil {
+		return problems, err
+	}
+
+	purges, err := database.verifyPurges()
+
+	return append(problems, purges...), err
+}
+
+// verifyPurges: a deleted project has a kept marker and the other way round, an old marker
+// no record, and no user or connection lists a deleted project.
+func (database *Store) verifyPurges() ([]string, error) {
+	var problems []string
+
+	deleted := map[int]bool{}
+
+	err := database.projects.Primary().Each(database.db, func(entry kv.Entry[store.Project]) (bool, error) {
+		if entry.Record.DeletedAt == nil {
+			return true, nil
+		}
+
+		deleted[entry.Record.ID] = true
+		purge, err := database.purges.Get(database.db, projectKey(entry.Record.ID))
+
+		if err == nil && !purge.Kept {
+			err = kv.ErrNotFound
+		}
+
+		if errors.Is(err, kv.ErrNotFound) {
+			problems = append(problems, fmt.Sprintf("deleted project %d has no kept purge marker", entry.Record.ID))
+		}
+
+		return true, notFoundIsNil(err)
+	})
+
+	if err != nil {
+		return problems, err
+	}
+
+	err = database.purges.Primary().Each(database.db, func(entry kv.Entry[projectPurge]) (bool, error) {
+		_, err := database.projects.Get(database.db, projectKey(entry.Record.ProjectID))
+
+		switch {
+		case err != nil && !errors.Is(err, kv.ErrNotFound):
+			return false, err
+		case entry.Record.Kept && !deleted[entry.Record.ProjectID]:
+			problems = append(problems, fmt.Sprintf("purge marker of project %d, which is not deleted", entry.Record.ProjectID))
+		case !entry.Record.Kept && err == nil:
+			problems = append(problems, fmt.Sprintf("purge marker stored before kept records of project %d, which has a record", entry.Record.ProjectID))
+		}
+
+		return true, nil
+	})
+
+	if err != nil {
+		return problems, err
+	}
+
+	err = database.users.Primary().Each(database.db, func(entry kv.Entry[userRecord]) (bool, error) {
+		for _, id := range entry.Record.Access.ProjectIDs {
+			if deleted[id] {
+				problems = append(problems, fmt.Sprintf("user %s has deleted project %d", entry.Record.ID, id))
+			}
+		}
+
+		return true, nil
+	})
+
+	if err != nil {
+		return problems, err
+	}
+
+	err = database.connections.Primary().Each(database.db, func(entry kv.Entry[connectionRecord]) (bool, error) {
+		for _, id := range entry.Record.ProjectIDs {
+			if deleted[id] {
+				problems = append(problems, fmt.Sprintf("connection %s has deleted project %d", entry.Record.ID, id))
+			}
 		}
 
 		return true, nil

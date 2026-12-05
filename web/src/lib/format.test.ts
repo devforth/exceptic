@@ -26,6 +26,7 @@ describe('timeAgo', () => {
 		expect(timeAgo('2026-11-18T12:00:00Z', now)).toBe('2d ago');
 		expect(timeAgo('2026-09-01T12:00:00Z', now)).toBe('2026-09-01');
 		expect(timeAgo('2026-11-20T12:04:00Z', now)).toBe('in 4m');
+		expect(timeAgo('2026-12-20T12:00:05Z', now)).toBe('2026-12-20');
 	});
 
 	it('gives the exact UTC time for a tooltip', () => {

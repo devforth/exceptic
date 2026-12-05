@@ -1,11 +1,13 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/devforth/exceptic/internal/platform/config"
@@ -54,9 +56,8 @@ func projectConflict(err error) error {
 	return err
 }
 
-// CreateProject adds a project with a random 8-digit id that is not taken,
-// nor was by a project deleted since the start; a limited owner (ownerID,
-// "" for none) gets it in the same batch, so they see it at once.
+// CreateProject adds a project with a random 8-digit id no record or marker holds (one of
+// 90M, so reuse after a purge is negligible); a limited owner (ownerID, "" none) gets it at once.
 func (database *Store) CreateProject(_ context.Context, project store.Project, now time.Time, ownerID string) (int, error) {
 	project.CreatedAt = now.UTC()
 
@@ -125,13 +126,14 @@ func (database *Store) RotateProjectKey(_ context.Context, id int, key string, n
 	})
 }
 
-// changeProject reads a stored project, changes it and saves it in one batch.
+// changeProject reads a stored project, changes it and saves it in one
+// batch; a deleted one is ErrNotFound.
 func (database *Store) changeProject(id int, change func(batch *kv.Batch, project *store.Project) error) error {
 	return database.db.Update(true, func(batch *kv.Batch) error {
-		project, err := database.projects.Get(batch, projectKey(id))
+		project, err := database.liveProject(batch, id)
 
 		if err != nil {
-			return notFound(err)
+			return err
 		}
 
 		if err := change(batch, &project); err != nil {
@@ -140,6 +142,23 @@ func (database *Store) changeProject(id int, change func(batch *kv.Batch, projec
 
 		return projectConflict(database.projects.Save(batch, project))
 	})
+}
+
+// liveProject reads a project that is not deleted; ErrNotFound otherwise.
+func (database *Store) liveProject(reader kv.Reader, id int) (store.Project, error) {
+	project, err := database.projects.Get(reader, projectKey(id))
+
+	if err == nil && project.DeletedAt != nil {
+		err = kv.ErrNotFound
+	}
+
+	return project, notFound(err)
+}
+
+// withoutDeleted leaves out of a user's or connection's projects one deleted after the
+// services checked them, in the batch that saves them; used only inside updates.
+func (database *Store) withoutDeleted(projectIDs []int) []int {
+	return slices.DeleteFunc(slices.Clone(projectIDs), func(id int) bool { return database.goneProjects[id] })
 }
 
 // forgetContact deletes the project's first contact, in the batch and in memory after it.
@@ -181,9 +200,29 @@ func (database *Store) AddProjects(_ context.Context, now time.Time, projects ..
 	})
 }
 
-// projectPurge marks a deleted project whose issues and logs are still to delete.
+// projectPurge marks a deleted project whose data is still to delete. Kept: its record waits
+// (restorable until Started); markers stored before have no record and purge at once.
 type projectPurge struct {
-	ProjectID int `json:"project_id"`
+	ProjectID   int              `json:"project_id"`
+	Kept        bool             `json:"kept,omitempty"`
+	Started     bool             `json:"started,omitempty"`
+	Users       []string         `json:"users,omitempty"`
+	Connections []heldConnection `json:"connections,omitempty"`
+}
+
+// PurgesStarted implements store.Store.
+func (database *Store) PurgesStarted(context.Context) (map[int]bool, error) {
+	started := map[int]bool{}
+
+	err := database.purges.Primary().Each(database.db, func(entry kv.Entry[projectPurge]) (bool, error) {
+		if entry.Record.Started {
+			started[entry.Record.ProjectID] = true
+		}
+
+		return true, nil
+	})
+
+	return started, err
 }
 
 func (database *Store) loadPurges() error {
@@ -311,9 +350,9 @@ func (database *Store) DroppedTotals(_ context.Context) (map[int]store.DroppedTo
 func (database *Store) AddDropped(_ context.Context, totals []store.DroppedTotal) error {
 	return database.db.Update(false, func(batch *kv.Batch) error {
 		for _, newer := range totals {
-			_, err := database.projects.Get(batch, projectKey(newer.ProjectID))
+			_, err := database.liveProject(batch, newer.ProjectID)
 
-			if errors.Is(err, kv.ErrNotFound) {
+			if errors.Is(err, store.ErrNotFound) {
 				continue
 			}
 
@@ -338,57 +377,86 @@ func (database *Store) AddDropped(_ context.Context, totals []store.DroppedTotal
 	})
 }
 
-// DeleteProject deletes the project and its place in connections and users'
-// access in one batch,
-// so its DSN stops at once and no later event or log of it is stored, and
-// marks its data for PurgeProjects, whose job of the database lane it wakes.
+// DeleteProject marks the project deleted (DSN refused, nothing more stored, name free) and takes it
+// out of connections and users' access in one batch, remembered in its marker for RestoreProject.
 func (database *Store) DeleteProject(_ context.Context, id int) error {
 	return database.db.Update(true, func(batch *kv.Batch) error {
-		project, err := database.projects.Get(batch, projectKey(id))
+		project, err := database.liveProject(batch, id)
 
 		if err != nil {
-			return notFound(err)
-		}
-
-		if err := database.projects.Delete(batch, project); err != nil {
 			return err
 		}
 
-		if err := database.purges.Save(batch, projectPurge{ProjectID: id}); err != nil {
+		at := database.now().UTC()
+		project.DeletedAt = &at
+
+		if err := database.projects.Save(batch, project); err != nil {
 			return err
 		}
 
-		if err := database.forgetContact(batch, id); err != nil {
+		purge := projectPurge{ProjectID: id, Kept: true}
+
+		if purge.Users, err = database.dropProjectFromUsers(batch, id); err != nil {
 			return err
 		}
 
-		if err := database.dropNotices.Delete(batch, projectTime{ProjectID: id}); err != nil {
+		if purge.Connections, err = database.dropProjectFromConnections(batch, id); err != nil {
 			return err
 		}
 
-		if err := database.dropped.Delete(batch, store.DroppedTotal{ProjectID: id}); err != nil {
-			return err
-		}
+		batch.AfterWrite(func() { database.goneProjects[id] = true })
 
-		batch.AfterWrite(func() {
-			database.goneProjects[id] = true
-
-			select {
-			case database.purgeWake <- struct{}{}:
-			default:
-			}
-		})
-
-		if err := database.dropProjectFromConnections(batch, id); err != nil {
-			return err
-		}
-
-		return database.dropProjectFromUsers(batch, id)
+		return database.purges.Save(batch, purge)
 	})
 }
 
-// PurgeProjects deletes the issues, events and logs of deleted projects in
-// batches; one stopped (ctx, a restart) goes on at the next call.
+// RestoreProject undoes a delete in one batch until its purge starts: live again, renamed unless
+// name is "", back with the users and connections its delete took it from.
+func (database *Store) RestoreProject(_ context.Context, id int, name string) error {
+	return database.db.Update(true, func(batch *kv.Batch) error {
+		purge, err := database.purges.Get(batch, projectKey(id))
+
+		switch {
+		case err != nil || !purge.Kept:
+			return notFound(cmp.Or(err, kv.ErrNotFound))
+		case purge.Started:
+			return store.ErrPurgeStarted
+		}
+
+		project, err := database.projects.Get(batch, projectKey(id))
+
+		if err != nil || project.DeletedAt == nil {
+			return notFound(cmp.Or(err, kv.ErrNotFound))
+		}
+
+		project.DeletedAt, project.Name = nil, cmp.Or(name, project.Name)
+
+		if err := projectConflict(database.projects.Save(batch, project)); err != nil {
+			return err
+		}
+
+		if err := database.returnProjectToUsers(batch, id, purge.Users); err != nil {
+			return err
+		}
+
+		if err := database.returnProjectToConnections(batch, id, purge.Connections); err != nil {
+			return err
+		}
+
+		batch.AfterWrite(func() { delete(database.goneProjects, id) })
+
+		_, err = database.purges.DeleteKey(batch, projectKey(id))
+
+		return err
+	})
+}
+
+// OnProjectPurged tells purged of every project purged, after its last
+// batch; set before the lane starts.
+func (database *Store) OnProjectPurged(purged func(id int)) { database.projectPurged = purged }
+
+// PurgeProjects purges the projects deleted config.DeletedProjectKeep ago and finishes every
+// purge started; one stopped (ctx, a restart) goes on at the next call.
 func (database *Store) PurgeProjects(ctx context.Context) error {
 	purges, err := database.purges.Primary().All(database.db)
 
@@ -399,7 +467,7 @@ func (database *Store) PurgeProjects(ctx context.Context) error {
 	freed := false
 
 	for _, purge := range purges {
-		deleted, err := database.purgeProject(ctx, purge.ProjectID)
+		deleted, err := database.purgeProject(ctx, purge.ProjectID, false)
 		freed = freed || deleted
 
 		if err != nil {
@@ -417,9 +485,50 @@ func (database *Store) PurgeProjects(ctx context.Context) error {
 	return err
 }
 
-// purgeProject reports whether it deleted anything, which leaves bytes to compact.
-func (database *Store) purgeProject(ctx context.Context, id int) (bool, error) {
-	freed := false
+// startPurge marks a due purge Started (now: whatever its time) in the batch that checks it, so
+// a restore cannot meet it halfway; it says whether the purge goes on.
+func (database *Store) startPurge(id int, now bool) (bool, error) {
+	due := false
+
+	err := database.db.Update(true, func(batch *kv.Batch) error {
+		purge, err := database.purges.Get(batch, projectKey(id))
+
+		if errors.Is(err, kv.ErrNotFound) {
+			return nil
+		}
+
+		if err != nil || !purge.Kept || purge.Started {
+			due = err == nil
+
+			return err
+		}
+
+		project, err := database.projects.Get(batch, projectKey(id))
+
+		if err != nil || project.DeletedAt == nil {
+			return notFoundIsNil(err)
+		}
+
+		if !now && database.now().Before(project.DeletedAt.Add(config.DeletedProjectKeep)) {
+			return nil
+		}
+
+		purge.Started, due = true, true
+
+		return database.purges.Save(batch, purge)
+	})
+
+	return due && err == nil, err
+}
+
+// purgeProject deletes a due project's issues, events and logs in batches, the rest in the last
+// (forgetProject); it reports whether it deleted anything, which leaves bytes to compact.
+func (database *Store) purgeProject(ctx context.Context, id int, now bool) (bool, error) {
+	if due, err := database.startPurge(id, now); err != nil || !due {
+		return false, err
+	}
+
+	freed, purged := false, false
 
 	// The project's issues by the index, in chunks that DeleteIssues spreads over batches.
 	for ctx.Err() == nil {
@@ -465,17 +574,50 @@ func (database *Store) purgeProject(ctx context.Context, id int) (bool, error) {
 				return err
 			}
 
-			_, err = database.purges.DeleteKey(writer.batch, projectKey(id))
+			purged = true
 
-			return err
+			return database.forgetProject(writer.batch, id)
 		})
 
 		freed = freed || deleted > 0
 
 		if err != nil || deleted < deleteChunk {
+			if err == nil && purged && database.projectPurged != nil {
+				database.projectPurged(id)
+			}
+
 			return freed, err
 		}
 	}
 
 	return freed, ctx.Err()
+}
+
+// forgetProject deletes what is left of a purged project: its marker,
+// record, contact, drop notice and dropped totals.
+func (database *Store) forgetProject(batch *kv.Batch, id int) error {
+	if _, err := database.purges.DeleteKey(batch, projectKey(id)); err != nil {
+		return err
+	}
+
+	// A marker stored before Kept has no record left; a live one is never deleted here.
+	project, err := database.projects.Get(batch, projectKey(id))
+
+	if err == nil && project.DeletedAt != nil {
+		err = database.projects.Delete(batch, project)
+	}
+
+	if err := notFoundIsNil(err); err != nil {
+		return err
+	}
+
+	if err := database.forgetContact(batch, id); err != nil {
+		return err
+	}
+
+	if err := database.dropNotices.Delete(batch, projectTime{ProjectID: id}); err != nil {
+		return err
+	}
+
+	return database.dropped.Delete(batch, store.DroppedTotal{ProjectID: id})
 }

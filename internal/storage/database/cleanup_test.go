@@ -1402,3 +1402,115 @@ func TestMinorEventsKeepTheNewestStored(t *testing.T) {
 		t.Errorf("the newest stored event of the issue: %v", err)
 	}
 }
+
+// Over the start, the size check purges deleted projects whole, the oldest deletion
+// first, before any run: enough freed, no run starts and the live project keeps all.
+func TestCheckSizePurgesDeletedProjectsFirst(t *testing.T) {
+	ctx := context.Background()
+	database := openTest(t)
+	seedShares(t, database, 100, 100, 100)
+	clockAt(database, scenarioNow)
+
+	for project := 1; project <= 3; project++ {
+		writeProjectLogs(t, database, project, 2000)
+	}
+
+	for _, project := range []int{3, 2} {
+		if err := database.DeleteProject(ctx, project); err != nil {
+			t.Fatal(err)
+		}
+
+		clockAt(database, scenarioNow.Add(time.Hour))
+	}
+
+	size, _, err := database.liveSize()
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Over the start with all three, under it once one is gone.
+	maxBytes := int64(float64(size) / 0.95)
+
+	if runs := checkSizeOnly(t, database, maxBytes); len(runs) != 0 {
+		t.Fatalf("runs after purging a deleted project: %+v", runs)
+	}
+
+	for project, want := range map[int]int{1: 2000, 2: 2000, 3: 0} {
+		if logs := projectLogs(t, database, project); logs != want {
+			t.Errorf("project %d keeps %d logs, want %d", project, logs, want)
+		}
+	}
+
+	if _, err := database.GetProject(ctx, 3); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the purged project's record: %v", err)
+	}
+}
+
+// A purge the size check started and its time limit stopped is finished by
+// the purge job, which it wakes; during a backup the size check purges nothing.
+func TestPurgeFirstStoppedOrDuringABackup(t *testing.T) {
+	ctx := context.Background()
+	database := openTest(t)
+	seedShares(t, database, 100, 100)
+	writeProjectLogs(t, database, 1, 100)
+	writeProjectLogs(t, database, 2, deleteChunk+100)
+
+	if err := database.DeleteProject(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	size, _, err := database.liveSize()
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	database.backups.Add(1)
+
+	if err := database.purgeDeletedFirst(ctx, size); err != nil {
+		t.Fatal(err)
+	}
+
+	database.backups.Add(-1)
+
+	if logs := projectLogs(t, database, 2); logs != deleteChunk+100 {
+		t.Fatalf("a purge during a backup deleted %d logs", deleteChunk+100-logs)
+	}
+
+	if err := database.purgeDeletedFirst(stopAfterABatch{ctx, database}, size); err != nil {
+		t.Fatal(err)
+	}
+
+	if logs := projectLogs(t, database, 2); logs != 100 {
+		t.Fatalf("the stopped purge left %d logs, want 100", logs)
+	}
+
+	select {
+	case <-database.purgeWake:
+	default:
+		t.Fatal("a stopped purge did not wake the purge job")
+	}
+
+	if err := database.PurgeProjects(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if logs := projectLogs(t, database, 2); logs != 0 {
+		t.Fatalf("the purge job left %d logs of the purge started", logs)
+	}
+}
+
+// stopAfterABatch ends once a batch deleted logs of the purge's test.
+type stopAfterABatch struct {
+	context.Context
+	database *Store
+}
+
+func (ctx stopAfterABatch) Err() error {
+	if logs, _, _ := ctx.database.logs.Primary().Count(ctx.database.db, 0); logs < deleteChunk+200 {
+		return context.DeadlineExceeded
+	}
+
+	return nil
+}

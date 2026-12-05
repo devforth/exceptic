@@ -54,7 +54,15 @@ func startTestServer(t *testing.T, settings *config.Config, projects config.Proj
 
 	db := storetest.Open(t)
 	storetest.AddProjects(t, db, projects)
-	pipeline := NewPipeline(slog.New(slog.DiscardHandler), settings, projects, db, sink)
+
+	return serveTestPipeline(t, settings, db, projects, sink)
+}
+
+// serveTestPipeline runs the handler with its pipeline on db for the projects of list.
+func serveTestPipeline(t *testing.T, settings *config.Config, db *database.Store, list config.ProjectList, sink StoreSink) *testServer {
+	t.Helper()
+
+	pipeline := NewPipeline(slog.New(slog.DiscardHandler), settings, list, db, sink)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 

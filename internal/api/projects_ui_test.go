@@ -119,7 +119,7 @@ func TestUIProjectFormErrors(t *testing.T) {
 		name, body, field, want string
 		status                  int
 	}{
-		{"create_project", `{"name":"Not Valid"}`, "name", "lowercase letters", http.StatusBadRequest},
+		{"create_project", `{"name":"Not Valid"}`, "name", "saved in lowercase", http.StatusBadRequest},
 		{"create_project", `{"name":"backend"}`, "name", "Another project already has this name.", http.StatusConflict},
 		{"update_project", `{"project":"1","color":"red"}`, "color", "Choose a color.", http.StatusBadRequest},
 		{"update_project", `{"project":"1","allowed_origins":["app.example.com"]}`, "allowed_origins", "Not a site address", http.StatusBadRequest},
@@ -145,11 +145,11 @@ func TestUIProjectLifecycle(t *testing.T) {
 
 	var created uiProject
 
-	admin.request(http.MethodPost, "create_project", `{"name":"mobile","color":"#123456","log_levels":["error","warn"]}`, &created)
+	admin.request(http.MethodPost, "create_project", `{"name":" Mobile ","color":"#123456","log_levels":["error","warn"]}`, &created)
 
 	match := dsnPattern.FindStringSubmatch(created.DSN)
 
-	if match == nil || created.Color != "#123456" || !slices.Equal(created.LogLevels, []string{"error", "warn"}) {
+	if match == nil || created.Name != "mobile" || created.Color != "#123456" || !slices.Equal(created.LogLevels, []string{"error", "warn"}) {
 		t.Fatalf("created %+v", created)
 	}
 
@@ -178,7 +178,7 @@ func TestUIProjectLifecycle(t *testing.T) {
 
 	var updated uiProject
 
-	admin.request(http.MethodPost, "update_project", `{"project":"`+strconv.Itoa(created.ID)+`","name":"mobile-app","log_levels":["error"]}`, &updated)
+	admin.request(http.MethodPost, "update_project", `{"project":"Mobile","name":"Mobile-App","log_levels":["error"]}`, &updated)
 
 	if updated.Name != "mobile-app" || updated.Color != "#123456" || !slices.Equal(updated.LogLevels, []string{"error"}) {
 		t.Errorf("updated %+v", updated)
@@ -186,13 +186,23 @@ func TestUIProjectLifecycle(t *testing.T) {
 
 	admin.request(http.MethodPost, "delete_project", `{"project":"`+strconv.Itoa(created.ID)+`"}`, &struct{}{})
 
-	if err := server.database.PurgeProjects(ctx); err != nil {
-		t.Fatal(err)
+	// Its data is kept until the purge, config.DeletedProjectKeep later.
+	for _, purge := range []struct {
+		after  time.Duration
+		issues int
+	}{{0, 2}, {config.DeletedProjectKeep, 0}} {
+		server.database.SetClock(func() time.Time { return time.Now().Add(purge.after) })
+
+		if err := server.database.PurgeProjects(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		if count, _, _ := server.database.CountIssues(ctx, store.IssueFilter{ProjectIDs: []int{created.ID}}); count != purge.issues {
+			t.Errorf("%s after the delete: %d issues of the deleted project, want %d", purge.after, count, purge.issues)
+		}
 	}
 
-	if count, _, _ := server.database.CountIssues(ctx, store.IssueFilter{ProjectIDs: []int{created.ID}}); count != 0 {
-		t.Errorf("%d issues of the deleted project", count)
-	}
+	server.database.SetClock(time.Now)
 
 	if code := send("{}\n{\"type\":\"event\"}\n{\"message\":\"late\"}"); code != http.StatusForbidden {
 		t.Errorf("DSN of a deleted project: %d", code)

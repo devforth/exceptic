@@ -1,6 +1,6 @@
 <!--
 @component
-The action of an audit log entry as a badge: a create green, an edit blue, a delete red, the
+The action of an audit log entry as a badge: a create or restore green, an edit blue, a delete red, the
 other actions (pause, reset DSN, …) plain.
 -->
 <script lang="ts">

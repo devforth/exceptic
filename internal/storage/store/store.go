@@ -76,6 +76,7 @@ type Store interface {
 
 	// Projects.
 
+	// ListProjects lists every stored project, the deleted ones (DeletedAt) too.
 	ListProjects(ctx context.Context) ([]Project, error)
 	GetProject(ctx context.Context, id int) (Project, error)
 	// CreateProject adds a project; a limited owner (a user id, or "") gets it in the same batch.
@@ -86,9 +87,14 @@ type Store interface {
 	RotateProjectKey(ctx context.Context, id int, key string, now time.Time) error
 	// SetProjectPaused pauses or resumes storing what the project's apps send.
 	SetProjectPaused(ctx context.Context, id int, paused bool) error
-	// DeleteProject deletes a project at once, also from connections and
-	// users' access; the project purge job of the database deletes its data.
+	// DeleteProject marks a project deleted (DSN refused, name free) and takes it out of access and
+	// connections; its data is purged config.DeletedProjectKeep later, or first by the cleanup.
 	DeleteProject(ctx context.Context, id int) error
+	// RestoreProject undoes a delete whose purge has not started (else ErrPurgeStarted),
+	// renamed unless name is ""; ErrProjectConflict for a taken name.
+	RestoreProject(ctx context.Context, id int, name string) error
+	// PurgesStarted are the deleted projects whose purge has started: no longer restorable.
+	PurgesStarted(ctx context.Context) (map[int]bool, error)
 
 	// Reading issues, events and logs.
 

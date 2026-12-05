@@ -378,7 +378,7 @@ func TestPurgeDuringABackupKeepsStale(t *testing.T) {
 		}
 	}
 
-	if err := database.PurgeProjects(ctx); err != nil {
+	if err := purgeDeleted(ctx, database); err != nil {
 		t.Fatal(err)
 	}
 

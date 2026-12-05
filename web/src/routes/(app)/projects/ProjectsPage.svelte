@@ -41,6 +41,7 @@
 	import { formatCount, sharePercent } from '#lib/format.ts';
 	import ColorField from '#lib/components/ColorField.svelte';
 	import ProjectNameField from './ProjectNameField.svelte';
+	import DeletedProjects from './DeletedProjects.svelte';
 	import { session } from '#lib/session.svelte.ts';
 	import { Pending } from '#lib/pending.svelte.ts';
 	import type { LoadedData } from '#lib/deferred.ts';
@@ -66,6 +67,7 @@
 	const canAdminister = $derived(session.current.can_administer);
 	// The sizes come after the list: the storage card and the sizes show their loading meanwhile.
 	const sizes = new Pending(() => data.storage);
+	const deleted = new Pending(() => data.deleted);
 	const storage = $derived(sizes.value);
 	const usage = $derived(new Map((storage?.projects ?? []).map((part) => [part.id, part])));
 	const colors = $derived(session.current.project_colors ?? {});
@@ -309,6 +311,8 @@
 		No projects yet. Add one for each service that sends errors.
 	{/snippet}
 </Table>
+
+<DeletedProjects projects={deleted.value ?? []} />
 
 <FormDialog title="Edit project" bind:open={editOpen} form={editForm} save={saveEdit}>
 	<ProjectNameField bind:value={newName} error={editForm.fields.name} />

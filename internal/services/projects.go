@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/devforth/exceptic/internal/platform/config"
@@ -31,6 +30,11 @@ func newProjects(database store.Store, registry *projects.Registry, settings *co
 // List gives the current projects (a config.ProjectList).
 func (service *Projects) List() config.Projects {
 	return service.registry.List()
+}
+
+// Named gives the projects whose data may be shown: the current ones, then the deleted.
+func (service *Projects) Named() config.Projects {
+	return service.registry.Named()
 }
 
 // Visible gives the current projects within access.
@@ -79,7 +83,7 @@ func (service *Projects) Check(access store.Access, id int) error {
 // Find is the project of a name or ID among every project: store.ErrNotFound
 // when there is none, ErrHidden outside access. The refusals name it as given.
 func (service *Projects) Find(access store.Access, nameOrID string) (config.Project, error) {
-	project, ok := service.List().Find(strings.TrimSpace(nameOrID))
+	project, ok := service.List().Find(config.ProjectNameOf(nameOrID))
 
 	switch {
 	case !ok:
@@ -178,11 +182,139 @@ func (service *Projects) Delete(ctx context.Context, access store.Access, id int
 	return service.registry.Delete(ctx, id)
 }
 
-// Name is a project's name as store.ProjectName labels it.
+// Name is a project's name as store.ProjectName labels it: "name (deleted)" until the purge.
 func (service *Projects) Name(projectID int) string {
-	project, ok := service.registry.List().ByID(projectID)
+	project, ok := service.named(projectID)
 
-	return store.ProjectName(projectID, project.Name, ok)
+	return store.ProjectName(projectID, project.Name, ok, project.Deleted)
+}
+
+// named is a current or deleted project by id.
+func (service *Projects) named(projectID int) (config.Project, bool) {
+	if project, ok := service.registry.List().ByID(projectID); ok {
+		return project, true
+	}
+
+	return service.registry.Deleted().ByID(projectID)
+}
+
+// FindWithData is Find for the filters of data lists, a deleted project
+// too (FindDeleted).
+func (service *Projects) FindWithData(access store.Access, nameOrID string) (config.Project, error) {
+	project, err := service.Find(access, nameOrID)
+
+	if !errors.Is(err, store.ErrNotFound) {
+		return project, err
+	}
+
+	deleted, ok := service.FindDeleted(nameOrID)
+
+	switch {
+	case !ok:
+		return project, err
+	case !access.Sees(deleted.ID):
+		return deleted, Hidden("project", strconv.Quote(nameOrID))
+	default:
+		return deleted, nil
+	}
+}
+
+// FindDeleted is the deleted project of an ID, name or label ("name
+// (deleted)"); of two with one name, the newest deletion.
+func (service *Projects) FindDeleted(nameOrID string) (config.Project, bool) {
+	nameOrID = config.ProjectNameOf(nameOrID)
+
+	for _, project := range service.registry.Deleted() {
+		if strconv.Itoa(project.ID) == nameOrID || project.Name == nameOrID || service.Name(project.ID) == nameOrID {
+			return project, true
+		}
+	}
+
+	return config.Project{}, false
+}
+
+// Restore undoes the delete of a project, renamed unless name is "". A
+// taken name is ErrConflict at the name field; a purge started, ErrConflict.
+func (service *Projects) Restore(ctx context.Context, id int, name string) (store.Project, Problems, error) {
+	name = config.ProjectNameOf(name)
+
+	if name != "" && !config.ValidProjectName(name) {
+		return store.Project{}, Problems{"name": projectNameProblem}, nil
+	}
+
+	err := service.registry.Restore(ctx, id, name)
+
+	switch {
+	case errors.Is(err, store.ErrProjectConflict):
+		return store.Project{}, nil, Refusal{Kind: ErrConflict, Problems: Problems{"name": "A project took this name meanwhile: choose another."}}
+	case errors.Is(err, store.ErrNotFound):
+		return store.Project{}, nil, Missing("deleted project", strconv.Itoa(id)+" (see list_deleted_projects)")
+	case errors.Is(err, store.ErrPurgeStarted):
+		return store.Project{}, nil, Reason{Kind: ErrConflict, Text: "project " + strconv.Itoa(id) + " is being purged: it can no longer be restored"}
+	case err != nil:
+		return store.Project{}, nil, err
+	}
+
+	project, err := service.registry.Get(ctx, id)
+
+	return project, nil, err
+}
+
+// DeletedProject is a deleted project until its purge.
+type DeletedProject struct {
+	Project store.Project
+	// PurgeAt is when its data goes, unless the cleanup by size takes it first.
+	PurgeAt time.Time
+	// Bytes is its data on disk (store.ProjectUsage.OnDisk).
+	Bytes int64
+}
+
+// Deleted lists the deleted projects still restorable (no purge started), the newest deletion
+// first: an admin's list.
+func (service *Projects) Deleted(ctx context.Context) ([]DeletedProject, error) {
+	listed := service.registry.Deleted()
+	deleted := make([]DeletedProject, 0, len(listed))
+
+	if len(listed) == 0 {
+		return deleted, nil
+	}
+
+	started, err := service.store.PurgesStarted(ctx)
+
+	if err != nil {
+		return nil, err
+	}
+
+	ids := make([]int, 0, len(listed))
+
+	for _, project := range listed {
+		if !started[project.ID] {
+			ids = append(ids, project.ID)
+		}
+	}
+
+	usage, err := service.store.ProjectUsage(ctx, ids)
+
+	if err != nil {
+		return nil, err
+	}
+
+	for _, id := range ids {
+		project, err := service.registry.Get(ctx, id)
+
+		// Purged meanwhile.
+		if errors.Is(err, store.ErrNotFound) || err == nil && project.DeletedAt == nil {
+			continue
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		deleted = append(deleted, DeletedProject{Project: project, PurgeAt: project.DeletedAt.Add(config.DeletedProjectKeep), Bytes: usage.OnDisk[id]})
+	}
+
+	return deleted, nil
 }
 
 // Color is the color a project shows: its own, or the palette color of

@@ -468,7 +468,7 @@ func TestDiskShareMeasuresAfterAPurgeAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := database.PurgeProjects(context.Background()); err != nil {
+	if err := purgeDeleted(context.Background(), database); err != nil {
 		t.Fatal(err)
 	}
 

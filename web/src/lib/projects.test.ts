@@ -36,7 +36,7 @@ describe('deleting a project', () => {
 		expect(deleteConfirmation('mobile')).toEqual({
 			title: 'Delete project',
 			message:
-				'Delete the project mobile with all its issues, events and logs? Its DSN stops working. This cannot be undone.',
+				'Delete the project mobile? Its DSN stops working at once. Its issues, events and logs are kept 30 days, when an admin can restore it, then deleted (sooner if the database fills up).',
 			confirmLabel: 'Delete'
 		});
 	});

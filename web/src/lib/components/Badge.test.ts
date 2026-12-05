@@ -39,6 +39,22 @@ describe('Badge', () => {
 		expect(deleted.container.querySelector('a')).toBeNull();
 		session.set(() => undefined);
 	});
+
+	it('mutes a deleted project, never as a link, and keeps a preview of a new one in its color', () => {
+		session.set(() => ({ project_colors: { backend: '#123456' } }) as unknown as Session);
+
+		const deleted = render(Badge, { tone: 'project', label: 'billing (deleted)', href: '/issues' });
+		const preview = render(Badge, { tone: 'project', label: 'mobile', color: '#0d9488' });
+		const badge = deleted.container.querySelector('[data-project="billing (deleted)"]');
+
+		expect(badge?.tagName).toBe('SPAN');
+		expect(badge?.classList).toContain('text-muted');
+		expect(badge?.classList).not.toContain('text-project-text');
+		expect(preview.container.querySelector('[data-project="mobile"]')?.classList).toContain(
+			'text-project-text'
+		);
+		session.set(() => undefined);
+	});
 });
 
 describe('StatusBadge', () => {

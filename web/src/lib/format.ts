@@ -10,8 +10,10 @@ export function timeAgo(iso: string, now = Date.now()): string {
 	const elapsed = now - Date.parse(iso);
 
 	if (elapsed < -minute) {
-		// The same distance back.
-		return 'in ' + timeAgo(new Date(now + elapsed).toISOString(), now).replace(/ ago$/, '');
+		// The same distance back; a month or more ahead, its own date.
+		const back = timeAgo(new Date(now + elapsed).toISOString(), now);
+
+		return back.endsWith(' ago') ? 'in ' + back.replace(/ ago$/, '') : iso.slice(0, 10);
 	}
 
 	if (elapsed < minute) return 'just now';
