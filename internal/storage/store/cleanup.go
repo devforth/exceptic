@@ -256,11 +256,13 @@ const OtherProjects = -1
 const AllProjectsLabel = "all projects"
 
 // ProjectName labels a project's data: "Other" for OtherProjects, its name
-// when found, else "#<id>" (a project deleted meanwhile).
-func ProjectName(id int, name string, found bool) string {
+// when found ("name (deleted)" while deleted), else "#<id>" (purged).
+func ProjectName(id int, name string, found, deleted bool) string {
 	switch {
 	case id == OtherProjects:
 		return "Other"
+	case found && deleted:
+		return name + " (deleted)"
 	case found:
 		return name
 	default:

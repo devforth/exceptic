@@ -353,7 +353,7 @@ func CleanupNotice(run store.CleanupRun, projects map[int]config.Project, stepNa
 		for _, projectID := range store.StepProjects(step.Projects) {
 			if text := step.Projects[projectID].Text(formatCount); text != "" {
 				project, ok := projects[projectID]
-				name := store.ProjectName(projectID, project.Name, ok)
+				name := store.ProjectName(projectID, project.Name, ok, project.Deleted)
 
 				table.Rows = append(table.Rows, []NoticeCell{
 					{Text: strconv.Itoa(step.Number), Detail: stepNames[step.Number]}, {Text: name, Color: project.Color}, {Text: text},

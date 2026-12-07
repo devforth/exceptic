@@ -4,7 +4,7 @@ The fields of the settings pages. The UI shows these descriptions in the hints (
 
 ## Projects
 
-A project is one service (backend, frontend, worker) with its own DSN. Deleting a project stops its DSN at once; its data is deleted in the background. Only admins delete projects.
+A project is one service (backend, frontend, worker) with its own DSN. Deleting a project stops its DSN at once (its apps get 403, as for an unknown project, since its DSN is gone; what they sent just before is not stored) and frees its name; users and notification connections lose it until a restore; its data is kept until it is purged, so an admin can restore it ([Deleted projects](#deleted-projects)). Only admins delete and restore projects.
 
 | Field | |
 |---|---|
@@ -17,6 +17,17 @@ A project is one service (backend, frontend, worker) with its own DSN. Deleting 
 | History kept | The oldest record of each kind still stored. When the database is full, the least useful data goes first ([Retention](configuration.md#retention)). |
 | Dropped | The logs and events not stored, or held back by the app's SDK, since the first of them, kept across restarts until none is dropped for 7 days. A project that only had whole requests refused (too large, unreadable, not received whole, server busy) shows only the last 24 hours. Under the storage bar, the same for all projects you see together, since the earliest of them. |
 | Dropped by reason | What was sent in the last 24 hours and not stored, by reason (below). Resets on restart. |
+
+## Deleted projects
+
+Admins see the deleted projects under the list until their data is purged. Their issues, logs and delivery log stay visible meanwhile to users who see every project (users lose the project at the delete), the project shown as "name (deleted)".
+
+| Field | |
+|---|---|
+| Deleted | When the project was deleted. Users and notification connections lost it then. |
+| Purged | When its issues, events and logs are deleted for good, unless the database fills up first: then deleted projects' data goes before any other ([Retention](configuration.md#retention)). |
+| Size | The data it still holds. |
+| Restore | Brings the project back with its data, its DSN and its place in the users and notification connections that had it; a connection the delete turned off is turned on again unless it was changed meanwhile (an unsubscribe too). Its old DSN works again: reset it on the Installation page if it leaked. When another project took its name meanwhile, it asks for a new one. |
 
 ## Dropped
 
@@ -73,6 +84,6 @@ The user's page, and the Account page for yourself, also shows their sessions, t
 
 Every change made in the UI, by a coding agent or through the REST API: when, who, from which IP address, what record and which fields changed (before and after). Entries are never deleted.
 
-Recorded: issue statuses and deletes, deleted logs, projects, notification connections, users (added, changed, password reset, deleted, sessions ended, Google unlinked, agents disconnected). Not recorded: changes to your own account, test messages and failed attempts. Passwords and tokens are never stored; a changed one shows as `[replaced]`. A DSN reset keeps the old and the new DSN. A request that changed several records (a bulk resolve) is one entry with the list of its records.
+Recorded: issue statuses and deletes, deleted logs, projects (restores of deleted ones too; their automatic deletion later is not), notification connections, users (added, changed, password reset, deleted, sessions ended, Google unlinked, agents disconnected). Not recorded: changes to your own account, test messages and failed attempts. Passwords and tokens are never stored; a changed one shows as `[replaced]`. A DSN reset keeps the old and the new DSN. A request that changed several records (a bulk resolve) is one entry with the list of its records.
 
 An admin sees every entry. A user sees the entries of their projects; changes made by people they do not see on the Users page (admins, users of other projects) show only as "Admin" or "User", without email or IP.

@@ -61,10 +61,11 @@ export type IssueFilters = {
 
 export function readIssueFilters(
 	params: URLSearchParams,
-	projects: readonly ProjectRef[]
+	projects: readonly ProjectRef[],
+	deleted: readonly string[] = []
 ): IssueFilters {
 	return {
-		project: readProjects(params, projects),
+		project: readProjects(params, projects, deleted),
 		level: readChoices(params, 'level', levels.event),
 		status: readChoice(params, 'status', choices.list_issues.status) || defaultStatus,
 		query: readText(params, 'query'),

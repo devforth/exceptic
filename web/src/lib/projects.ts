@@ -1,5 +1,5 @@
 // What the project pages share: deleting a project, the input of its form and the palette.
-import { limits, projectPalette } from '#lib/api/catalog.gen.ts';
+import { deletedProjectKeepDays, limits, projectPalette } from '#lib/api/catalog.gen.ts';
 import { post, type In, type Item, type Out } from '#lib/api/client.ts';
 import type { Confirmation } from '#lib/components/confirm.ts';
 import type { ProjectRef } from '#lib/components/projectsChoice.ts';
@@ -13,15 +13,17 @@ import { toast } from '#lib/toast.svelte.ts';
 export function deleteConfirmation(name: string): Confirmation {
 	return {
 		title: 'Delete project',
-		message: `Delete the project ${name} with all its issues, events and logs? Its DSN stops working. This cannot be undone.`,
+		message: `Delete the project ${name}? Its DSN stops working at once. Its issues, events and logs are kept ${deletedProjectKeepDays} days, when an admin can restore it, then deleted (sooner if the database fills up).`,
 		confirmLabel: 'Delete'
 	};
 }
 
-/** Deletes a project with its data and says so. */
+/** Deletes a project and says until when it can be restored. */
 export async function deleteProject(id: number): Promise<void> {
 	await post('delete_project', { project: String(id) });
-	toast.show('Project and its data deleted.');
+	toast.show(
+		`Project deleted: restorable for ${deletedProjectKeepDays} days under Deleted projects.`
+	);
 }
 
 type ProjectInput = Omit<In<'update_project'>, 'project' | 'name'>;
@@ -86,10 +88,7 @@ export function pauseToggle(paused = false): { label: string; icon: IconName } {
 }
 
 /** The server's rules of a project name (the generated limits). */
-export const projectNameRules = {
-	maxlength: limits.projectName,
-	pattern: limits.projectNamePattern
-};
+export const projectNameRules = { maxlength: limits.projectName };
 
 /**
  * The input of create_project and update_project but the name: the whole form, levels as full

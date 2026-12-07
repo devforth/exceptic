@@ -1008,7 +1008,7 @@ func TestDeleteProject(t *testing.T) {
 	stopped, cancel := context.WithCancel(ctx)
 	cancel()
 
-	if err := database.PurgeProjects(stopped); !errors.Is(err, context.Canceled) {
+	if err := purgeDeleted(stopped, database); !errors.Is(err, context.Canceled) {
 		t.Fatalf("stopped purge: %v", err)
 	}
 
@@ -1020,7 +1020,7 @@ func TestDeleteProject(t *testing.T) {
 		t.Fatalf("project 1 has %d logs, want %d: a late one stored or a stopped purge deleted some", logs, deleteChunk+5)
 	}
 
-	if err := database.PurgeProjects(ctx); err != nil {
+	if err := purgeDeleted(ctx, database); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1083,8 +1083,7 @@ func TestDeleteConnectionDestination(t *testing.T) {
 	}
 }
 
-// Deleting a project wakes the purge job, and a purge that deleted nothing
-// compacts nothing (one over a whole database takes minutes).
+// A purge that deleted nothing compacts nothing (one over a whole database takes minutes).
 func TestPurgeCompactsOnlyWhatItDeleted(t *testing.T) {
 	ctx := context.Background()
 	database := openTest(t)
@@ -1113,15 +1112,9 @@ func TestPurgeCompactsOnlyWhatItDeleted(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		select {
-		case <-database.purgeWake:
-		default:
-			t.Fatalf("deleting project %d did not wake the purge", project.id)
-		}
-
 		before := compactions
 
-		if err := database.PurgeProjects(ctx); err != nil {
+		if err := purgeDeleted(ctx, database); err != nil {
 			t.Fatal(err)
 		}
 
@@ -1179,7 +1172,7 @@ func TestDeleteProjectAcrossRestart(t *testing.T) {
 		t.Fatalf("event of a deleted project after a restart: %v", err)
 	}
 
-	if err := reopened.PurgeProjects(ctx); err != nil {
+	if err := purgeDeleted(ctx, reopened); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1337,7 +1330,7 @@ func TestEventsPerIssueCapAfterTheClockStepsBack(t *testing.T) {
 }
 
 // When a project's dropped data was last notified survives a reopen, and
-// goes with the project.
+// goes with its purge.
 func TestDropNotices(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -1358,6 +1351,10 @@ func TestDropNotices(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := purgeDeleted(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+
 	_ = database.Close()
 	reopened := openOnDisk(t, dir)
 	notices, err := reopened.DropNotices()
@@ -1368,7 +1365,7 @@ func TestDropNotices(t *testing.T) {
 }
 
 // Dropped totals add up across saves and a reopen, start again after a quiet
-// week, skip an unknown project and go with a deleted one.
+// week, skip an unknown or deleted project and go with a purged one.
 func TestDroppedTotals(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -1394,6 +1391,16 @@ func TestDroppedTotals(t *testing.T) {
 	add(database, 3, 1, 1, start)
 
 	if err := database.DeleteProject(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	add(database, 2, 1, 1, start)
+
+	if totals, err := database.DroppedTotals(ctx); err != nil || totals[2].Logs != 5 {
+		t.Fatalf("totals of the deleted project %+v, %v: want 5 logs, as before its delete", totals[2], err)
+	}
+
+	if err := purgeDeleted(ctx, database); err != nil {
 		t.Fatal(err)
 	}
 

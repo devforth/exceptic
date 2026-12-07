@@ -278,11 +278,13 @@ func defineCollections(schema *kv.Schema) collections {
 			Name: "project",
 			Key:  func(project store.Project) kv.Key { return projectKey(project.ID) },
 			Indexes: []kv.Index[store.Project]{
-				{Name: "name", Unique: true, Key: func(project store.Project) kv.Key { return kv.K(kv.Text(project.Name)) }},
+				// Only live projects hold a name: a delete frees it.
+				{Name: "name", Unique: true, Key: func(project store.Project) kv.Key { return kv.KIf(project.DeletedAt == nil, kv.Text(project.Name)) }},
 				{Name: "key", Unique: true, Key: func(project store.Project) kv.Key { return kv.K(kv.Text(project.PublicKey)) }},
 			},
 		}),
-		// project_purge/<id>: a deleted project whose data is still to delete.
+		// project_purge/<id>: a deleted project whose data is still to delete,
+		// with the users and connections its delete took it from.
 		purges: kv.Define(schema, kv.Definition[projectPurge]{
 			Name: "project_purge",
 			Key:  func(purge projectPurge) kv.Key { return projectKey(purge.ProjectID) },

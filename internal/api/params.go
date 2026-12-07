@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/services"
 	"github.com/devforth/exceptic/internal/storage/store"
 )
@@ -87,14 +88,17 @@ func parseOffset(cursor string) (int, error) {
 	return int(offset), nil
 }
 
+// projectFinder finds a project by name or ID within access (services.Projects.Find or FindWithData).
+type projectFinder func(access store.Access, nameOrID string) (config.Project, error)
+
 // projectIDs resolves projects given by name or ID as a filter (none when
 // empty), each once: an unknown one is not found, one outside the call's
-// projects forbidden (services.Projects.Find).
-func (handler *handlers) projectIDs(call Call, namesOrIDs []string) ([]int, error) {
+// projects forbidden.
+func projectIDs(call Call, find projectFinder, namesOrIDs []string) ([]int, error) {
 	var ids []int
 
 	for _, nameOrID := range namesOrIDs {
-		project, err := handler.services.Projects.Find(call.Access(), nameOrID)
+		project, err := find(call.Access(), nameOrID)
 
 		if err != nil {
 			return nil, err
@@ -112,7 +116,7 @@ func (handler *handlers) projectIDs(call Call, namesOrIDs []string) ([]int, erro
 // the field's problem (400), one outside the call's projects a refusal
 // (403) at the field.
 func (handler *handlers) projectsField(call Call, field string, namesOrIDs []string) ([]int, error) {
-	ids, err := handler.projectIDs(call, namesOrIDs)
+	ids, err := projectIDs(call, handler.services.Projects.Find, namesOrIDs)
 
 	var reason services.Reason
 
@@ -130,9 +134,9 @@ func (handler *handlers) projectsField(call Call, field string, namesOrIDs []str
 	return nil, input
 }
 
-// rangeFilter reads a list's projects and its since/until times.
+// rangeFilter reads a data list's projects, deleted ones too, and its since/until times.
 func (handler *handlers) rangeFilter(call Call, projects []string, since, until string) (ids []int, from, to time.Time, err error) {
-	if ids, err = handler.projectIDs(call, projects); err != nil {
+	if ids, err = projectIDs(call, handler.services.Projects.FindWithData, projects); err != nil {
 		return nil, from, to, err
 	}
 

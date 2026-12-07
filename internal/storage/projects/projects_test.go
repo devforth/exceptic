@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/exceptic/internal/platform/config"
 	"github.com/devforth/exceptic/internal/storage/store"
 	"github.com/devforth/exceptic/internal/storage/storetest"
 )
@@ -110,6 +111,8 @@ func TestDeleteOutlivesTheRequest(t *testing.T) {
 		t.Fatal("a deleted project is still listed, so its DSN is accepted")
 	}
 
+	database.SetClock(func() time.Time { return time.Now().Add(config.DeletedProjectKeep) })
+
 	if err := database.PurgeProjects(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -152,5 +155,47 @@ func TestOpenListsStoredProjects(t *testing.T) {
 
 	if _, listed := registry.List().ByID(1); listed {
 		t.Fatal("the deleted project is still listed")
+	}
+}
+
+// A deleted project leaves List, so ingest refuses it, and is listed in
+// Deleted and Named, after the live ones, until a restore brings it back.
+func TestDeletedProjectsAreListedApart(t *testing.T) {
+	ctx := context.Background()
+	database := storetest.Open(t)
+
+	if err := database.AddProjects(ctx, time.Now(), store.Project{ID: 1, Name: "backend", PublicKey: "0123456789abcdef"},
+		store.Project{ID: 2, Name: "frontend", PublicKey: "abcdef0123456789"}); err != nil {
+		t.Fatal(err)
+	}
+
+	registry, err := Open(ctx, database)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := registry.Delete(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, listed := registry.List().ByID(1); listed {
+		t.Fatal("a deleted project is listed")
+	}
+
+	if deleted := registry.Deleted(); len(deleted) != 1 || deleted[0].ID != 1 || !deleted[0].Deleted {
+		t.Fatalf("deleted: %+v", deleted)
+	}
+
+	if named := registry.Named(); len(named) != 2 || named[0].ID != 2 || named[1].ID != 1 {
+		t.Fatalf("named: %+v", named)
+	}
+
+	if err := registry.Restore(ctx, 1, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if project, listed := registry.List().ByID(1); !listed || project.Deleted || len(registry.Deleted()) != 0 {
+		t.Fatalf("after the restore: %+v %v, deleted %+v", project, listed, registry.Deleted())
 	}
 }

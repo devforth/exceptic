@@ -362,11 +362,34 @@ func TestAuditRecordsChanges(t *testing.T) {
 	server.must("delete_project", map[string]any{"project": "audited"}, nil)
 	server.expectOne(count, "delete project", store.AuditProject, store.AuditDelete)
 
+	count++
+
+	// A restore is recorded with nothing changed, or with its new name when another project took its name.
+	server.must("restore_project", map[string]any{"project": "audited"}, nil)
+	entry = server.expectOne(count, "restore project", store.AuditProject, store.AuditRestore)
+
+	if entry.RecordName != "audited" || len(entry.Before) != 0 || len(entry.After) != 0 {
+		t.Errorf("restore: %+v", entry)
+	}
+
+	server.must("delete_project", map[string]any{"project": "audited"}, nil)
+	server.must("create_project", map[string]any{"name": "audited"}, nil)
+	server.must("restore_project", map[string]any{"project": fmt.Sprint(project.ID), "name": "audited-old"}, nil)
+
+	count += 3
+	entry = server.expectOne(count, "renamed restore", store.AuditProject, store.AuditRestore)
+
+	if len(entry.Before) != 1 || field(entry.Before, "name") != "audited" || field(entry.After, "name") != "audited-old" {
+		t.Errorf("renamed restore: %+v %+v", entry.Before, entry.After)
+	}
+
+	server.must("delete_project", map[string]any{"project": "audited-old"}, nil)
+
 	// Deleting the project kept its entries.
 	stored := server.auditEntries()
 
-	if projectEntries := countWhere(stored, func(entry store.AuditEntry) bool { return entry.Resource == store.AuditProject }); projectEntries != 5 {
-		t.Errorf("%d project entries after its delete, want 5", projectEntries)
+	if projectEntries := countWhere(stored, func(entry store.AuditEntry) bool { return entry.Resource == store.AuditProject }); projectEntries != 10 {
+		t.Errorf("%d project entries after its delete, want 10", projectEntries)
 	}
 
 	encoded, err := json.Marshal(stored)

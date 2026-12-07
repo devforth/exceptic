@@ -61,7 +61,7 @@ func TestAuditIsNeverDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := database.PurgeProjects(ctx); err != nil {
+	if err := purgeDeleted(ctx, database); err != nil {
 		t.Fatal(err)
 	}
 

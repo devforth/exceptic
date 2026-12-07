@@ -157,16 +157,16 @@ func (service *Connections) Unsubscribe(ctx context.Context, destinationID strin
 		}
 
 		found, address = true, connection.Address
+		active := connection.Active
 
-		if !connection.Active {
-			continue
-		}
-
+		// One already off is saved too, so a restore of its project leaves it off.
 		if err := service.SetActive(ctx, connection, false); err != nil {
 			return address, paused, err
 		}
 
-		paused++
+		if active {
+			paused++
+		}
 	}
 
 	if !found {

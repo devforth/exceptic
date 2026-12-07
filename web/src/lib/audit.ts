@@ -32,10 +32,11 @@ export function actionLabel(action: string): string {
 	return actionLabels[action] ?? action;
 }
 
-/** A create is green, an edit blue, a delete red; the other actions plain. */
+/** A create or restore is green, an edit blue, a delete red; the other actions plain. */
 export function actionTone(action: string): BadgeTone {
 	switch (action) {
 		case 'create':
+		case 'restore':
 			return 'success';
 		case 'edit':
 			return 'info';
@@ -105,6 +106,8 @@ export function entryMessage(
 			return { lead: 'Paused' };
 		case 'resume':
 			return { lead: 'Resumed' };
+		case 'restore':
+			return { lead: 'Restored' };
 		case 'reset_key':
 			return { lead: 'Reset the DSN of' };
 		case 'reset_password':

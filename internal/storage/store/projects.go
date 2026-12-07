@@ -23,6 +23,8 @@ type Project struct {
 	// KeyChangedAt is when the DSN key was last replaced; nil: never since the project was added.
 	KeyChangedAt *time.Time `json:",omitempty"`
 	CreatedAt    time.Time
+	// DeletedAt: deleted, its data kept until the purge; nil: live.
+	DeletedAt *time.Time `json:",omitempty"`
 }
 
 // A disk share goes from MinDiskShare to MaxDiskShare percent in steps of DiskShareStep.
@@ -59,6 +61,9 @@ type OldestKept struct {
 
 // ErrProjectConflict: the name or the key is already used by another project.
 var ErrProjectConflict = errors.New("project name or key already used")
+
+// ErrPurgeStarted: a deleted project's purge has started, so it can no longer be restored.
+var ErrPurgeStarted = errors.New("its purge has started")
 
 // ProjectUsage is what each project holds, by project ID.
 type ProjectUsage struct {

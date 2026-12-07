@@ -55,15 +55,16 @@ func New(dependencies Dependencies) *All {
 	audit := newAudit(dependencies.Logger, database)
 	users := NewUsers(dependencies.Logger, database)
 	users.projects, users.audit = dependencies.Registry, audit
+	projects := newProjects(database, dependencies.Registry, settings, dependencies.Dropped)
 
 	return &All{
 		AppName:      settings.AppName,
 		Issues:       newIssues(dependencies.Logger, database),
-		Projects:     newProjects(database, dependencies.Registry, settings, dependencies.Dropped),
+		Projects:     projects,
 		Connections:  connections,
 		Deliveries:   newDeliveries(database, connections),
 		Verification: newVerification(dependencies.Logger, database, dependencies.Factory, connections),
-		Logs:         newLogs(database, dependencies.Registry),
+		Logs:         newLogs(database, projects),
 		Agents:       newAgents(dependencies.OAuth, database, settings),
 		Users:        users,
 		Sessions:     NewSessions(database),

@@ -62,7 +62,7 @@ export function filterChoices<Level extends string>(
 ): { projectNames: string[]; levelChoices: Level[] } {
 	return {
 		projectNames: offered(
-			projects.map((project) => project.name),
+			[...projects.map((project) => project.name), ...deletedNames(projects, present.projects)],
 			present.projects,
 			chosen.project
 		),
@@ -101,12 +101,29 @@ export function readList(params: URLSearchParams, name: string): string[] {
 }
 
 /** The projects of a list parameter, given by name or id, as names in the projects' order. */
-export function readProjects(params: URLSearchParams, projects: readonly ProjectRef[]): string[] {
+export function readProjects(
+	params: URLSearchParams,
+	projects: readonly ProjectRef[],
+	deleted: readonly string[] = []
+): string[] {
 	const given = readListed(params, 'project');
 
-	return projects
-		.filter((project) => given.includes(project.name) || given.includes(String(project.id)))
-		.map((project) => project.name);
+	return [
+		...projects
+			.filter((project) => given.includes(project.name) || given.includes(String(project.id)))
+			.map((project) => project.name),
+		...deleted.filter((name) => given.includes(name))
+	];
+}
+
+/** The projects some record has that the viewer's list lacks: deleted ones, "name (deleted)". */
+export function deletedNames(
+	projects: readonly { name: string }[],
+	present: readonly string[] | null | undefined
+): string[] {
+	const live = new Set(projects.map((project) => project.name));
+
+	return (present ?? []).filter((name) => !live.has(name));
 }
 
 /** A parameter of one value among the known ones; empty when it is not one. */

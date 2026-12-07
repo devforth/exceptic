@@ -28,6 +28,7 @@ const (
 	AuditCreate        = "create"
 	AuditEdit          = "edit"
 	AuditDelete        = "delete"
+	AuditRestore       = "restore"
 	AuditPause         = "pause"
 	AuditResume        = "resume"
 	AuditResetKey      = "reset_key"
@@ -39,7 +40,7 @@ const (
 
 // AuditActions are the actions of the audit log, in the order its filter offers them.
 var AuditActions = []string{
-	AuditCreate, AuditEdit, AuditDelete, AuditPause, AuditResume, AuditResetKey, AuditResetPassword,
+	AuditCreate, AuditEdit, AuditDelete, AuditRestore, AuditPause, AuditResume, AuditResetKey, AuditResetPassword,
 	AuditRetry, AuditConfirm, AuditUnlinkGoogle,
 }
 

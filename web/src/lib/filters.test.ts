@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	deletedNames,
 	changed,
 	cleared,
 	dayRange,
@@ -27,6 +28,14 @@ describe('filterChoices', () => {
 			)
 		).toEqual({ projectNames: ['backend', 'worker'], levelChoices: ['fatal', 'error'] });
 	});
+	it("offers a deleted project while some record has it, after the viewer's", () => {
+		expect(
+			filterChoices([{ name: 'backend' }], { projects: ['old (deleted)', 'backend'] }, [], {
+				project: [],
+				level: []
+			}).projectNames
+		).toEqual(['backend', 'old (deleted)']);
+	});
 });
 
 describe('reading a list address', () => {
@@ -50,6 +59,17 @@ describe('reading a list address', () => {
 		expect(readProjects(params('project=frontend&project=1&project=ghost'), projects)).toEqual([
 			'backend',
 			'frontend'
+		]);
+	});
+
+	it('reads a deleted project some record has by its name', () => {
+		const projects = [{ id: 1, name: 'backend' }];
+		const deleted = deletedNames(projects, ['backend', 'old (deleted)']);
+
+		expect(deleted).toEqual(['old (deleted)']);
+		expect(readProjects(params('project=old+(deleted)&project=1'), projects, deleted)).toEqual([
+			'backend',
+			'old (deleted)'
 		]);
 	});
 
