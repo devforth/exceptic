@@ -69,10 +69,10 @@ func TestSlack(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"*New issue* in `backend` · error",
+		":red_circle: *New issue* in `backend` · error",
 		"<https://errors.example.com/issues/issue042|TypeError: Cannot read properties of undefined (reading 'id') &lt;script&gt;>",
 		"GET /api/orders · production",
-		`Exceptic MCP: get_issue {"issue_id":"issue042"}`,
+		"```Exceptic MCP: get_issue {\"issue_id\":\"issue042\"}```",
 	} {
 		if !strings.Contains(message.Text, want) {
 			t.Errorf("missing %q in:\n%s", want, message.Text)
@@ -370,7 +370,7 @@ func TestSlackBotPromptInThread(t *testing.T) {
 
 	message, prompt := api.calls[0], api.calls[1]
 
-	if message.Authorization != "Bearer xoxb-test-token" || message.Channel != "C0123456789" || message.Thread != "" || strings.Contains(message.Text, "```") {
+	if message.Authorization != "Bearer xoxb-test-token" || message.Channel != "C0123456789" || message.Thread != "" || strings.Contains(message.Text, "Do not change any code") {
 		t.Errorf("message: %+v", message)
 	}
 
