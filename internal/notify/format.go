@@ -89,33 +89,45 @@ func (summary Summary) note() string {
 }
 
 // chatMarkup is how a chat writes the short formats: bold, code and italic
-// around text, escape for text in markup, text for free text, link, icons.
+// around text, block for a line with the chat's copy button, escape for text
+// in markup, text for free text, link, icons.
 type chatMarkup struct {
-	bold, code, italic, escape, text func(string) string
-	link                             func(url, text string) string
-	newIcon, regressionIcon          string
-	summaryIcon, noticeIcon          string
+	bold, code, block, italic, escape, text func(string) string
+	link                                    func(url, text string) string
+	levelIcons                              map[string]string // a new issue's icon by level, error's for others
+	regressionIcon, summaryIcon, noticeIcon string
 }
 
 var telegramMarkup = chatMarkup{
 	bold:   func(text string) string { return "<b>" + text + "</b>" },
 	code:   func(text string) string { return "<code>" + html.EscapeString(text) + "</code>" },
+	block:  func(text string) string { return "<pre>" + html.EscapeString(text) + "</pre>" },
 	italic: func(text string) string { return "<i>" + html.EscapeString(text) + "</i>" },
 	escape: html.EscapeString, text: html.EscapeString, link: telegramLink,
-	newIcon: "🚨", regressionIcon: "🔁", summaryIcon: "⚠️", noticeIcon: "ℹ️",
+	levelIcons:     map[string]string{"fatal": "🔴", "error": "🔴", "warning": "🟠", "info": "🔵", "debug": "⚪"},
+	regressionIcon: "🔁", summaryIcon: "⚠️", noticeIcon: "ℹ️",
 }
 
 var slackMarkup = chatMarkup{
 	bold:   func(text string) string { return "*" + text + "*" },
 	code:   func(text string) string { return "`" + slackEscape(text) + "`" },
+	block:  func(text string) string { return "```" + slackCode(text) + "```" },
 	italic: func(text string) string { return "_" + text + "_" },
 	escape: slackEscape, text: slackText, link: slackLink,
-	newIcon: ":rotating_light:", regressionIcon: ":repeat:", summaryIcon: ":warning:", noticeIcon: ":information_source:",
+	levelIcons: map[string]string{
+		"fatal": ":red_circle:", "error": ":red_circle:", "warning": ":large_orange_circle:",
+		"info": ":large_blue_circle:", "debug": ":white_circle:",
+	},
+	regressionIcon: ":repeat:", summaryIcon: ":warning:", noticeIcon: ":information_source:",
 }
 
 // alertLines are the message of a new issue, a regression or a test.
 func alertLines(markup chatMarkup, appName string, notification Notification) []string {
-	icon := markup.newIcon
+	icon, known := markup.levelIcons[notification.Level]
+
+	if !known {
+		icon = markup.levelIcons["error"]
+	}
 
 	if notification.Kind == Regression {
 		icon = markup.regressionIcon
@@ -132,7 +144,7 @@ func alertLines(markup chatMarkup, appName string, notification Notification) []
 	}
 
 	if reference := mcpReference(appName, notification); reference != "" {
-		lines = append(lines, markup.code(reference))
+		lines = append(lines, markup.block(reference))
 	}
 
 	return lines
@@ -147,7 +159,7 @@ func summaryLines(markup chatMarkup, appName string, summary Summary) []string {
 		lines = append(lines, "", markup.bold(strconv.Itoa(index+1)+".")+" "+markup.code(item.Project)+" "+markup.link(item.IssueURL, textutil.Shorten(item.Title, shortTitleLength)))
 
 		if reference := mcpReference(appName, item); reference != "" {
-			lines = append(lines, markup.code(reference))
+			lines = append(lines, markup.block(reference))
 		}
 	}
 
