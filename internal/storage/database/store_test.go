@@ -112,6 +112,27 @@ func TestIssueDateRange(t *testing.T) {
 	}
 }
 
+// The issue search also finds an issue by its ID, which notifications and agents name it by.
+func TestIssueFoundByID(t *testing.T) {
+	ctx := context.Background()
+	database := openTest(t)
+	at := time.Date(2026, 11, 10, 8, 0, 0, 0, time.UTC)
+	wanted := saveEvent(t, database, "wanted", at).IssueID
+	saveEvent(t, database, "other", at.Add(time.Minute))
+
+	for _, query := range []string{wanted, " " + strings.ToUpper(wanted) + " "} {
+		issues, err := database.ListIssues(ctx, store.IssueFilter{Query: query})
+
+		if err != nil || len(issues) != 1 || issues[0].ID != wanted {
+			t.Errorf("%q: %+v %v", query, issues, err)
+		}
+
+		if count, _, err := database.CountIssues(ctx, store.IssueFilter{Query: query}); err != nil || count != 1 {
+			t.Errorf("%q: count %d %v", query, count, err)
+		}
+	}
+}
+
 // An issue whose events the cleanup deleted stays listed for a range that
 // holds its first or last seen time.
 func TestIssueDateRangeWithoutEvents(t *testing.T) {
