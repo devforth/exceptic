@@ -85,7 +85,7 @@ export interface Endpoints {
 			status?: '' | 'unresolved' | 'resolved' | 'ignored' | 'all';
 			/** Issue levels; every level when empty. */
 			level?: ('debug' | 'info' | 'warning' | 'error' | 'fatal')[] | null;
-			/** Text in the issue title or location. */
+			/** Text in the issue title or location, or an issue ID. */
 			query?: string;
 			/** RFC 3339 time, e.g. 2026-11-11T10:00:00Z: only issues with an event at or after it. */
 			since?: string;
@@ -933,7 +933,7 @@ export interface Endpoints {
 			status?: '' | 'unresolved' | 'resolved' | 'ignored' | 'all';
 			/** Issue levels; every level when empty. */
 			level?: ('debug' | 'info' | 'warning' | 'error' | 'fatal')[] | null;
-			/** Text in the issue title or location. */
+			/** Text in the issue title or location, or an issue ID. */
 			query?: string;
 			/** RFC 3339 time, e.g. 2026-11-11T10:00:00Z: only issues with an event at or after it. */
 			since?: string;

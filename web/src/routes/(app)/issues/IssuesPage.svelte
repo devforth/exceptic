@@ -87,7 +87,7 @@
 		onchange={(status: string) => showChanged(url, statusChange(status), { shown: { status } })}
 	/>
 	<FilterPicker kind="level" options={data.levelChoices} selected={data.filters.level} />
-	<SearchField param="query" value={data.filters.query} label="Search title or location" />
+	<SearchField param="query" value={data.filters.query} label="Search title, location or ID" />
 	<DateRange from={data.filters.from} to={data.filters.to} />
 </FilterBar>
 

@@ -21,7 +21,7 @@ type issueFiltersInput struct {
 	Project []string `json:"project,omitempty" jsonschema:"Project names or IDs; every project when empty."`
 	Status  string   `json:"status,omitempty" jsonschema:"Issue status, unresolved by default; all for every status."`
 	Level   []string `json:"level,omitempty" jsonschema:"Issue levels; every level when empty."`
-	Query   string   `json:"query,omitempty" jsonschema:"Text in the issue title or location."`
+	Query   string   `json:"query,omitempty" jsonschema:"Text in the issue title or location, or an issue ID."`
 	Since   string   `json:"since,omitempty" jsonschema:"RFC 3339 time, e.g. 2026-11-11T10:00:00Z: only issues with an event at or after it."`
 	Until   string   `json:"until,omitempty" jsonschema:"RFC 3339 time: only issues with an event before it."`
 	DateBy  string   `json:"date_by,omitempty" jsonschema:"What since/until apply to; by default any event of the issue, its first or last seen time included."`
