@@ -82,7 +82,7 @@ esac
 # No QEMU needed: Go cross-compiles on the build platform and the final stage has no RUN steps.
 docker buildx inspect exceptic-release >/dev/null 2>&1 || docker buildx create --name exceptic-release >/dev/null
 # shellcheck disable=SC2086 # tags are several words on purpose
-docker buildx build --builder exceptic-release --platform linux/amd64,linux/arm64 \
+docker buildx build --pull --no-cache --builder exceptic-release --platform linux/amd64,linux/arm64 \
 	--build-arg VERSION="$version" $tags --push .
 
 git tag -a "$tag" -m "$tag"

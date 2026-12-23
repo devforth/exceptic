@@ -59,8 +59,9 @@ run:
 backup:
 	@$(LOAD_ENV) go run ./cmd/exceptic backup $(DIR)
 
+# --pull --no-cache: a cached base image or layer would keep an old Go with known vulnerabilities.
 docker:
-	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE):$(VERSION) .
+	docker build --pull --no-cache --build-arg VERSION=$(VERSION) -t $(IMAGE):$(VERSION) .
 
 # Fails if the image is larger than MAX_IMAGE_MB.
 image-size:
