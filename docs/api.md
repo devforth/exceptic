@@ -74,7 +74,7 @@ The same endpoints serve the REST API and the [MCP tools](mcp.md). Managing proj
 | `project` | Project names or IDs; every project when empty. |
 | `status` | Issue status, unresolved by default; all for every status. One of `unresolved`, `resolved`, `ignored`, `all`. |
 | `level` | Issue levels; every level when empty. Any of `debug`, `info`, `warning`, `error`, `fatal`. |
-| `query` | Text in the issue title or location. |
+| `query` | Text in the issue title or location, or an issue ID. |
 | `since` | RFC 3339 time, e.g. 2026-11-11T10:00:00Z: only issues with an event at or after it. |
 | `until` | RFC 3339 time: only issues with an event before it. |
 | `date_by` | What since/until apply to; by default any event of the issue, its first or last seen time included. One of `event`, `first_seen`, `last_seen`. |

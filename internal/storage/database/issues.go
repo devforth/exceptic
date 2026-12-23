@@ -3,6 +3,7 @@ package database
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/devforth/exceptic/internal/platform/textutil"
@@ -139,7 +140,8 @@ func matches(issue *issueRecord, filter store.IssueFilter, now time.Time) match 
 	if len(filter.ProjectIDs) > 0 && !slices.Contains(filter.ProjectIDs, issue.ProjectID) ||
 		filter.Status != "" && issue.At(now).Status != filter.Status ||
 		len(filter.Levels) > 0 && !slices.Contains(filter.Levels, issue.Level) ||
-		filter.Query != "" && !textutil.ContainsFold(issue.Title, filter.Query) && !textutil.ContainsFold(issue.Culprit, filter.Query) {
+		filter.Query != "" && !textutil.ContainsFold(issue.Title, filter.Query) && !textutil.ContainsFold(issue.Culprit, filter.Query) &&
+			!strings.EqualFold(issue.ID, strings.TrimSpace(filter.Query)) {
 		return noMatch
 	}
 
